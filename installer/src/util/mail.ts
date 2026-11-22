@@ -56,6 +56,13 @@ const DEFAULT_PORTS: Record<MailSecurity, number> = {
   [MailSecurity.None]: 25,
 };
 
+// How Forgejo names each kind of security
+const MAIL_PROTOCOLS: Record<MailSecurity, string> = {
+  [MailSecurity.StartTls]: "smtp+starttls",
+  [MailSecurity.Tls]: "smtps",
+  [MailSecurity.None]: "smtp",
+};
+
 // The Secret the credentials go in, in each namespace given mail
 export const MAIL_SECRET = "cc-smtp";
 
@@ -122,6 +129,8 @@ export interface MailConfig {
  * - ignoreTls: "true" when TLS isn't to be attempted at all
  * - scheme: "smtps" or "smtp", which is how Symfony's mailer, and so
  *   Laravel's, says the same thing
+ * - protocol: "smtps", "smtp+starttls" or "smtp", which is how Forgejo
+ *   says all three at once. Its "smtp" never upgrades.
  * - fromDomain: where mail comes from
  * - username: the account's name, empty for a relay that takes mail
  *   without one. Everything else reads it from the Secret. This is
@@ -142,6 +151,7 @@ export interface MailValues {
   startTls: string;
   ignoreTls: string;
   scheme: string;
+  protocol: string;
   fromDomain: string;
   username: string;
   revision: string;
@@ -251,6 +261,7 @@ export function buildMailValues(raw: Record<string, any>, namespace?: string): M
       startTls: "false",
       ignoreTls: "false",
       scheme: "smtp",
+      protocol: "smtp",
       fromDomain: mainDomain,
       username: "",
       revision: "none",
@@ -269,6 +280,7 @@ export function buildMailValues(raw: Record<string, any>, namespace?: string): M
     startTls: String(security === MailSecurity.StartTls),
     ignoreTls: String(security === MailSecurity.None),
     scheme: security === MailSecurity.Tls ? "smtps" : "smtp",
+    protocol: MAIL_PROTOCOLS[security],
     fromDomain,
     username: mail.username ?? "",
     revision: createHash("sha256")

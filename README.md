@@ -95,7 +95,7 @@ community-cloud/
 │   └── package.json
 ├── k8s/                # Kubernetes manifests & Helm values
 │   ├── ai/             # The NVIDIA and AMD device plugins' values; local models behind llama-swap (AMD Ryzen AI Max), applied by hand
-│   ├── apps/           # Application deployments (Twenty CRM, Lago, Documenso, Mattermost, Methods, Headlamp, Meteorologist, etc.)
+│   ├── apps/           # Application deployments (Twenty CRM, Lago, Documenso, Mattermost, Methods, Forgejo, Headlamp, Meteorologist, etc.)
 │   ├── certs/          # cert-manager values and the cluster's Let's Encrypt issuer
 │   ├── crd/            # The Site CRD draft, not yet applied by anything
 │   ├── database/       # PostGIS
@@ -190,6 +190,7 @@ Webapp draft.
 | Twenty CRM | `cc-office` | `twenty` package — server and worker, on cc-postgres, Redis and a SeaweedFS bucket |
 | Lago | `cc-office` | `lago` package — billing, on cc-postgres, Redis and a SeaweedFS bucket |
 | Methods | `cc-office` | `methods` package — projects, for people and bots, on cc-postgres and a SeaweedFS bucket, through Authentik |
+| Forgejo | `cc-office` | `forgejo` package — source control, on cc-postgres, a volume and a SeaweedFS bucket, through Authentik |
 | Documenso | `cc-office` | `documenso` package — document signing, through Authentik |
 | ProjectSend | `cc-office` | `projectsend` package — file sharing with clients, through Authentik, on cc-mariadb, Redis and a volume or SeaweedFS bucket |
 | Mattermost | `cc-office` | `mattermost` package — chat, through its operator, on cc-postgres and a SeaweedFS bucket |

@@ -113,6 +113,7 @@ describe("what templates are told about a namespace's mail", () => {
     assert.equal(values.startTls, "true");
     assert.equal(values.implicitTls, "false");
     assert.equal(values.scheme, "smtp");
+    assert.equal(values.protocol, "smtp+starttls");
   });
 
   it("says TLS from the start in each application's terms", () => {
@@ -121,11 +122,13 @@ describe("what templates are told about a namespace's mail", () => {
     assert.equal(values.port, "465");
     assert.equal(values.implicitTls, "true");
     assert.equal(values.scheme, "smtps");
+    assert.equal(values.protocol, "smtps");
   });
 
   it("only turns TLS off when asked to", () => {
     const relay = withMail({ defaults: { host: "relay.test", security: "none" }, namespaces: { a: {} } });
     assert.equal(buildMailValues(relay, "a").ignoreTls, "true");
+    assert.equal(buildMailValues(relay, "a").protocol, "smtp");
     assert.equal(buildMailValues(withMail(SHARED), "cc-office").ignoreTls, "false");
   });
 

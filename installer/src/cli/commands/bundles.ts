@@ -218,6 +218,12 @@ const builtInBundles: BundleDefinition[] = [
     teardown: true,
   },
   {
+    name: "forgejo",
+    description: "Install Forgejo into cc-office, signing in through Authentik",
+    commands: buildSinglePackageBundle("forgejo"),
+    checkedBy: "helm-charts",
+  },
+  {
     name: "gateway",
     description: "Give the cluster a way in from outside, from the control plane",
     commands: GatewayCommands,

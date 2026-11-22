@@ -52,6 +52,8 @@ domain:
   storage: "s3.example.com"
   # ProjectSend, for sharing files with clients (derived: files.<main>)
   files: "files.example.com"
+  # Forgejo, source control (derived: git.<main>)
+  git: "git.example.com"
 
 # Where ProjectSend keeps the files people share: "local", a volume on a
 # node's disks, or "s3", a bucket in SeaweedFS. Chosen once.

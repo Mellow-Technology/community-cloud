@@ -1,0 +1,39 @@
+# Forgejo's role and database, in the shared cc-postgres cluster.
+#
+# Forgejo makes and migrates its own tables, so the database only has
+# to exist and belong to it.
+#
+# The role is here rather than in office/Office.roles.yaml, as for
+# Documenso, so that installing Forgejo on its own brings everything
+# it connects with. Its password is the forgejo-db Secret the
+# installer makes for the forgejo package; why the role takes it from
+# a Secret, and why the username has to match, is in Office.roles.yaml.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: forgejo
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  name: forgejo
+  cluster:
+    name: cc-postgres
+  ensure: present
+  login: true
+  comment: Forgejo
+  passwordSecret:
+    name: forgejo-db
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: forgejo
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  name: forgejo
+  owner: forgejo
+  cluster:
+    name: cc-postgres

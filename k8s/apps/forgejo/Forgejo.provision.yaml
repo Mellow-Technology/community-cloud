@@ -1,0 +1,76 @@
+# What Forgejo's first container does before Forgejo starts.
+#
+# Two things Forgejo keeps in its database rather than in app.ini, so
+# that Forgejo.config.yaml can't set them:
+#
+# - Its first administrator, with the cluster's admin address and the
+#   password in the forgejo-admin Secret. Only while there's no
+#   administrator at all, so it never changes one that exists or adds
+#   a second. With the install page locked, nobody else could make
+#   one.
+# - Signing in through Authentik, with the client in forgejo-oidc. Kept
+#   in step on every start Authentik can be reached on, so a client
+#   made afresh is picked up by a restart.
+#
+# Its tables are made or migrated first, which Forgejo would otherwise
+# do as it starts. Run through the image's entrypoint, which writes
+# app.ini from the environment, so the commands here see the same
+# configuration Forgejo will.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: forgejo-provision
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+data:
+  provision.sh: |
+    set -euo pipefail
+
+    forgejo migrate
+
+    # "user list" prints a heading, then a line per account
+    if [ -z "$(forgejo admin user list --admin | tail -n +2)" ]; then
+      forgejo admin user create \
+        --admin \
+        --username "$ADMIN_USERNAME" \
+        --email "$ADMIN_EMAIL" \
+        --password "$ADMIN_PASSWORD" \
+        --must-change-password=false
+    else
+      echo "Forgejo already has an administrator"
+    fi
+
+    # The name is what the sign in page's button says, and part of the
+    # address Authentik sends people back to, which its blueprint has
+    # to match
+    source=(
+      --name "$OIDC_NAME"
+      --provider openidConnect
+      --key "$OIDC_CLIENT_ID"
+      --secret "$OIDC_CLIENT_SECRET"
+      --auto-discover-url "$OIDC_DISCOVERY_URL"
+      --scopes openid --scopes email --scopes profile
+    )
+
+    id="$(forgejo admin auth list --vertical-bars | awk -F '|' -v name="$OIDC_NAME" '
+      NR > 1 {
+        gsub(/^[ \t]+|[ \t]+$/, "", $1)
+        gsub(/^[ \t]+|[ \t]+$/, "", $2)
+        if ($2 == name) print $1
+      }')"
+
+    # Both read Authentik's discovery document, and fail if it can't be
+    # had. The first time, that's an install to stop: Authentik was
+    # told about the client before this started. After that it's only
+    # Authentik being down, and Forgejo is better started without the
+    # change — git with access tokens doesn't need Authentik, and
+    # Forgejo finds Authentik again by itself once it's back.
+    if [ -z "$id" ]; then
+      forgejo admin auth add-oauth "${source[@]}"
+      echo "Made the sign in through $OIDC_NAME"
+    elif forgejo admin auth update-oauth --id "$id" "${source[@]}"; then
+      echo "Brought the sign in through $OIDC_NAME up to date"
+    else
+      echo "Couldn't reach Authentik, so the sign in through $OIDC_NAME is left as it was until Forgejo next starts" >&2
+    fi

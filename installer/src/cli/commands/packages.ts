@@ -899,6 +899,90 @@ const builtInPackages: PackageDefinition[] = [
     },
   },
   {
+    name: "forgejo",
+    description: "Source control: git repositories, with issues, pull requests and package registries, signed into through Authentik",
+    namespace: "cc-office",
+
+    // Its database is in cc-postgres, its repositories on a volume, and
+    // the rest of its files in a bucket in SeaweedFS. No queue or cache:
+    // one process keeps those on its volume.
+    requires: ["cloudnative-pg", "seaweedfs", "topolvm"],
+    after: ["authentik"],
+
+    // No chart. Forgejo's is only published to an OCI registry, which
+    // the Helm commands here don't add repositories from, and comes
+    // with a Postgres and a Valkey of its own to turn off.
+    manifests: {
+      // The namespace again, for the label the cluster Gateway looks
+      // for, as for Documenso
+      before: ["embed://apps/office/Office.namespace.yaml"],
+
+      after: [
+        "embed://apps/forgejo/Forgejo.database.yaml",
+        "embed://apps/forgejo/Forgejo.storage.yaml",
+        "embed://apps/forgejo/Forgejo.config.yaml",
+        "embed://apps/forgejo/Forgejo.provision.yaml",
+        "embed://apps/forgejo/Forgejo.yaml",
+        "embed://apps/forgejo/Forgejo.network.yaml",
+      ],
+    },
+
+    secrets: [
+      // Its role in cc-postgres, brought with it as Documenso's is
+      {
+        name: "forgejo-db",
+        description: "the Forgejo database role",
+        username: "forgejo",
+        labels: { "cnpg.io/reload": "true" },
+      },
+
+      // What it encrypts the secrets it keeps in its database with —
+      // two factor keys, the sign in client's secret, mirrors'
+      // credentials. Losing it loses those. The keys it signs tokens
+      // with it makes itself, on its volume; see Forgejo.config.yaml.
+      {
+        name: "forgejo-secret-key",
+        description: "the key Forgejo encrypts what it stores with",
+        keyBytes: 32,
+      },
+
+      // The first administrator, made by the install with the
+      // cluster's admin address; see Forgejo.provision.yaml
+      {
+        name: "forgejo-admin",
+        description: "Forgejo's first administrator's password",
+      },
+      {
+        name: "forgejo-oidc",
+        description: "the client Forgejo signs in to Authentik as",
+      },
+    ],
+
+    // Its bucket, then its own
+    ready: ["buckets.seaweed.seaweedfs.com/forgejo", "s3credentials.seaweed.seaweedfs.com/forgejo"],
+    rollout: ["deployment/forgejo"],
+
+    // Forgejo starts TLS with the connection, upgrades it, or neither,
+    // as it's told, so every kind of server works
+    mail: true,
+
+    values: ["domain.git", "domain.auth", "adminEmail"],
+
+    app: {
+      title: "Forgejo",
+      url: "domain.git",
+      signIn: SignIn.Authentik,
+      admin: { secret: "forgejo-admin", login: "adminEmail" },
+      note: "Everyone else gets an account the first time they sign in through Authentik. Git goes over HTTPS, with an access token from Settings → Applications as the password; there's no SSH.",
+    },
+
+    authentik: {
+      blueprint: "embed://apps/forgejo/Forgejo.blueprint.yaml",
+      secret: "forgejo-oidc",
+      slug: "forgejo",
+    },
+  },
+  {
     name: "mattermost-operator",
     description: "The Mattermost operator, which runs Mattermost installations in any namespace",
     chart: { repo: "https://helm.mattermost.com", name: "mattermost-operator" },

@@ -1,0 +1,89 @@
+# Where Forgejo keeps things.
+#
+# Two places, because git and everything else want different ones:
+#
+# - The repositories go on a volume on a node's disks, through
+#   TopoLVM. Git works on files, and wants them local and fast. The
+#   same volume holds Forgejo's app.ini, the secrets it generates for
+#   itself on first start, its search indexes and its queues, so this
+#   is the one claim to keep. Local disk, so the pod stays on the node
+#   this was first made on. Sized by "storage.allocations.forgejoGb".
+# - Everything else it stores as files goes in a bucket in the
+#   cluster's SeaweedFS: LFS objects, attachments, avatars, and the
+#   packages its registries hold, container images among them. Those
+#   are the parts that grow without anyone noticing, and a bucket can
+#   grow without a node's disks having room.
+#
+# The bucket's identity, its keys and the bucket are requests the
+# SeaweedFS operator carries out, as for Methods; it writes the keys
+# into the Secret "forgejo-s3". Forgejo reads the bucket and sends
+# what's in it on itself, so SeaweedFS is never reached from outside
+# the cluster.
+#
+# Both are kept if Forgejo is removed: the claim's storage class
+# retains its volume, and "Retain" is the operator's default for a
+# bucket.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: forgejo-data
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  storageClassName: cc-local-ssd-fast
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.forgejoVolumeSize }}
+---
+apiVersion: seaweed.seaweedfs.com/v1
+kind: S3Identity
+metadata:
+  name: forgejo
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  seaweedRef:
+    name: seaweed
+    namespace: seaweedfs
+---
+apiVersion: seaweed.seaweedfs.com/v1
+kind: S3Credentials
+metadata:
+  name: forgejo
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  seaweedRef:
+    name: seaweed
+    namespace: seaweedfs
+  identityRef:
+    name: forgejo
+  # Made and owned by the operator, with the keys under "accessKey"
+  # and "secretKey"
+  secretRef:
+    name: forgejo-s3
+---
+apiVersion: seaweed.seaweedfs.com/v1
+kind: Bucket
+metadata:
+  name: forgejo
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  clusterRef:
+    name: seaweed
+    namespace: seaweedfs
+  # A limit rather than a claim: SeaweedFS's own volumes are what take
+  # the disk, and this only stops one application filling them.
+  # Container images are what will reach it first.
+  quota:
+    size: 100Gi
+  access:
+    - user: forgejo
+      actions: [Read, Write, List, Tagging]
