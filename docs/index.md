@@ -367,9 +367,8 @@ of its own; `helm-charts` installs it:
 
 `headlamp/plugins/` at the top of the repository holds Community
 Cloud's own Headlamp plugins, `cc-cumulus-theme` and
-`cc-storage-explorer`. `bun run build:plugins` builds them and
-`bun run build:embedded` carries them inside the installer, under
-`headlamp-plugins/<name>/`.
+`cc-storage-explorer`. `bun run build:plugins` builds them, and the
+installer carries the builds, under `headlamp-plugins/<name>/`.
 
 #### Meteorologist (`apps/meteorologist/`)
 

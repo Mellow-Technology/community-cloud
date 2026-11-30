@@ -35,12 +35,14 @@ export default async function NewAppPage({ searchParams }: { searchParams: Promi
     { verb: "create", resource: PLURAL, group: GROUP },
     reached.map((ns) => ns.metadata.name),
   );
-  const [choices, offerings] = await Promise.all([
+  // Listing nodes may be refused; then every region is offered
+  const [choices, offerings, regions] = await Promise.all([
     namespaceChoices(
       kube,
       reached.filter((ns) => deployable.has(ns.metadata.name)),
     ),
     offeringChoices(kube, reached),
+    settle(() => kube.listRegions()),
   ]);
 
   return (
@@ -69,6 +71,7 @@ export default async function NewAppPage({ searchParams }: { searchParams: Promi
           }}
           namespaces={choices}
           offerings={offerings}
+          regions={regions.ok ? regions.value : []}
         />
       )}
     </>

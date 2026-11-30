@@ -129,7 +129,13 @@ know about:
   page shows its GPU under "Asks for", with how many of the vendor's
   cards are held across the cluster and where they are, and, while
   every AMD card is held and it isn't healthy, that a copy waits until
-  one is free (`src/lib/webapp/gpu.ts`).
+  one is free (`src/lib/webapp/gpu.ts`). Its region (`spec.region`) is
+  chosen under "How it runs", from the regions the nodes are in, when
+  the namespace has no region or only prefers one
+  (`src/lib/webapp/region.ts`). Where the namespace requires its
+  region, the form says the application runs there instead, and an
+  application already asking for another is shown as a warning, with
+  a button to take it off, since Cirrus won't roll it out.
 
 - **Storage**, in two tabs, each with its own address and the
   namespace filter carried between them:

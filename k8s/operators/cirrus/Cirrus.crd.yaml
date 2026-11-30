@@ -325,6 +325,18 @@ spec:
                 description: A vhost of its own in the cluster's shared RabbitMQ.
                 nullable: true
                 type: object
+              region:
+                description: |-
+                  The region its pods run in, as a node's
+                  topology.kubernetes.io/region, such as "sea". Left out, they run
+                  wherever the namespace places them. Only for a namespace with no
+                  region, or one it only prefers: one that requires its region
+                  keeps every pod there, and an application asking for another is
+                  held back with Provisioned saying why. A disk volume stays on the
+                  node it was made on, so moving an application that has one
+                  leaves its pods waiting.
+                nullable: true
+                type: string
               replicas:
                 default: 1
                 description: How many copies of the application to run.

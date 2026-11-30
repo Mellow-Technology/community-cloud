@@ -321,8 +321,8 @@ client ID is fixed as `headlamp`, since the API server is told it.
 | `Headlamp.network.yaml` | Its listeners on the cluster Gateway, and its routes. |
 
 The plugins are built from `headlamp/plugins/` at the top of the
-repository and carried inside the installer: `bun run build:plugins`,
-then `bun run build:embedded`. Their ConfigMaps are applied before
+repository with `bun run build:plugins`, and the installer carries
+the builds. Their ConfigMaps are applied before
 the chart, and Headlamp is restarted when they change.
 
 ## Meteorologist (`meteorologist/`)

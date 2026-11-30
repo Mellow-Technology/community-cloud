@@ -17,26 +17,58 @@
  */
 import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import databaseFile from "../generated/embedded.sqlite" with { type: "file" };
+import { buildEmbeddedDatabase } from "./embeddedDatabase.ts";
+
+// This file's directory, and from src/util the root of the repository
+// in a checkout
+const HERE = fileURLToPath(new URL(".", import.meta.url));
+const REPO_ROOT = join(HERE, "..", "..", "..");
 
 /**
  * The database, opened the first time something asks for it.
  *
- * It arrives as an embedded file rather than through an import with a
- * "sqlite" attribute: that form works when running from source, but
- * "bun build --compile" doesn't carry it into an executable, so the
- * bytes are embedded and handed to SQLite in memory instead. All 78KB
- * of it, which is not worth reading on a command that never asks.
+ * In an executable it's the file "bun build --compile" carried in,
+ * imported with a "file" attribute rather than a "sqlite" one, which
+ * compiling doesn't carry. Its bytes are handed to SQLite in memory.
+ *
+ * In a checkout it's built from k8s/ and the plugin builds, in memory,
+ * every run (src/util/embeddedDatabase.ts), so an edit to a manifest
+ * applies without rebuilding anything. The file beside it is ignored
+ * there: it's only for compiling, and may well be out of date.
+ *
+ * Either way it's not worth doing on a command that never asks.
  */
 let database: Database | undefined = undefined;
+
+/**
+ * Whether this is a checkout rather than an executable. In an
+ * executable the import is a path into Bun's own filesystem, with a
+ * hashed name, not the file beside this one.
+ *
+ * @returns
+ */
+function isCheckout(): boolean {
+  return resolve(databaseFile) === resolve(HERE, "..", "generated", "embedded.sqlite");
+}
 
 /**
  * @returns the embedded database
  */
 function getDatabase(): Database {
   if (database === undefined) {
-    database = Database.deserialize(readFileSync(databaseFile));
+    if (isCheckout()) {
+      const built = buildEmbeddedDatabase(REPO_ROOT);
+      for (const name of built.unbuilt) {
+        console.warn(`The Headlamp plugin ${name} hasn't been built, so it's left out. Run "bun run build:plugins" in installer/.`);
+      }
+      database = built.database;
+    } else {
+      database = Database.deserialize(readFileSync(databaseFile));
+    }
   }
 
   return database;

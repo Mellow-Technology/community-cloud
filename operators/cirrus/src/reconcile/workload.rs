@@ -117,6 +117,7 @@ pub fn deployment(app: &WebApplication, image: &str, port: i32, env_from: &[Stri
                     image_pull_secrets: pull_secrets(app),
                     runtime_class_name: super::gpu::runtime_class(app),
                     volumes: super::volumes::pod_volumes(app),
+                    node_selector: super::region::node_selector(app),
                     ..Default::default()
                 }),
             },
@@ -222,6 +223,18 @@ mod tests {
         let limits = pod.containers[0].resources.clone().unwrap().limits.unwrap();
         assert_eq!(limits["nvidia.com/gpu"].0, "1");
         assert_eq!(limits["memory"].0, "256Mi");
+    }
+
+    #[test]
+    fn runs_in_the_region_it_asks_for() {
+        let mut app = app();
+        let anywhere = deployment(&app, "img", 8080, &[], &[]);
+        assert_eq!(anywhere.spec.unwrap().template.spec.unwrap().node_selector, None);
+
+        app.spec.region = Some("eur".into());
+        let placed = deployment(&app, "img", 8080, &[], &[]);
+        let selector = placed.spec.unwrap().template.spec.unwrap().node_selector.unwrap();
+        assert_eq!(selector["topology.kubernetes.io/region"], "eur");
     }
 
     #[test]

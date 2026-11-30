@@ -26,12 +26,14 @@ export const metadata: Metadata = { title: "Edit application" };
 export default async function EditAppPage({ params }: { params: Promise<{ namespace: string; name: string }> }) {
   const { namespace, name } = await params;
   const kube = await getKube();
-  const [found, ns, stored] = await Promise.all([
+  const [found, ns, stored, regions] = await Promise.all([
     settle(() => kube.getWebApplication(decodeURIComponent(namespace), decodeURIComponent(name))),
     settle(() => kube.getNamespace(decodeURIComponent(namespace))),
     // Which of its secrets have a value, by name; without access to
     // Secrets, what Cirrus last reported is used instead
     settle(() => kube.listSecretKeys(decodeURIComponent(namespace), appSecretName(decodeURIComponent(name)))),
+    // Listing nodes may be refused; then every region is offered
+    settle(() => kube.listRegions()),
   ]);
   const choices = ns.ok ? await namespaceChoices(kube, [ns.value], ns.value.metadata.name) : [];
   // Any namespace's offerings may be shared with this one
@@ -64,6 +66,7 @@ export default async function EditAppPage({ params }: { params: Promise<{ namesp
         resourceVersion={found.value.metadata.resourceVersion ?? ""}
         namespaces={choices}
         offerings={offerings}
+        regions={regions.ok ? regions.value : []}
       />
     </>
   );

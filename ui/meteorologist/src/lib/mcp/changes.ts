@@ -50,6 +50,8 @@ import { validateForm, type WebApplicationForm } from "../webapp/form";
 export interface ApplicationChanges {
   image?: { repository: string; tag?: string };
   replicas?: number;
+  // A region code; null runs it wherever its namespace places it
+  region?: string | null;
   // Nothing (null) to read it from the image's EXPOSE
   port?: number | null;
   healthCheckPath?: string | null;
@@ -119,6 +121,7 @@ export function applyChanges(
     if (changes.image.tag !== undefined) form.tag = changes.image.tag;
   }
   if (changes.replicas !== undefined) form.replicas = String(changes.replicas);
+  if (changes.region !== undefined) form.region = changes.region ?? "";
   if (changes.port !== undefined) form.port = changes.port === null ? "" : String(changes.port);
   if (changes.healthCheckPath !== undefined) form.healthCheckPath = changes.healthCheckPath ?? "";
   for (const [field, value] of Object.entries(changes.resources ?? {})) {

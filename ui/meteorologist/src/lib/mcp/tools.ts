@@ -115,6 +115,7 @@ export function describeApplication(app: WebApplication, publicUrl: string): Rec
     url: app.status?.url,
     hostnames: spec.hostnames ?? [],
     replicas: spec.replicas,
+    region: spec.region,
     port: spec.port ?? app.status?.port,
     healthCheckPath: spec.healthCheck?.path,
     resources: spec.resources,
@@ -191,6 +192,11 @@ const CHANGES_PROPERTIES: Record<string, unknown> = {
     required: ["repository"],
   },
   replicas: { type: "integer", minimum: 0 },
+  region: {
+    type: ["string", "null"],
+    description:
+      "The region its pods run in, as a node's topology.kubernetes.io/region code, such as sea. Leave it out unless asked: by default it runs where its namespace places it, beside its database. A namespace that requires its region keeps every pod there, and Cirrus won't roll out an application asking for another; Provisioned says so. null removes it.",
+  },
   port: {
     type: ["integer", "null"],
     description: "The port it listens on. Leave it out, or null, to use the image's EXPOSE.",

@@ -310,6 +310,36 @@ A namespace's share of the cards is capped with a ResourceQuota on
 `requests.nvidia.com/gpu` or `requests.amd.com/gpu`, which
 Meteorologist's namespace settings set.
 
+### Its region
+
+`spec.region` runs one application's pods in a region of its own, as a
+node's `topology.kubernetes.io/region`:
+
+```yaml
+spec:
+  region: eur
+```
+
+Cirrus gives the Deployment's pods, and the migration Job's, a
+`nodeSelector` on the region. The installer's placement policy leaves
+a pod alone when its `nodeSelector` already names a region, so the
+application's region takes the place of its namespace's rather than
+being added to it. Left out, the application runs wherever its
+namespace places it, which is anywhere for a namespace with no region.
+
+It's for a namespace with no region, or one that only `prefers` its
+region. A namespace that `requires` its region has promised that every
+pod in it runs there, so an application there asking for another
+isn't rolled out: `Provisioned` is False and says why. Asking for the
+region the namespace requires changes nothing, so that's allowed
+(`src/reconcile/region.rs`).
+
+Only the application moves. Its Postgres, queue and bucket stay where
+they are, so a region far from them slows every request that uses
+them. A disk volume stays on the node it was made on, so moving an
+application that has one leaves its pods unschedulable, which
+`Healthy` reports.
+
 ### Volumes
 
 ```yaml

@@ -171,6 +171,9 @@ export interface SharedValueSpec {
 export interface WebApplicationSpec {
   image: ImageSpec;
   replicas?: number;
+  // A node's topology.kubernetes.io/region, for a namespace that
+  // doesn't require one of its own (./region.ts)
+  region?: string;
   port?: number;
   env?: EnvVar[];
   secrets?: SecretValueSpec[];

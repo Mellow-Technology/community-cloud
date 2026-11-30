@@ -37,12 +37,10 @@ use crate::offerings::{ServiceOffering, may_connect};
 use crate::reconcile::bucket::BUCKETS_LABEL;
 use crate::reconcile::environment::SHARED;
 use crate::reconcile::network::{GATEWAY_LABEL, GATEWAY_LABEL_VALUE};
+use crate::reconcile::region::REGION_LABEL;
 use crate::reconcile::volumes::bytes;
 use crate::resources::{self, BUCKET, FIELD_MANAGER, Kind, POSTGRES_CLUSTER, VHOST};
 use crate::settings::Settings;
-
-// Kubernetes' own label for the region a node is in
-const REGION_LABEL: &str = "topology.kubernetes.io/region";
 
 // How often a namespace is looked at again on its own
 const REQUEUE: Duration = Duration::from_secs(180);
