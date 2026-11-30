@@ -35,7 +35,7 @@ spec:
           # Pinned, so the operator and the CRD beside it move together.
           # Released from a cirrus-v<version> tag; see
           # .github/workflows/cirrus.yml.
-          image: ghcr.io/mellow-technology/cirrus:0.11.0
+          image: ghcr.io/mellow-technology/cirrus:0.11.1
           ports:
             - name: http
               containerPort: 8080
@@ -68,8 +68,10 @@ spec:
             requests:
               cpu: 20m
               memory: 32Mi
+            # Room for what it watches across the cluster, every Secret
+            # and ConfigMap among them, which grows with the cluster
             limits:
-              memory: 128Mi
+              memory: 256Mi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
