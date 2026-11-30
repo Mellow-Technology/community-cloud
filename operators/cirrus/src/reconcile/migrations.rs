@@ -108,6 +108,7 @@ pub fn build(app: &WebApplication, image: &str, env_from: &[String], env: &[EnvV
                     containers: vec![container],
                     restart_policy: Some("Never".to_string()),
                     image_pull_secrets: workload::pull_secrets(app),
+                    node_selector: super::region::node_selector(app),
                     ..Default::default()
                 }),
             },

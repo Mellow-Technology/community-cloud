@@ -52,6 +52,17 @@ pub struct WebApplicationSpec {
     #[serde(default = "default_replicas")]
     pub replicas: i32,
 
+    /// The region its pods run in, as a node's
+    /// topology.kubernetes.io/region, such as "sea". Left out, they run
+    /// wherever the namespace places them. Only for a namespace with no
+    /// region, or one it only prefers: one that requires its region
+    /// keeps every pod there, and an application asking for another is
+    /// held back with Provisioned saying why. A disk volume stays on the
+    /// node it was made on, so moving an application that has one
+    /// leaves its pods waiting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+
     /// The port the application listens on for HTTP. Left out, it's
     /// read from the image: the one TCP port its Dockerfile EXPOSEs.
     #[serde(default, skip_serializing_if = "Option::is_none")]

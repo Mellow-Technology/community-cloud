@@ -7,6 +7,8 @@
 //! 1. What the application depends on — Postgres, a bucket, RabbitMQ.
 //!    Until every one of them is ready there's nothing to roll out,
 //!    since an application started without its database only crashes.
+//!    A region the namespace doesn't allow holds it back here too
+//!    (see region.rs).
 //! 2. The forge: its webhook, and a poll for a release it missed,
 //!    which settles the image to run.
 //! 3. The port it listens on: the spec's, or the one the image
@@ -42,6 +44,7 @@ pub mod pods;
 pub mod port;
 pub mod postgres;
 pub mod rabbitmq;
+pub mod region;
 pub mod source;
 pub mod variables;
 pub mod volumes;
@@ -321,6 +324,12 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
     let mut origins = Vec::new();
     let mut problems = Vec::new();
     let mut pending = Vec::new();
+    // Where it runs, which a namespace requiring its region overrules
+    match region::ensure(ctx, app).await {
+        Ok(()) => {}
+        Err(Error::NotPermitted(message)) => problems.push(message),
+        Err(error) => return Err(error),
+    }
     if app.spec.postgres.is_some() {
         settle(
             "postgres",

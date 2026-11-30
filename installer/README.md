@@ -324,7 +324,9 @@ when there isn't.
 
 A pod can be an exception to its namespace. One labelled
 `placement.community-cloud.technology/exempt: "true"` is left alone,
-and so is one whose `nodeSelector` names a region of its own. The label
+and so is one whose `nodeSelector` names a region of its own — which is
+how a Cirrus WebApplication's `spec.region` runs one application
+somewhere else, in a namespace that only prefers its region. The label
 has to be on the pod, so for one an operator makes it goes wherever
 that operator takes pod labels from — a chart's `podLabels`,
 CloudNativePG's `inheritedMetadata`.

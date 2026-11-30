@@ -119,7 +119,13 @@ know about:
   itself, what's connected to it. Cirrus's finalizer removes the
   RabbitMQ vhost and GitLab webhook, and Kubernetes the rest it made;
   the database and the bucket's contents are kept. An application
-  waiting on that shows as Deleting.
+  waiting on that shows as Deleting. Its region (`spec.region`) is
+  chosen under "How it runs", from the regions the nodes are in, when
+  the namespace has no region or only prefers one
+  (`src/lib/webapp/region.ts`). Where the namespace requires its
+  region, the form says the application runs there instead, and an
+  application already asking for another is shown as a warning, with
+  a button to take it off, since Cirrus won't roll it out.
 
 - **Storage**, in two tabs, each with its own address and the
   namespace filter carried between them:
