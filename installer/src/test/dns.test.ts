@@ -127,6 +127,43 @@ describe("what an instance is told", () => {
   });
 });
 
+describe("a provider run as a webhook", () => {
+  const [instance] = getDnsInstances({
+    ...BASE,
+    dns: {
+      providers: [{ ...office, provider: "digitalocean", domains: ["example.test", "example.org"], credentials: { DO_TOKEN: "secret-token" } }],
+    },
+  });
+  const values = parse(buildExternalDnsValues(instance!));
+
+  it("runs DigitalOcean through its webhook, since ExternalDNS dropped it", () => {
+    assert.equal(values.provider.name, "webhook");
+    assert.equal(values.provider.webhook.image.repository, "ghcr.io/amoniacou/external-dns-digitalocean-webhook");
+  });
+
+  it("puts the webhook's API and health checks where the chart looks for them", () => {
+    assert.deepEqual(values.provider.webhook.args, ["--port=8888", "--health-port=8080"]);
+  });
+
+  it("gives the credentials to the webhook alone", () => {
+    assert.deepEqual(values.env, []);
+    assert.deepEqual(values.provider.webhook.env[0], {
+      name: "DO_TOKEN",
+      valueFrom: { secretKeyRef: { name: "external-dns-office", key: "DO_TOKEN" } },
+    });
+  });
+
+  it("holds the webhook to the provider's domains too", () => {
+    assert.deepEqual(values.provider.webhook.env[1], { name: "DO_DOMAIN_FILTER", value: "example.test,example.org" });
+    assert.deepEqual(values.domainFilters, ["example.test", "example.org"]);
+  });
+
+  it("leaves other providers in ExternalDNS", () => {
+    const [plain] = getDnsInstances({ ...BASE, dns: { providers: [office] } });
+    assert.deepEqual(parse(buildExternalDnsValues(plain!)).provider, { name: "cloudflare" });
+  });
+});
+
 describe("checking a dns section", () => {
   it("accepts the fixture's office and client, kept apart", async () => {
     const config = await loadFixtureConfig();
@@ -201,7 +238,7 @@ describe("the bundle", () => {
     const install = DnsCommands(config).find((command) => command.name === "helm-install-external-dns-office-cc-office") as TerminalCommandSpec;
     const text = (install.command as Function)();
 
-    assert.match(text, /--version '1\.23\.0'/);
+    assert.match(text, /--version '1\.24\.0'/);
     assert.match(text, /--namespace 'external-dns'/);
   });
 

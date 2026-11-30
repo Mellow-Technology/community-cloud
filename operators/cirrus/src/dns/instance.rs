@@ -10,13 +10,18 @@
 //! release, while every instance here shares cirrus-external-dns from
 //! Cirrus.rbac.yaml, so Cirrus only ever binds it and never writes
 //! RBAC rules of its own.
+//!
+//! A provider ExternalDNS no longer carries itself runs as a webhook,
+//! a second container beside it, as the chart runs one: DigitalOcean,
+//! since ExternalDNS 0.21. The list of them is DNS_WEBHOOKS in the
+//! installer's dns.ts, and WEBHOOKS here, kept the same.
 
 use std::collections::BTreeMap;
 
 use k8s_openapi::api::apps::v1::{Deployment, DeploymentSpec, DeploymentStrategy};
 use k8s_openapi::api::core::v1::{
-    Capabilities, Container, ContainerPort, EnvFromSource, HTTPGetAction, PodSecurityContext, PodSpec, PodTemplateSpec,
-    Probe, SeccompProfile, SecretEnvSource, SecurityContext, ServiceAccount,
+    Capabilities, Container, ContainerPort, EnvFromSource, EnvVar, HTTPGetAction, PodSecurityContext, PodSpec,
+    PodTemplateSpec, Probe, SeccompProfile, SecretEnvSource, SecurityContext, ServiceAccount,
 };
 use k8s_openapi::api::rbac::v1::{ClusterRoleBinding, RoleRef, Subject};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelector;
@@ -28,9 +33,9 @@ use super::DnsProvider;
 use crate::naming::{dns_instance_name, short_hash};
 use crate::settings::Settings;
 
-// The ExternalDNS the installer's pinned chart (1.23.0) runs: 0.23,
-// the first to follow routes through a ListenerSet to their Gateway
-pub const IMAGE: &str = "registry.k8s.io/external-dns/external-dns:v0.23.0";
+// The ExternalDNS the installer's pinned chart (1.24.0) runs. 0.23 was
+// the first to follow routes through a ListenerSet to their Gateway.
+pub const IMAGE: &str = "registry.k8s.io/external-dns/external-dns:v0.24.0";
 
 // The ClusterRole every instance is bound to, in Cirrus.rbac.yaml
 pub const CLUSTER_ROLE: &str = "cirrus-external-dns";
@@ -45,8 +50,42 @@ const SOURCE: &str = "gateway-httproute";
 // The chart's port for ExternalDNS's health and metrics
 const PORT: i32 = 7979;
 
-// The chart's user: ExternalDNS's own image runs as it
+// The chart's user: ExternalDNS's own image runs as it, and so do the
+// webhooks', which are distroless's nonroot
 const USER: i64 = 65532;
+
+// The chart's port for a webhook's health checks. Its API is on 8888,
+// where ExternalDNS looks for it unless told otherwise.
+const WEBHOOK_HEALTH_PORT: i32 = 8080;
+
+/// A provider run as a webhook.
+pub struct Webhook {
+    /// The name a DnsProvider gives as its provider
+    pub provider: &'static str,
+    pub image: &'static str,
+    /// What puts its API and health checks where ExternalDNS and the
+    /// chart expect them
+    pub args: &'static [&'static str],
+    /// Where it reads the domains it may touch, so it's held to them as
+    /// well as ExternalDNS
+    pub domain_filter_variable: Option<&'static str>,
+}
+
+// DigitalOcean's webhook carries on the in-tree provider's code and
+// reads the same DO_TOKEN, so a Secret made for that one still works.
+// Its own defaults have the API on 8080 and health on 8888, the other
+// way round from the chart.
+pub const WEBHOOKS: &[Webhook] = &[Webhook {
+    provider: "digitalocean",
+    image: "ghcr.io/amoniacou/external-dns-digitalocean-webhook:1.0.4",
+    args: &["--port=8888", "--health-port=8080"],
+    domain_filter_variable: Some("DO_DOMAIN_FILTER"),
+}];
+
+/// The webhook a provider runs as, if it's one ExternalDNS dropped.
+pub fn webhook(provider: &str) -> Option<&'static Webhook> {
+    WEBHOOKS.iter().find(|webhook| webhook.provider == provider)
+}
 
 /// The TXT owner ID an instance marks its records with. Unique among
 /// everything that might write the same zone, other clusters included,
@@ -124,7 +163,11 @@ pub fn args(dns: &DnsProvider, settings: &Settings, namespace: &str) -> Vec<Stri
             .iter()
             .map(|domain| format!("--exclude-domains={domain}")),
     );
-    args.push(format!("--provider={}", dns.spec.provider));
+    let provider_name = match webhook(&dns.spec.provider) {
+        Some(_) => "webhook",
+        None => dns.spec.provider.as_str(),
+    };
+    args.push(format!("--provider={provider_name}"));
     args.push(format!("--namespace={namespace}"));
     // "--force-default-targets" is what makes the target apply when the
     // source has addresses of its own, which a Gateway always does
@@ -161,11 +204,11 @@ pub fn cluster_role_binding(dns: &DnsProvider, settings: &Settings, namespace: &
     }
 }
 
-fn health_probe(initial_delay: i32, failure_threshold: i32) -> Probe {
+fn health_probe(port: &str, initial_delay: i32, failure_threshold: i32) -> Probe {
     Probe {
         http_get: Some(HTTPGetAction {
             path: Some("/healthz".to_string()),
-            port: IntOrString::String("http".to_string()),
+            port: IntOrString::String(port.to_string()),
             ..Default::default()
         }),
         initial_delay_seconds: Some(initial_delay),
@@ -177,41 +220,74 @@ fn health_probe(initial_delay: i32, failure_threshold: i32) -> Probe {
     }
 }
 
+fn security_context() -> SecurityContext {
+    SecurityContext {
+        allow_privilege_escalation: Some(false),
+        capabilities: Some(Capabilities {
+            drop: Some(vec!["ALL".to_string()]),
+            ..Default::default()
+        }),
+        privileged: Some(false),
+        read_only_root_filesystem: Some(true),
+        run_as_group: Some(USER),
+        run_as_non_root: Some(true),
+        run_as_user: Some(USER),
+        ..Default::default()
+    }
+}
+
 pub fn deployment(dns: &DnsProvider, settings: &Settings, namespace: &str) -> Deployment {
     let provider = dns.name_any();
     let name = dns_instance_name(&provider, namespace);
+    let credentials = vec![EnvFromSource {
+        secret_ref: Some(SecretEnvSource {
+            name: dns.credentials_secret(),
+            optional: None,
+        }),
+        ..Default::default()
+    }];
+    let webhook = webhook(&dns.spec.provider);
+
+    // With a webhook, the credentials go to it, and ExternalDNS itself
+    // holds none
+    let sidecar = webhook.map(|webhook| Container {
+        name: "webhook".to_string(),
+        image: Some(webhook.image.to_string()),
+        args: Some(webhook.args.iter().map(|arg| arg.to_string()).collect()),
+        env_from: Some(credentials.clone()),
+        env: webhook.domain_filter_variable.map(|variable| {
+            vec![EnvVar {
+                name: variable.to_string(),
+                value: Some(dns.spec.domains.join(",")),
+                ..Default::default()
+            }]
+        }),
+        ports: Some(vec![ContainerPort {
+            name: Some("http-webhook".to_string()),
+            container_port: WEBHOOK_HEALTH_PORT,
+            protocol: Some("TCP".to_string()),
+            ..Default::default()
+        }]),
+        liveness_probe: Some(health_probe("http-webhook", 10, 2)),
+        readiness_probe: Some(health_probe("http-webhook", 5, 6)),
+        security_context: Some(security_context()),
+        ..Default::default()
+    });
+
     let container = Container {
         name: "external-dns".to_string(),
         image: Some(IMAGE.to_string()),
         args: Some(args(dns, settings, namespace)),
-        env_from: Some(vec![EnvFromSource {
-            secret_ref: Some(SecretEnvSource {
-                name: dns.credentials_secret(),
-                optional: None,
-            }),
-            ..Default::default()
-        }]),
+        env_from: webhook.is_none().then_some(credentials),
         ports: Some(vec![ContainerPort {
             name: Some("http".to_string()),
             container_port: PORT,
             protocol: Some("TCP".to_string()),
             ..Default::default()
         }]),
-        liveness_probe: Some(health_probe(10, 2)),
-        readiness_probe: Some(health_probe(5, 6)),
-        security_context: Some(SecurityContext {
-            allow_privilege_escalation: Some(false),
-            capabilities: Some(Capabilities {
-                drop: Some(vec!["ALL".to_string()]),
-                ..Default::default()
-            }),
-            privileged: Some(false),
-            read_only_root_filesystem: Some(true),
-            run_as_group: Some(USER),
-            run_as_non_root: Some(true),
-            run_as_user: Some(USER),
-            ..Default::default()
-        }),
+        liveness_probe: Some(health_probe("http", 10, 2)),
+        readiness_probe: Some(health_probe("http", 5, 6)),
+        security_context: Some(security_context()),
         ..Default::default()
     };
     Deployment {
@@ -234,7 +310,7 @@ pub fn deployment(dns: &DnsProvider, settings: &Settings, namespace: &str) -> De
                 }),
                 spec: Some(PodSpec {
                     service_account_name: Some(name),
-                    containers: vec![container],
+                    containers: std::iter::once(container).chain(sidecar).collect(),
                     security_context: Some(PodSecurityContext {
                         fs_group: Some(65534),
                         run_as_non_root: Some(true),
@@ -338,6 +414,54 @@ pub mod tests {
             (subject.name.as_str(), subject.namespace.as_deref()),
             ("cirrus-dns-acme-acme", Some("external-dns"))
         );
+    }
+
+    #[test]
+    fn runs_digitalocean_through_its_webhook() {
+        let mut dns = provider();
+        dns.spec.provider = "digitalocean".into();
+        dns.spec.args = vec![];
+        assert!(args(&dns, &settings(), "acme").contains(&"--provider=webhook".to_string()));
+
+        let pod = deployment(&dns, &settings(), "acme")
+            .spec
+            .unwrap()
+            .template
+            .spec
+            .unwrap();
+        let [external_dns, webhook] = pod.containers.as_slice() else {
+            panic!("expected ExternalDNS and its webhook");
+        };
+        // The credentials go to the webhook alone
+        assert_eq!(external_dns.env_from, None);
+        assert_eq!(
+            webhook.env_from.as_ref().unwrap()[0].secret_ref.as_ref().unwrap().name,
+            "cirrus-dns-acme"
+        );
+        assert_eq!(
+            webhook.image.as_deref(),
+            Some("ghcr.io/amoniacou/external-dns-digitalocean-webhook:1.0.4")
+        );
+        // Its API where ExternalDNS looks, its health where the probes do
+        assert_eq!(webhook.args.as_deref().unwrap(), ["--port=8888", "--health-port=8080"]);
+        assert_eq!(webhook.ports.as_ref().unwrap()[0].container_port, 8080);
+        let filter = &webhook.env.as_ref().unwrap()[0];
+        assert_eq!(
+            (filter.name.as_str(), filter.value.as_deref()),
+            ("DO_DOMAIN_FILTER", Some("acme.test,acme.example"))
+        );
+    }
+
+    #[test]
+    fn runs_other_providers_alone() {
+        let pod = deployment(&provider(), &settings(), "acme")
+            .spec
+            .unwrap()
+            .template
+            .spec
+            .unwrap();
+        assert_eq!(pod.containers.len(), 1);
+        assert!(pod.containers[0].env_from.is_some());
     }
 
     #[test]

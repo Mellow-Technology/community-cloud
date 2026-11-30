@@ -795,8 +795,8 @@ spec:
                 type: string
               provider:
                 description: |-
-                  The ExternalDNS provider: cloudflare, aws, google, digitalocean,
-                  rfc2136 and so on.
+                  The ExternalDNS provider: cloudflare, aws, google, rfc2136 and so
+                  on, or digitalocean, which runs through its webhook.
                 type: string
               target:
                 description: |-
