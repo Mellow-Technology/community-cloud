@@ -1,0 +1,46 @@
+/**
+ * @file
+ * The network map: where the cluster's nodes are, and the traffic
+ * between them. Only for people who can list nodes; see
+ * src/lib/map/network.ts.
+ */
+import type { Metadata } from "next";
+
+import { ErrorNotice } from "@/components/ErrorNotice";
+import { NetworkMap } from "@/components/NetworkMap";
+import { PageHeader } from "@/components/PageHeader";
+import styles from "@/components/page.module.scss";
+import { getKube } from "@/lib/kube";
+import { isForbidden, settle } from "@/lib/kube/client";
+import { worldPaths } from "@/lib/map/geography";
+import { getNetworkMap } from "@/lib/map/network";
+
+export const metadata: Metadata = { title: "Network map" };
+
+// Traffic is read as the page is asked for, never cached
+export const dynamic = "force-dynamic";
+
+/**
+ * @returns
+ */
+export default async function MapPage() {
+  const map = await settle(async () => getNetworkMap(await getKube()));
+  const world = worldPaths();
+
+  return (
+    <>
+      <PageHeader
+        eyebrow="Cluster"
+        title="Network map"
+        description="Where the cluster's nodes are, and how busy the links between them have been over the last minute."
+      />
+      {map.ok ? (
+        <NetworkMap initial={map.value} land={world.land} sphere={world.sphere} />
+      ) : isForbidden(map.error) ? (
+        <p className={styles.empty}>The network map is for cluster admins: it needs nodes to be listable.</p>
+      ) : (
+        <ErrorNotice error={map.error} title="Couldn't draw the network map" />
+      )}
+    </>
+  );
+}

@@ -45,6 +45,7 @@ import {
 import { ENV_LABEL } from "../environment";
 import { getApiServerOverride, getDevKubeconfig, getNamespaceListerTokenFile, hasDevKubeconfig } from "../config";
 import type { ClusterUsage, KubeletNodeSummary } from "../cluster";
+import { REGION_LABEL as NODE_REGION_LABEL, ZONE_LABEL, type MapNode } from "../map/sites";
 import { DNS_PLURAL, type DnsProvider } from "../dns/types";
 import { parseQuantity } from "../quantity";
 import {
@@ -434,6 +435,31 @@ function clientFor(config: KubeConfig): KubeClient {
           }),
         );
         return { nodes: usage, podPhases: pods.items.map((pod) => pod.status?.phase ?? "Unknown") };
+      }),
+
+    listMapNodes: () =>
+      attempt(async (): Promise<MapNode[]> => {
+        const nodes = await core.listNode();
+        return nodes.items.map((node) => {
+          const labels = node.metadata?.labels ?? {};
+          return {
+            name: node.metadata?.name ?? "",
+            zone: labels[ZONE_LABEL],
+            region: labels[NODE_REGION_LABEL],
+            ready: (node.status?.conditions ?? []).some(
+              (condition) => condition.type === "Ready" && condition.status === "True",
+            ),
+            roles: Object.keys(labels)
+              .filter((label) => label.startsWith("node-role.kubernetes.io/"))
+              .map((label) => label.slice("node-role.kubernetes.io/".length))
+              .sort(),
+            annotations: node.metadata?.annotations ?? {},
+            addresses: (node.status?.addresses ?? [])
+              .filter((address) => address.type === "InternalIP" || address.type === "ExternalIP")
+              .map((address) => address.address),
+            podCidrs: node.spec?.podCIDRs ?? (node.spec?.podCIDR ? [node.spec.podCIDR] : []),
+          };
+        });
       }),
 
     listRegions: () =>

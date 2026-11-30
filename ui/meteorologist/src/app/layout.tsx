@@ -76,6 +76,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               { href: "/apps", label: "Applications" },
               { href: "/storage", label: "Storage" },
               { href: "/office", label: "Office" },
+              { href: "/map", label: "Map" },
             ]}
             actions={
               <>

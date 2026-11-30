@@ -1,0 +1,291 @@
+// The network map. Colours come from GUI Mellow's tokens, so it follows
+// the theme in light and dark.
+
+.layout {
+  // A ready site's green. The theme's success green is much lighter than
+  // its blue and red in dark mode, and reads as lime beside them; this is
+  // a deeper one at their lightness, following the theme's color-scheme
+  --map-ready: light-dark(oklch(0.56 0.13 158), oklch(0.68 0.14 158));
+
+  display: grid;
+  gap: var(--gm-space-4);
+}
+
+.figure {
+  margin: 0;
+  border: 1px solid var(--gm-color-border-subtle);
+  border-radius: var(--gm-radius-lg, 12px);
+  background: var(--gm-color-surface);
+  padding: var(--gm-space-3);
+}
+
+.map {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.sphere {
+  fill: var(--gm-color-surface-sunken);
+  stroke: var(--gm-color-border-subtle);
+}
+
+.land {
+  fill: var(--gm-color-border-subtle);
+  stroke: var(--gm-color-border);
+  stroke-width: 0.5;
+}
+
+.arc {
+  fill: none;
+  stroke: var(--gm-color-primary);
+  stroke-linecap: round;
+  stroke-opacity: 0.75;
+  stroke-dasharray: 6 6;
+  animation: flow linear infinite;
+}
+
+@keyframes flow {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+// Traffic between a site's nodes, or between pods on one node: dashes
+// going round it, paced as the arcs are
+.ring {
+  fill: none;
+  stroke: var(--gm-color-primary);
+  stroke-opacity: 0.6;
+  stroke-dasharray: 4 4;
+  animation: flow linear infinite;
+}
+
+// Amber, as red is traffic leaving the cluster
+.arc.dropping,
+.ring.dropping {
+  stroke: var(--gm-color-warning);
+}
+
+// Traffic leaving the cluster, red, or entering it, blue. Each dot is
+// drawn at its marker and moved by its own --near-* and --far-*
+// (MapMarks.tsx); a hollow one is the share that was dropped
+.dot {
+  stroke-width: 0;
+  opacity: 0;
+  // Longhands: the minifier reads a shorthand without a name as none
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  pointer-events: none;
+}
+
+.leaving .dot {
+  fill: var(--gm-color-danger);
+  stroke: var(--gm-color-danger);
+  animation-name: leave;
+}
+
+.entering .dot {
+  fill: var(--gm-color-primary);
+  stroke: var(--gm-color-primary);
+  animation-name: enter;
+}
+
+.dot.hollow {
+  fill: none;
+  stroke-width: 1.5;
+}
+
+// Away from the site, fading out; a moment's fade in, so it doesn't pop
+@keyframes leave {
+  0% {
+    transform: translate(var(--near-x), var(--near-y));
+    opacity: 0;
+  }
+
+  12% {
+    opacity: 0.9;
+  }
+
+  100% {
+    transform: translate(var(--far-x), var(--far-y));
+    opacity: 0;
+  }
+}
+
+// Toward the site, fading in; gone as it reaches the marker
+@keyframes enter {
+  0% {
+    transform: translate(var(--far-x), var(--far-y));
+    opacity: 0;
+  }
+
+  88% {
+    opacity: 0.9;
+  }
+
+  100% {
+    transform: translate(var(--near-x), var(--near-y));
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arc,
+  .ring {
+    animation: none;
+  }
+
+  // Still where they'd pass, halfway out
+  .dot {
+    animation: none;
+    opacity: 0.6;
+    transform: translate(calc((var(--near-x) + var(--far-x)) / 2), calc((var(--near-y) + var(--far-y)) / 2));
+  }
+}
+
+.site {
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: none;
+
+    .marker {
+      stroke: var(--gm-color-focus);
+      stroke-width: 3;
+    }
+  }
+
+  &[data-selected] .marker {
+    stroke: var(--gm-color-heading);
+    stroke-width: 3;
+  }
+}
+
+// A site's on the map or a node's in a site's diagram, by its group's
+// tone; the legend's, by their own
+.site[data-tone="success"] .marker,
+.node[data-tone="success"] .marker,
+.marker[data-tone="success"] {
+  fill: var(--map-ready);
+}
+
+.site[data-tone="warning"] .marker,
+.marker[data-tone="warning"] {
+  fill: var(--gm-color-warning);
+}
+
+.site[data-tone="danger"] .marker,
+.node[data-tone="danger"] .marker,
+.marker[data-tone="danger"] {
+  fill: var(--gm-color-danger);
+}
+
+// Solid, with no border: one only while chosen or focused
+.marker {
+  stroke: none;
+  stroke-linejoin: round;
+}
+
+// Placed by its country: paler, as where it is is a guess
+.approximate {
+  fill-opacity: 0.55;
+}
+
+.diagram {
+  display: block;
+  width: 100%;
+  max-width: 520px;
+  height: auto;
+  margin-inline: auto;
+  margin-block-end: var(--gm-space-2);
+}
+
+.label {
+  fill: var(--gm-color-heading);
+  font-size: 13px;
+  font-weight: 600;
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: var(--gm-color-surface);
+  stroke-width: 3px;
+  pointer-events: none;
+}
+
+.note {
+  color: var(--gm-color-text-muted);
+  font-size: var(--gm-text-sm);
+  margin: 0;
+}
+
+// What the map's marks mean, under it: a still drawing of each, the
+// same classes the map uses, and what it is
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gm-space-2) var(--gm-space-5, 1.5rem);
+  margin-block-start: var(--gm-space-2);
+  color: var(--gm-color-text-muted);
+  font-size: var(--gm-text-sm);
+
+  // Still: the map moves enough
+  * {
+    animation: none !important;
+  }
+
+  .dot {
+    opacity: 1;
+  }
+}
+
+// Under the map, centred on a line of its own, with the legend below a
+// rule
+.trafficTitle {
+  flex-basis: 100%;
+  margin: 0 0 var(--gm-space-1);
+  padding-block-end: var(--gm-space-3);
+  border-block-end: 1px solid var(--gm-color-border-subtle);
+  text-align: center;
+  color: var(--gm-color-heading);
+  font-weight: 600;
+}
+
+.legendGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gm-space-2) var(--gm-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.legendTitle {
+  color: var(--gm-color-heading);
+  font-weight: 600;
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gm-space-2);
+}
+
+.swatch {
+  flex: none;
+  width: 28px;
+  height: 16px;
+  overflow: visible;
+}
+
+.panels {
+  display: grid;
+  gap: var(--gm-space-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+}
+
+.subheading {
+  font-size: var(--gm-text-sm);
+  color: var(--gm-color-text-muted);
+  margin-block: var(--gm-space-4) var(--gm-space-2);
+}

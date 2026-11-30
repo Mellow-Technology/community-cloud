@@ -137,6 +137,37 @@ know about:
   application already asking for another is shown as a warning, with
   a button to take it off, since Cirrus won't roll it out.
 
+- **Map** (`/map`, CC-51): the cluster's sites where they are, and the
+  traffic between them over the last minute, for people who can list
+  nodes. A site is a zone (`topology.kubernetes.io/zone`); it's placed
+  by its nodes' `location.community-cloud.technology/latitude` and
+  `/longitude` annotations, named by `/site`, or else by the country in
+  the zone's name (`sea-th-1` is Thailand), drawn paler as
+  approximate. Coordinates are rounded to a tenth of a degree, since
+  plenty of nodes are in people's homes. Traffic is Hubble Relay's flow
+  stream (`METEOROLOGIST_HUBBLE_RELAY`), one stream per process, opened
+  when the map is first asked for and closed after ten idle minutes.
+  Each flow is counted once, as it leaves a node and not as a reply,
+  over a sliding minute, per (node, destination address, verdict); the
+  addresses are matched to nodes by their own and their pod CIDRs when
+  the map is asked for, as the person asking, and only counts between
+  nodes and sites leave the server (`src/lib/map/`). These are flows,
+  not bytes: Hubble doesn't count bytes. Arcs between sites are drawn
+  as curves on the flat Equal Earth map, from Natural Earth's land via
+  world-atlas, drawn on the server. An arc's width is its rate, and its
+  speed is its rate next to the busiest on the map; amber has drops.
+  Traffic between a site's nodes is a dashed ring going round it, paced
+  the same way. Traffic leaving the cluster is red dots moving out from
+  the site it left at; traffic entering it is blue dots moving in;
+  hollow dots are the dropped share. A site with a gateway node (the
+  installer's `gateway` role) is a diamond. What enters is what the
+  Cilium Gateway's Envoy passes on to pods (Cilium's ingress identity),
+  counted at the node it came in at, with no client addresses kept.
+  Only L3/L4 flows are counted, as a request through the Gateway also
+  comes as an L7 flow. Choosing a site draws its nodes and the traffic
+  between them, a ring round a node for traffic between pods on it, and
+  lists their traffic.
+
 - **Storage**, in two tabs, each with its own address and the
   namespace filter carried between them:
   - **Buckets** (`/storage`): list, view, create, edit and delete
@@ -583,6 +614,7 @@ sign-in from a laptop.
 | `METEOROLOGIST_ALLOW_KUBECONFIG_IN_PRODUCTION` |                              | `true` to let `next start` use the kubeconfig mode                                                                                                                                                                               |
 | `METEOROLOGIST_NAMESPACE_LISTER_TOKEN_FILE`    | limited access               | A token that may list namespaces. Without it, people who can't list namespaces themselves find none                                                                                                                              |
 | `METEOROLOGIST_FIXTURE_NAMESPACES`             |                              | In `fixtures` mode, the namespaces to act as if limited to, comma separated                                                                                                                                                      |
+| `METEOROLOGIST_HUBBLE_RELAY`                   |                              | Hubble Relay as host:port, such as `hubble-relay.kube-system.svc:80`, for the network map's traffic. Unset, the map shows where nodes are and no traffic                                                                         |
 
 Put local settings in `.env.local`, which git ignores.
 
