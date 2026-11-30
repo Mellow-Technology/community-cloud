@@ -74,6 +74,7 @@ describe("links", () => {
     { node: "a", destination: "100.100.0.3", verdict: "dropped" as const, count: 6 },
     { node: "a", destination: "10.42.1.9", verdict: "forwarded" as const, count: 60 },
     { node: "c", destination: "198.51.100.1", verdict: "forwarded" as const, count: 30 },
+    { node: "b", destination: "", verdict: "forwarded" as const, entering: true, count: 12 },
   ];
 
   test("between nodes are rates, busiest first", () => {
@@ -81,6 +82,18 @@ describe("links", () => {
       { from: "a", to: "c", forwarded: 2, dropped: 0.1 },
       { from: "a", to: "b", forwarded: 1, dropped: 0 },
       { from: "c", forwarded: 0.5, dropped: 0 },
+      { to: "b", forwarded: 0.2, dropped: 0 },
+    ]);
+  });
+
+  test("entering the cluster is kept apart from going to an address", () => {
+    const window = new TrafficWindow();
+    window.add({ node: "a", destination: "", verdict: "forwarded" }, 1_000);
+    window.add({ node: "a", destination: "", verdict: "forwarded", entering: true }, 1_000);
+    window.add({ node: "a", destination: "", verdict: "forwarded", entering: true }, 1_500);
+    expect(window.totals(2_000)).toEqual([
+      { node: "a", destination: "", verdict: "forwarded", count: 1 },
+      { node: "a", destination: "", verdict: "forwarded", entering: true, count: 2 },
     ]);
   });
 
@@ -90,6 +103,7 @@ describe("links", () => {
       { from: "sea-th-1", to: "eur-de-1", forwarded: 2, dropped: 0.1 },
       { from: "sea-th-1", to: "sea-th-1", forwarded: 1, dropped: 0 },
       { from: "eur-de-1", forwarded: 0.5, dropped: 0 },
+      { to: "sea-th-1", forwarded: 0.2, dropped: 0 },
     ]);
   });
 });

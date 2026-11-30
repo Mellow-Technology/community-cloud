@@ -16,6 +16,13 @@
  * matches neither is outside the cluster. Nothing but these counts
  * leaves the server: no pod names, no addresses.
  *
+ * Traffic entering the cluster is counted too, as a flow with no
+ * address: where it came in, not where from. Visitors reach the cluster
+ * through the Cilium Gateway's Envoy on a node, and what Hubble sees is
+ * Envoy passing each request on to a pod, from the identity Cilium
+ * keeps for that (./hubble.ts). Each such flow is both a link from that
+ * node to the pod and traffic that entered the cluster at that node.
+ *
  * These are flow events, not bytes. Hubble doesn't count bytes, so the
  * map shows how busy a link is, not how much it carries.
  */
@@ -32,6 +39,9 @@ export interface FlowRecord {
   // The address it went to
   destination: string;
   verdict: Verdict;
+  // That it came into the cluster at the node, rather than going to the
+  // address: such a flow has no address
+  entering?: boolean;
 }
 
 // What the map shows a minute of
@@ -45,6 +55,9 @@ const OVERFLOW_ADDRESS = "";
 
 // Between a key's parts: no node name or address has one
 const SEPARATOR = "\u0000";
+
+// A key's last part, for traffic entering the cluster
+const ENTERING = "in";
 
 /**
  * Counts of flows a second, over the last minute.
@@ -71,9 +84,10 @@ export class TrafficWindow {
       this.seconds.set(second, bucket);
       this.prune(second);
     }
-    let key = [flow.node, flow.destination, flow.verdict].join(SEPARATOR);
+    const entering = flow.entering ? ENTERING : "";
+    let key = [flow.node, flow.destination, flow.verdict, entering].join(SEPARATOR);
     if (!bucket.has(key) && bucket.size >= MAX_KEYS_PER_SECOND) {
-      key = [flow.node, OVERFLOW_ADDRESS, flow.verdict].join(SEPARATOR);
+      key = [flow.node, OVERFLOW_ADDRESS, flow.verdict, entering].join(SEPARATOR);
     }
     bucket.set(key, (bucket.get(key) ?? 0) + 1);
   }
@@ -95,8 +109,14 @@ export class TrafficWindow {
       }
     }
     return [...totals].map(([key, count]) => {
-      const [node = "", destination = "", verdict] = key.split(SEPARATOR);
-      return { node, destination, verdict: verdict as Verdict, count };
+      const [node = "", destination = "", verdict, entering] = key.split(SEPARATOR);
+      return {
+        node,
+        destination,
+        verdict: verdict as Verdict,
+        ...(entering === ENTERING && { entering: true }),
+        count,
+      };
     });
   }
 
@@ -167,14 +187,27 @@ export function nodeResolver(nodes: MapNode[]): (address: string) => string | un
 }
 
 /**
- * Traffic from one node to another, or out of the cluster, a second.
+ * Traffic from one node to another, out of the cluster, or into it, a
+ * second.
  */
 export interface NodeLink {
-  from: string;
+  // A node, or nothing for outside the cluster
+  from?: string;
   // A node, or nothing for outside the cluster
   to?: string;
   forwarded: number;
   dropped: number;
+}
+
+/**
+ * A link's ends, leaving out one that's outside the cluster.
+ *
+ * @param from
+ * @param to
+ * @returns
+ */
+function ends(from: string | undefined, to: string | undefined): { from?: string; to?: string } {
+  return { ...(from !== undefined && { from }), ...(to !== undefined && { to }) };
 }
 
 /**
@@ -192,9 +225,11 @@ export function nodeLinks(
 ): NodeLink[] {
   const links = new Map<string, NodeLink>();
   for (const total of totals) {
-    const to = total.destination === OVERFLOW_ADDRESS ? undefined : resolve(total.destination);
-    const key = `${total.node}${SEPARATOR}${to ?? ""}`;
-    const link = links.get(key) ?? { from: total.node, ...(to !== undefined ? { to } : {}), forwarded: 0, dropped: 0 };
+    const [from, to] = total.entering
+      ? [undefined, total.node]
+      : [total.node, total.destination === OVERFLOW_ADDRESS ? undefined : resolve(total.destination)];
+    const key = `${from ?? ""}${SEPARATOR}${to ?? ""}`;
+    const link = links.get(key) ?? { ...ends(from, to), forwarded: 0, dropped: 0 };
     link[total.verdict] += total.count / seconds;
     links.set(key, link);
   }
@@ -202,10 +237,11 @@ export function nodeLinks(
 }
 
 /**
- * Traffic between sites, or within one, or out of the cluster.
+ * Traffic between sites, within one, out of the cluster or into it.
  */
 export interface SiteLink {
-  from: string;
+  // A site, or nothing for outside the cluster
+  from?: string;
   // A site, or nothing for outside the cluster
   to?: string;
   forwarded: number;
@@ -227,11 +263,12 @@ export function siteLinks(links: NodeLink[], sites: Site[]): SiteLink[] {
   }
   const totals = new Map<string, SiteLink>();
   for (const link of links) {
-    const from = siteOf.get(link.from);
+    const from = link.from === undefined ? undefined : siteOf.get(link.from);
     const to = link.to === undefined ? undefined : siteOf.get(link.to);
-    if (from === undefined || (link.to !== undefined && to === undefined)) continue;
-    const key = `${from}${SEPARATOR}${to ?? ""}`;
-    const total = totals.get(key) ?? { from, ...(to !== undefined ? { to } : {}), forwarded: 0, dropped: 0 };
+    // An end that's a node in no site the person can see
+    if ((link.from !== undefined && from === undefined) || (link.to !== undefined && to === undefined)) continue;
+    const key = `${from ?? ""}${SEPARATOR}${to ?? ""}`;
+    const total = totals.get(key) ?? { ...ends(from, to), forwarded: 0, dropped: 0 };
     total.forwarded += link.forwarded;
     total.dropped += link.dropped;
     totals.set(key, total);

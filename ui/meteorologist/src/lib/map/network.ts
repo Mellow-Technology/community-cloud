@@ -56,6 +56,14 @@ const FIXTURE_RATES: Array<[from: string, to: string, base: number, swing: numbe
   ["fra-1", "10.42.3.2", 4, 2],
   ["fra-1", "203.0.113.10", 12, 6],
   ["nyc-1", "198.51.100.7", 3, 2],
+  ["sea-2", "10.42.2.8", 6, 3],
+  ["sea-1", "203.0.113.40", 2, 1],
+];
+
+// Traffic entering the cluster at each fixture gateway: a base and swing
+const FIXTURE_ENTERING: Array<[node: string, base: number, swing: number]> = [
+  ["fra-1", 14, 6],
+  ["nyc-1", 5, 3],
 ];
 
 /**
@@ -74,7 +82,15 @@ function fixtureTotals(now: number): Array<FlowRecord & { count: number }> {
     // One link with something dropped, to show what that looks like
     if (index === 3) flows.push({ node, destination, verdict: "dropped", count: 18 });
     return flows;
-  });
+  }).concat(
+    FIXTURE_ENTERING.map(([node, base, swing], index) => ({
+      node,
+      destination: "",
+      verdict: "forwarded" as const,
+      entering: true,
+      count: Math.round(Math.max(0, base + swing * Math.sin(phase + index * 2)) * WINDOW_SECONDS),
+    })),
+  );
 }
 
 /**

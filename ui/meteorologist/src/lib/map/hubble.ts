@@ -15,6 +15,12 @@
  * skips whatever else a message carries. That keeps the .proto files
  * out of the build, and the stream small.
  *
+ * Only L3/L4 flows are counted: a request through the Gateway also
+ * comes as an L7 flow, which would count it twice. A flow from Cilium's
+ * ingress identity, its Envoy passing a visitor's request on to a pod,
+ * is also counted as traffic entering the cluster at the node it's seen
+ * on.
+ *
  * Relay has no authentication, so it's reached inside the cluster at
  * METEOROLOGIST_HUBBLE_RELAY, such as hubble-relay.kube-system.svc:80.
  * Who may see the result is the map's own check, on the person asking
@@ -32,9 +38,12 @@ syntax = "proto3";
 package observer;
 message BoolValue { bool value = 1; }
 message IP { string source = 1; string destination = 2; }
+message Endpoint { uint32 identity = 2; }
 message Flow {
   int32 verdict = 2;
   IP IP = 5;
+  Endpoint source = 8;
+  int32 Type = 10;
   string node_name = 11;
   int32 traffic_direction = 22;
   BoolValue is_reply = 26;
@@ -59,6 +68,9 @@ message GetFlowsResponse {
 const FORWARDED = 1;
 const DROPPED = 2;
 const EGRESS = 2;
+const L7 = 2;
+// Cilium's reserved identity for its Ingress and Gateway Envoy
+const INGRESS_IDENTITY = 8;
 
 const METHOD = "/observer.Observer/GetFlows";
 
@@ -70,6 +82,8 @@ const LAST_RETRY_MS = 30 * 1000;
 interface DecodedFlow {
   verdict?: number;
   IP?: { destination?: string };
+  source?: { identity?: number };
+  Type?: number;
   node_name?: string;
 }
 
@@ -145,8 +159,11 @@ class HubbleStream {
       const verdict: Verdict | undefined =
         flow?.verdict === FORWARDED ? "forwarded" : flow?.verdict === DROPPED ? "dropped" : undefined;
       const destination = flow?.IP?.destination;
-      if (verdict === undefined || !destination || !flow?.node_name) return;
+      if (verdict === undefined || !destination || !flow?.node_name || flow.Type === L7) return;
       this.window.add({ node: flow.node_name, destination, verdict });
+      if (flow.source?.identity === INGRESS_IDENTITY) {
+        this.window.add({ node: flow.node_name, destination: "", verdict, entering: true });
+      }
       // Closed between flows rather than on a timer of its own
       if (Date.now() - this.lastAsked > IDLE_MS) this.close();
     });

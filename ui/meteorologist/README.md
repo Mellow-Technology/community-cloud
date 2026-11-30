@@ -142,7 +142,7 @@ know about:
   nodes. A site is a zone (`topology.kubernetes.io/zone`); it's placed
   by its nodes' `location.community-cloud.technology/latitude` and
   `/longitude` annotations, named by `/site`, or else by the country in
-  the zone's name (`sea-th-1` is Thailand), drawn dashed as
+  the zone's name (`sea-th-1` is Thailand), drawn paler as
   approximate. Coordinates are rounded to a tenth of a degree, since
   plenty of nodes are in people's homes. Traffic is Hubble Relay's flow
   stream (`METEOROLOGIST_HUBBLE_RELAY`), one stream per process, opened
@@ -154,8 +154,19 @@ know about:
   nodes and sites leave the server (`src/lib/map/`). These are flows,
   not bytes: Hubble doesn't count bytes. Arcs between sites are drawn
   as curves on the flat Equal Earth map, from Natural Earth's land via
-  world-atlas, drawn on the server; traffic within a site is a ring.
-  Choosing a site lists its nodes and their traffic.
+  world-atlas, drawn on the server. An arc's width is its rate, and its
+  speed is its rate next to the busiest on the map; amber has drops.
+  Traffic between a site's nodes is a dashed ring going round it, paced
+  the same way. Traffic leaving the cluster is red dots moving out from
+  the site it left at; traffic entering it is blue dots moving in;
+  hollow dots are the dropped share. A site with a gateway node (the
+  installer's `gateway` role) is a diamond. What enters is what the
+  Cilium Gateway's Envoy passes on to pods (Cilium's ingress identity),
+  counted at the node it came in at, with no client addresses kept.
+  Only L3/L4 flows are counted, as a request through the Gateway also
+  comes as an L7 flow. Choosing a site draws its nodes and the traffic
+  between them, a ring round a node for traffic between pods on it, and
+  lists their traffic.
 
 - **Storage**, in two tabs, each with its own address and the
   namespace filter carried between them:
