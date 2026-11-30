@@ -89,6 +89,8 @@ export interface WebApplicationForm {
   imagePullSecrets: string;
 
   replicas: string;
+  // Blank runs it wherever its namespace places it
+  region: string;
   port: string;
   healthCheckPath: string;
   cpuRequest: string;
@@ -155,6 +157,7 @@ export function emptyForm(namespace = ""): WebApplicationForm {
     tag: DEFAULT_TAG,
     imagePullSecrets: "",
     replicas: String(DEFAULT_REPLICAS),
+    region: "",
     // Blank: read from the image
     port: "",
     healthCheckPath: "",
@@ -264,6 +267,7 @@ export function toForm(app: WebApplication, storedSecrets?: string[]): WebApplic
     tag: spec.image.tag ?? DEFAULT_TAG,
     imagePullSecrets: (spec.imagePullSecrets ?? []).join(", "),
     replicas: String(spec.replicas ?? DEFAULT_REPLICAS),
+    region: spec.region ?? "",
     port: spec.port !== undefined ? String(spec.port) : "",
     healthCheckPath: spec.healthCheck?.path ?? "",
     cpuRequest: spec.resources?.requests?.cpu ?? "",
@@ -427,6 +431,7 @@ export function fromForm(form: WebApplicationForm, base?: WebApplication): WebAp
 
   spec.image = { ...spec.image, repository: form.repository.trim(), tag: nonEmpty(form.tag) ?? DEFAULT_TAG };
   spec.replicas = toInteger(form.replicas) ?? DEFAULT_REPLICAS;
+  setOrDelete(spec, "region", nonEmpty(form.region));
   // Left out, Cirrus reads it from the image
   const port = toInteger(form.port);
   if (port === undefined) {
@@ -568,6 +573,9 @@ const ENV_NAME = /^[-._a-zA-Z][-._a-zA-Z0-9]*$/;
 // wildcard first one
 const HOSTNAME = /^(\*\.)?[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$/;
 
+// A region code, as a node's label has it
+const REGION = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
+
 // A Kubernetes quantity, near enough: a number and an optional suffix
 const QUANTITY = /^\d+(\.\d+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$/;
 
@@ -609,6 +617,10 @@ export function validateForm(form: WebApplicationForm): Partial<Record<keyof Web
   const replicas = toInteger(form.replicas);
   if (replicas === undefined || replicas < 0) {
     errors.replicas = "A whole number, zero or more.";
+  }
+
+  if (form.region.trim() !== "" && !REGION.test(form.region.trim())) {
+    errors.region = "A region code, such as sea.";
   }
 
   // Blank is fine: Cirrus reads it from the image

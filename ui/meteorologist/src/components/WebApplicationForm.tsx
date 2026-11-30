@@ -51,6 +51,8 @@ import {
   type VolumeRow,
   type WebApplicationForm as FormModel,
 } from "@/lib/webapp/form";
+import { REGIONS, regionName, sortRegions } from "@/lib/regions";
+import { regionChoice, regionProblem } from "@/lib/webapp/region";
 import { pullSecretsFor, registryOf, type PullSecret } from "@/lib/webapp/registry";
 import { DEFAULT_GITLAB_REF, STORAGE_TYPES, type StorageType } from "@/lib/webapp/types";
 import { GitLabImagePicker } from "./GitLabImagePicker";
@@ -90,6 +92,9 @@ export interface WebApplicationFormProps {
   offerings: OfferingChoice[];
   // Present when editing: the version the form was opened at
   resourceVersion?: string;
+  // The regions the cluster's nodes are in; empty when they couldn't
+  // be listed, and every region is offered
+  regions?: string[];
 }
 
 /**
@@ -101,6 +106,7 @@ export function WebApplicationForm({
   namespaces: initialNamespaces,
   offerings,
   resourceVersion,
+  regions = [],
 }: WebApplicationFormProps) {
   const router = useRouter();
   const editing = resourceVersion !== undefined;
@@ -117,6 +123,9 @@ export function WebApplicationForm({
   const namespace = namespaces.find((choice) => choice.name === form.namespace);
   const warnings = capabilityWarnings(form, namespace?.labels);
   const postgres = namespace && postgresNote(namespace);
+  const placement = regionChoice(namespace?.labels);
+  const misplaced = regionProblem(form, namespace?.labels);
+  const offeredRegions = regions.length > 0 ? regions : REGIONS.map((region) => region.code);
   const connections = namespace?.gitlabConnections ?? [];
   // An application's connection that's an unmarked Secret, from
   // before connections, is still offered
@@ -424,6 +433,53 @@ export function WebApplicationForm({
             hint="Answers 2xx once the application can serve. Rollouts wait for it."
             {...text("healthCheckPath")}
           />
+          {placement.open ? (
+            <SelectField
+              label="Region"
+              value={form.region}
+              error={shownErrors.region}
+              hint={
+                (placement.namespaceRegion !== ""
+                  ? `${form.namespace} prefers ${regionName(placement.namespaceRegion)}; choose another to run this application there instead. `
+                  : "") +
+                "Its database, queue and bucket stay where they are, so a region far from them slows every request that uses them." +
+                (regions.length > 0
+                  ? ""
+                  : " The regions the cluster's nodes are in couldn't be listed, so every region is offered; pods in one without nodes wait.")
+              }
+              onChange={(event) => set("region", event.target.value)}
+              options={[
+                {
+                  value: "",
+                  label:
+                    placement.namespaceRegion === ""
+                      ? "Anywhere"
+                      : `The namespace's — ${regionName(placement.namespaceRegion)}, preferred`,
+                },
+                ...sortRegions(offeredRegions).map((region) => ({ value: region, label: regionName(region) })),
+                // A region set by hand that no node is in now
+                ...(form.region !== "" && !offeredRegions.includes(form.region)
+                  ? [{ value: form.region, label: `${regionName(form.region)} (no nodes)` }]
+                  : []),
+              ]}
+            />
+          ) : misplaced !== undefined ? (
+            <Alert
+              tone="warning"
+              title="Its region isn't allowed here"
+              actions={
+                <Button size="sm" variant="secondary" onClick={() => set("region", "")}>
+                  Run it in {regionName(placement.namespaceRegion)}
+                </Button>
+              }
+            >
+              {misplaced}
+            </Alert>
+          ) : (
+            <p className={styles.note}>
+              Runs in {regionName(placement.namespaceRegion)}, which {form.namespace} requires of every pod in it.
+            </p>
+          )}
           <Disclosure title="CPU and memory">
             <p className={styles.note}>Left empty, the application gets 256Mi of memory and no CPU limit.</p>
             <div className={styles.row}>
@@ -707,9 +763,9 @@ export function WebApplicationForm({
             {saveError}
           </Alert>
         )}
-        {warnings.length > 0 && (
+        {(warnings.length > 0 || misplaced !== undefined) && (
           <Alert tone="warning" title="It can be saved, but won't fully work yet">
-            {warnings.map((warning) => warning.message).join(" ")}
+            {[...warnings.map((warning) => warning.message), ...(misplaced !== undefined ? [misplaced] : [])].join(" ")}
           </Alert>
         )}
         <div className={styles.buttons}>

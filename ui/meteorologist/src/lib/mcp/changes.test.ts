@@ -71,6 +71,15 @@ describe("an update", () => {
     expect(updated({ volumes: [{ name: "data", mountPath: "/data", size: "1Gi" }] }).problems).toEqual([]);
   });
 
+  test("sets a region, and takes it away with null", () => {
+    const { app, problems } = updated({ region: "eur" });
+    expect(problems).toEqual([]);
+    expect(app.spec.region).toBe("eur");
+    const back = applyChanges(toForm(app), { region: null }).form;
+    expect(fromForm(back, app).spec.region).toBeUndefined();
+    expect(updated({ region: "South East" }).problems).toEqual(["region: A region code, such as sea."]);
+  });
+
   test("says what isn't valid in the agent's own names for the fields", () => {
     expect(updated({ healthCheckPath: "up", resources: { memoryLimit: "lots" } }).problems).toEqual([
       "healthCheckPath: A path, starting with /.",

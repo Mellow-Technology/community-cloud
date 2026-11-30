@@ -115,6 +115,7 @@ pub fn deployment(app: &WebApplication, image: &str, port: i32, env_from: &[Stri
                     containers: vec![main],
                     image_pull_secrets: pull_secrets(app),
                     volumes: super::volumes::pod_volumes(app),
+                    node_selector: super::region::node_selector(app),
                     ..Default::default()
                 }),
             },
@@ -202,6 +203,18 @@ mod tests {
         assert_eq!(pod.containers[0].image.as_deref(), Some("img@sha256:1"));
         let env_from = pod.containers[0].env_from.clone().unwrap();
         assert_eq!(env_from[0].secret_ref.as_ref().unwrap().name, "shop-postgres");
+    }
+
+    #[test]
+    fn runs_in_the_region_it_asks_for() {
+        let mut app = app();
+        let anywhere = deployment(&app, "img", 8080, &[], &[]);
+        assert_eq!(anywhere.spec.unwrap().template.spec.unwrap().node_selector, None);
+
+        app.spec.region = Some("eur".into());
+        let placed = deployment(&app, "img", 8080, &[], &[]);
+        let selector = placed.spec.unwrap().template.spec.unwrap().node_selector.unwrap();
+        assert_eq!(selector["topology.kubernetes.io/region"], "eur");
     }
 
     #[test]
