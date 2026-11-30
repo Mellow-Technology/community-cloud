@@ -557,6 +557,13 @@ routes and writes only the provider's domains, with every key of the
 credentials Secret as an environment variable. A route naming a
 domain its namespace wasn't given is simply ignored.
 
+`digitalocean` is no longer part of ExternalDNS (it left in 0.21), so
+for it Cirrus runs
+[its webhook](https://github.com/amoniacou/external-dns-digitalocean-webhook)
+beside ExternalDNS instead. The credentials Secret goes to the webhook
+alone and holds `DO_TOKEN`, as it did before, and the webhook is told
+the provider's domains too.
+
 This is the same design as the installer's `dns` section
 (`installer/src/util/dns.ts`), kept in the cluster instead, so a
 team's or a client's domain can be added from Meteorologist without

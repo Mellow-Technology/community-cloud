@@ -46,15 +46,47 @@ import { GatewayMode } from "./types.ts";
 // credentials in it aren't readable by anyone with access to one.
 export const DNS_NAMESPACE = "external-dns";
 
-// The chart, and the release of it. Pinned: 1.23 is ExternalDNS 0.23,
-// which follows routes through a ListenerSet to their Gateway — the
-// way every application here is attached — and the chart that can
-// switch that on.
+// The chart, and the release of it. Pinned: 1.24 is ExternalDNS 0.24.
+// 0.23 was the first to follow routes through a ListenerSet to their
+// Gateway — the way every application here is attached — and 1.23 the
+// first chart that can switch that on.
 export const EXTERNAL_DNS_CHART = {
   repo: "https://kubernetes-sigs.github.io/external-dns/",
   name: "external-dns",
 };
-export const EXTERNAL_DNS_CHART_VERSION = "1.23.0";
+export const EXTERNAL_DNS_CHART_VERSION = "1.24.0";
+
+/**
+ * A provider ExternalDNS no longer carries itself, run as a webhook: a
+ * second container beside ExternalDNS that it reaches on localhost.
+ *
+ * - image: the webhook's, pinned like the chart
+ * - args: what puts its API on 8888 and its health checks on 8080,
+ *   where the chart and ExternalDNS expect them
+ * - domainFilterVariable: where it reads the domains it may touch, so
+ *   it's held to them as well as ExternalDNS
+ */
+export interface DnsWebhook {
+  image: { repository: string; tag: string };
+  args: string[];
+  domainFilterVariable?: string;
+}
+
+// Keyed by the name a configuration gives as "provider". DigitalOcean
+// left ExternalDNS in 0.21, and the webhook carrying on its code reads
+// the same DO_TOKEN the in-tree provider did, so a configuration
+// written for that one works unchanged. Its own defaults have the API
+// on 8080 and health on 8888, the other way round from the chart.
+export const DNS_WEBHOOKS: Record<string, DnsWebhook> = {
+  digitalocean: {
+    image: { repository: "ghcr.io/amoniacou/external-dns-digitalocean-webhook", tag: "1.0.4" },
+    args: ["--port=8888", "--health-port=8080"],
+    domainFilterVariable: "DO_DOMAIN_FILTER",
+  },
+};
+
+// The webhook image's user, distroless's nonroot, as ExternalDNS's is
+const WEBHOOK_USER = 65532;
 
 // What ExternalDNS reads hostnames from. Routes are how everything
 // here is reached; nothing is exposed through a Service or an Ingress.
@@ -72,7 +104,7 @@ const NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
  *
  * - name: names the instances and their credentials
  * - provider: an ExternalDNS provider — cloudflare, aws, google,
- *   digitalocean, rfc2136 and so on
+ *   rfc2136 and so on — or one in DNS_WEBHOOKS, like digitalocean
  * - domains: the domains its instances may write. A record outside
  *   them is never touched.
  * - excludeDomains: parts of those domains that belong to someone
@@ -190,9 +222,42 @@ export function buildExternalDnsValues(instance: DnsInstance): string {
   const credentials = Object.keys(provider.credentials ?? {});
   const managed = { "app.kubernetes.io/managed-by": "community-cloud" };
 
+  const env = credentials.map((key) => ({
+    name: key,
+    valueFrom: { secretKeyRef: { name: getCredentialsSecretName(provider), key } },
+  }));
+  const webhook = DNS_WEBHOOKS[provider.provider];
+
   return stringify({
     fullnameOverride: instance.release,
-    provider: { name: provider.provider },
+
+    // With a webhook, the credentials go to it, and ExternalDNS itself
+    // holds none
+    provider:
+      webhook === undefined
+        ? { name: provider.provider }
+        : {
+            name: "webhook",
+            webhook: {
+              image: webhook.image,
+              args: webhook.args,
+              env: [
+                ...env,
+                ...(webhook.domainFilterVariable !== undefined
+                  ? [{ name: webhook.domainFilterVariable, value: provider.domains.join(",") }]
+                  : []),
+              ],
+              securityContext: {
+                allowPrivilegeEscalation: false,
+                capabilities: { drop: ["ALL"] },
+                privileged: false,
+                readOnlyRootFilesystem: true,
+                runAsGroup: WEBHOOK_USER,
+                runAsNonRoot: true,
+                runAsUser: WEBHOOK_USER,
+              },
+            },
+          },
     sources: SOURCES,
 
     // Every application is attached to the Gateway through a
@@ -232,10 +297,7 @@ export function buildExternalDnsValues(instance: DnsInstance): string {
       ...(provider.args ?? []),
     ],
 
-    env: credentials.map((key) => ({
-      name: key,
-      valueFrom: { secretKeyRef: { name: getCredentialsSecretName(provider), key } },
-    })),
+    env: webhook === undefined ? env : [],
 
     commonLabels: managed,
     nodeSelector: { "node-role.kubernetes.io/worker": "worker" },

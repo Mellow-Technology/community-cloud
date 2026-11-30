@@ -47,8 +47,8 @@ use serde::{Deserialize, Serialize};
 )]
 #[serde(rename_all = "camelCase")]
 pub struct DnsProviderSpec {
-    /// The ExternalDNS provider: cloudflare, aws, google, digitalocean,
-    /// rfc2136 and so on.
+    /// The ExternalDNS provider: cloudflare, aws, google, rfc2136 and so
+    /// on, or digitalocean, which runs through its webhook.
     pub provider: String,
 
     /// The domains its instances may write. A record outside them is

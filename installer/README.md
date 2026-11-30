@@ -840,6 +840,14 @@ being published. `args` passes provider settings through. `target`
 can be set per provider too, and `policy` is `sync` (records go when
 their route does) or `upsert-only` (nothing is ever removed).
 
+DigitalOcean is no longer part of ExternalDNS (it left in 0.21).
+`"provider": "digitalocean"` still works: the instance runs
+[its webhook](https://github.com/amoniacou/external-dns-digitalocean-webhook)
+beside ExternalDNS, which gets the credentials — `DO_TOKEN` — in its
+place and is held to the provider's `domains` as well. The in-tree
+provider's `--digitalocean-…` flags went with it, so don't put them in
+`args`.
+
 Records are marked with an owner ID per instance, so instances sharing
 a zone — or records made by hand, or another cluster's — are left
 alone.
