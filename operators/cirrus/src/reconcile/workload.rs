@@ -75,6 +75,7 @@ pub fn pull_secrets(app: &WebApplication) -> Option<Vec<LocalObjectReference>> {
 pub fn deployment(app: &WebApplication, image: &str, port: i32, env_from: &[String], env: &[EnvVar]) -> Deployment {
     let (namespace, name) = super::identity(app);
     let mut main = container(app, image, env_from, env);
+    main.resources = main.resources.map(|resources| super::gpu::with_gpus(app, resources));
     main.volume_mounts = super::volumes::mounts(app);
     main.ports = Some(vec![ContainerPort {
         name: Some("http".to_string()),
@@ -114,6 +115,7 @@ pub fn deployment(app: &WebApplication, image: &str, port: i32, env_from: &[Stri
                 spec: Some(PodSpec {
                     containers: vec![main],
                     image_pull_secrets: pull_secrets(app),
+                    runtime_class_name: super::gpu::runtime_class(app),
                     volumes: super::volumes::pod_volumes(app),
                     ..Default::default()
                 }),
@@ -121,8 +123,10 @@ pub fn deployment(app: &WebApplication, image: &str, port: i32, env_from: &[Stri
             // A volume on disk is on one node and shared by every copy,
             // so a rolling update's extra copy could wait for room on
             // that node forever: the old copies go first instead. A RAM
-            // disk is each pod's own, so it doesn't need this
-            strategy: super::volumes::has_disks(app).then(|| DeploymentStrategy {
+            // disk is each pod's own, so it doesn't need this. GPUs are
+            // the same: the extra copy would wait for a card the old
+            // ones hold, and a cluster may have only the one
+            strategy: (super::volumes::has_disks(app) || app.spec.gpu.is_some()).then(|| DeploymentStrategy {
                 type_: Some("Recreate".to_string()),
                 rolling_update: None,
             }),
@@ -202,6 +206,22 @@ mod tests {
         assert_eq!(pod.containers[0].image.as_deref(), Some("img@sha256:1"));
         let env_from = pod.containers[0].env_from.clone().unwrap();
         assert_eq!(env_from[0].secret_ref.as_ref().unwrap().name, "shop-postgres");
+    }
+
+    #[test]
+    fn gives_its_copies_gpus_and_replaces_them_to_roll_out() {
+        let mut app = app();
+        app.spec.gpu = Some(crate::crd::GpuSpec {
+            vendor: crate::crd::GpuVendor::Nvidia,
+            count: 1,
+        });
+        let spec = deployment(&app, "img", 8080, &[], &[]).spec.unwrap();
+        assert_eq!(spec.strategy.unwrap().type_.as_deref(), Some("Recreate"));
+        let pod = spec.template.spec.unwrap();
+        assert_eq!(pod.runtime_class_name.as_deref(), Some("nvidia"));
+        let limits = pod.containers[0].resources.clone().unwrap().limits.unwrap();
+        assert_eq!(limits["nvidia.com/gpu"].0, "1");
+        assert_eq!(limits["memory"].0, "256Mi");
     }
 
     #[test]

@@ -30,7 +30,9 @@ import {
   DEFAULT_TAG,
   DEFAULT_TOKEN_KEY,
   KIND,
+  NVIDIA_GPU_MAX,
   type ConnectionSpec,
+  type GpuVendor,
   type OfferSpec,
   type StorageType,
   type VolumeSpec,
@@ -95,6 +97,9 @@ export interface WebApplicationForm {
   memoryRequest: string;
   cpuLimit: string;
   memoryLimit: string;
+  // "" for none
+  gpuVendor: GpuVendor | "";
+  gpuCount: string;
 
   hostnames: string[];
 
@@ -162,6 +167,8 @@ export function emptyForm(namespace = ""): WebApplicationForm {
     memoryRequest: "",
     cpuLimit: "",
     memoryLimit: "",
+    gpuVendor: "",
+    gpuCount: "1",
     hostnames: [],
     postgres: false,
     bucket: false,
@@ -270,6 +277,8 @@ export function toForm(app: WebApplication, storedSecrets?: string[]): WebApplic
     memoryRequest: spec.resources?.requests?.memory ?? "",
     cpuLimit: spec.resources?.limits?.cpu ?? "",
     memoryLimit: spec.resources?.limits?.memory ?? "",
+    gpuVendor: spec.gpu?.vendor ?? "",
+    gpuCount: String(spec.gpu?.count ?? 1),
     hostnames: [...(spec.hostnames ?? [])],
     postgres: spec.postgres !== undefined,
     bucket: spec.bucket !== undefined,
@@ -456,6 +465,15 @@ export function fromForm(form: WebApplicationForm, base?: WebApplication): WebAp
 
   setOrDelete(spec, "resources", buildResources(form, spec.resources));
 
+  if (form.gpuVendor === "") {
+    delete spec.gpu;
+  } else {
+    // One is Cirrus's default, so it's left out
+    const count = toInteger(form.gpuCount) ?? 1;
+    spec.gpu = { ...spec.gpu, vendor: form.gpuVendor, ...(count !== 1 ? { count } : {}) };
+    if (count === 1) delete spec.gpu.count;
+  }
+
   const pullSecrets = splitList(form.imagePullSecrets);
   setOrDelete(spec, "imagePullSecrets", pullSecrets.length > 0 ? pullSecrets : undefined);
 
@@ -625,6 +643,16 @@ export function validateForm(form: WebApplicationForm): Partial<Record<keyof Web
     const value = form[field].trim();
     if (value !== "" && !QUANTITY.test(value)) {
       errors[field] = "A Kubernetes quantity, such as 250m, 512Mi or 10Gi.";
+    }
+  }
+
+  if (form.gpuVendor !== "") {
+    const count = toInteger(form.gpuCount);
+    if (count === undefined || count < 1) {
+      errors.gpuCount = "A whole number of cards, one or more.";
+    } else if (form.gpuVendor === "nvidia" && count > NVIDIA_GPU_MAX) {
+      errors.gpuCount =
+        "One: NVIDIA cards are shared by time-slicing, where a second would only be another turn on the same card.";
     }
   }
 

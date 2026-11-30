@@ -32,7 +32,14 @@
  *   values, or anything else. The agent never sees what's in them, and
  *   replacing one with a plain value would put a secret in the spec.
  */
-import { DEFAULT_GITLAB_REF, DEFAULT_GITLAB_URL, DEFAULT_TOKEN_KEY, type StorageType } from "../webapp/types";
+import {
+  DEFAULT_GITLAB_REF,
+  DEFAULT_GITLAB_URL,
+  DEFAULT_TOKEN_KEY,
+  GPU_VENDORS,
+  type GpuVendor,
+  type StorageType,
+} from "../webapp/types";
 import { PROTOCOLS } from "../offerings/types";
 import { validateForm, type WebApplicationForm } from "../webapp/form";
 
@@ -47,6 +54,8 @@ export interface ApplicationChanges {
   port?: number | null;
   healthCheckPath?: string | null;
   resources?: Partial<Record<"cpuRequest" | "memoryRequest" | "cpuLimit" | "memoryLimit", string | null>>;
+  // A GPU for each copy; null takes it away
+  gpu?: { vendor: GpuVendor; count?: number } | null;
   postgres?: boolean;
   rabbitmq?: boolean;
   bucket?: boolean | { quota?: string };
@@ -77,6 +86,7 @@ const FIELD_NAMES: Partial<Record<keyof WebApplicationForm, string>> = {
   cpuLimit: "resources.cpuLimit",
   memoryLimit: "resources.memoryLimit",
   bucketQuota: "bucket.quota",
+  gpuCount: "gpu.count",
   migrationCommand: "migrations.command",
   migrationTimeoutSeconds: "migrations.timeoutSeconds",
   serviceConnections: "connections",
@@ -114,6 +124,17 @@ export function applyChanges(
   for (const [field, value] of Object.entries(changes.resources ?? {})) {
     if (field in form && value !== undefined) {
       form[field as "cpuRequest" | "memoryRequest" | "cpuLimit" | "memoryLimit"] = value ?? "";
+    }
+  }
+
+  if (changes.gpu === null) {
+    form.gpuVendor = "";
+  } else if (changes.gpu !== undefined) {
+    if ((GPU_VENDORS as readonly string[]).includes(changes.gpu.vendor)) {
+      form.gpuVendor = changes.gpu.vendor;
+      form.gpuCount = String(changes.gpu.count ?? 1);
+    } else {
+      problems.push(`gpu.vendor: one of ${GPU_VENDORS.join(", ")}.`);
     }
   }
 

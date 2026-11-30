@@ -4,7 +4,8 @@
  * to know about each: its labels, whether it has a Postgres yet, how
  * much storage its quota leaves, its GitLab connections, its registry
  * credentials and the registries they're for, which DNS providers
- * publish it, and its shared environment values, by name only.
+ * publish it, its shared environment values, by name only, and the
+ * GPUs Cirrus reports the cluster has.
  */
 import "server-only";
 
@@ -18,6 +19,7 @@ import { acrossNamespaces, namespacesAllowing } from "./access";
 import { PULL_SECRET_TYPE } from "./settings";
 import { REGISTRY_ANNOTATION, registriesIn, type PullSecret } from "../webapp/registry";
 import { POSTGRES_CLUSTER } from "../postgres";
+import { readCapabilities } from "../mcp/capabilities";
 
 /**
  * A namespace's pull Secrets and their registries: from Meteorologist's
@@ -88,6 +90,10 @@ export async function namespaceChoices(
       ].sort((a, b) => a.key.localeCompare(b.key));
     }),
   );
+  // Cirrus's report on each, for its GPUs; missing when there's none
+  const capabilities = await Promise.all(
+    namespaces.map((ns) => settle(() => readCapabilities(kube, ns.metadata.name))),
+  );
   const pullSecrets = await Promise.all(
     namespaces.map((ns, index) => {
       const listed = secrets[index];
@@ -117,6 +123,7 @@ export async function namespaceChoices(
         pullSecrets: pullSecrets[index],
         dnsProviders: dns.ok ? providersFor(dns.value, name) : undefined,
         sharedEnv: shared[index],
+        gpus: capabilities[index]?.ok ? capabilities[index].value?.gpus : undefined,
       };
     })
     .toSorted((a, b) => a.name.localeCompare(b.name));

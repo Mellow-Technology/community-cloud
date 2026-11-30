@@ -119,7 +119,11 @@ know about:
   itself, what's connected to it. Cirrus's finalizer removes the
   RabbitMQ vhost and GitLab webhook, and Kubernetes the rest it made;
   the database and the bucket's contents are kept. An application
-  waiting on that shows as Deleting.
+  waiting on that shows as Deleting. "How it runs" has a GPU field
+  (`spec.gpu`): none, NVIDIA or AMD, each with how many cards Cirrus's
+  capabilities report says the cluster has, and a card count for AMD,
+  whose cards aren't shared. Agents set it with `gpu` over MCP, which
+  refuses a vendor the cluster has no cards from.
 
 - **Storage**, in two tabs, each with its own address and the
   namespace filter carried between them:

@@ -118,6 +118,7 @@ export function describeApplication(app: WebApplication, publicUrl: string): Rec
     port: spec.port ?? app.status?.port,
     healthCheckPath: spec.healthCheck?.path,
     resources: spec.resources,
+    gpu: spec.gpu,
     postgres: spec.postgres !== undefined,
     rabbitmq: spec.rabbitmq !== undefined,
     // Its bucket in SeaweedFS, by name, or false when it has none
@@ -204,6 +205,21 @@ const CHANGES_PROPERTIES: Record<string, unknown> = {
     properties: Object.fromEntries(
       ["cpuRequest", "memoryRequest", "cpuLimit", "memoryLimit"].map((field) => [field, { type: ["string", "null"] }]),
     ),
+  },
+  gpu: {
+    type: ["object", "null"],
+    description:
+      "A GPU for each copy, only when the application uses one. get_capabilities says which vendors' cards the cluster has, how many and in which regions. Each copy holds its card while it runs, so rollouts replace the copies rather than overlapping them, and a copy waits when every card is taken. The image brings CUDA or ROCm itself. null takes it away.",
+    properties: {
+      vendor: { type: "string", enum: ["nvidia", "amd"] },
+      count: {
+        type: "integer",
+        minimum: 1,
+        description:
+          "Cards for each copy, 1 unless said. NVIDIA cards are time-sliced, shared with other pods, and only ever 1.",
+      },
+    },
+    required: ["vendor"],
   },
   postgres: {
     type: "boolean",

@@ -51,6 +51,21 @@ export interface Capabilities {
   // The namespace's shared values: a plain one's value, a secret one's
   // name alone. Missing from a Cirrus before 0.7.
   shared?: Array<{ name: string; kind: "plain" | "secret"; value?: string }>;
+  // Each vendor's GPUs across the cluster. Missing from a Cirrus
+  // before GPUs.
+  gpus?: Gpus[];
+}
+
+/**
+ * One vendor's GPUs, as the nodes' device plugins offer them.
+ */
+export interface Gpus {
+  vendor: string;
+  resource: string;
+  cards: number;
+  regions?: string[];
+  available: boolean;
+  reason?: string;
 }
 
 export const SERVICES = ["postgres", "rabbitmq", "bucket"] as const;
@@ -136,6 +151,13 @@ export function unavailable(
     }
   }
 
+  if (changes.gpu !== undefined && changes.gpu !== null && capabilities.gpus !== undefined) {
+    const gpus = capabilities.gpus.find((each) => each.vendor === changes.gpu?.vendor);
+    if (gpus !== undefined && !gpus.available) {
+      problems.push(`There are no ${gpus.resource} here: ${gpus.reason ?? "no node offers one."}`);
+    }
+  }
+
   for (const volume of changes.volumes ?? []) {
     const type = volume.type ?? "fast";
     const storage = capabilities.storage.find((each) => each.type === type);
@@ -189,6 +211,12 @@ export function availableProperties(
   const trimmed = structuredClone(properties) as Record<string, Record<string, unknown>>;
   for (const service of SERVICES) {
     if (!capabilities.services[service].available) delete trimmed[service];
+  }
+  if (capabilities.gpus !== undefined && trimmed.gpu !== undefined) {
+    const vendors = capabilities.gpus.filter((each) => each.available).map((each) => each.vendor);
+    const vendor = (trimmed.gpu.properties as Record<string, { enum?: string[] }> | undefined)?.vendor;
+    if (vendors.length === 0) delete trimmed.gpu;
+    else if (vendor !== undefined) vendor.enum = vendors;
   }
   const types = capabilities.storage.filter((each) => each.available).map((each) => each.type);
   const volumeType = (trimmed.volumes?.items as { properties?: Record<string, { enum?: string[] }> } | undefined)

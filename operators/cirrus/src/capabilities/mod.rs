@@ -17,6 +17,8 @@
 //! - egress: whether any network policy limits what it can reach
 //! - offerings: the ServiceOfferings it may connect to, its own and
 //!   those shared with it
+//! - gpus: each vendor's cards on the cluster's nodes, and which
+//!   regions they're in (spec.gpu)
 //! - shared: the values the namespace shares with its applications
 //!   (spec.shared), plain ones with their values and secret ones by
 //!   name alone, never what they are
@@ -35,7 +37,7 @@ pub mod controller;
 
 use serde::{Deserialize, Serialize};
 
-use crate::crd::StorageType;
+use crate::crd::{GpuVendor, StorageType};
 // The labels a namespace is let in with, as the reconcilers check them
 use crate::reconcile::bucket::BUCKETS_LABEL;
 use crate::reconcile::network::{GATEWAY_LABEL, GATEWAY_LABEL_VALUE};
@@ -134,6 +136,35 @@ pub struct Capabilities {
     pub offerings: Vec<Offering>,
     #[serde(default)]
     pub shared: Vec<SharedValue>,
+    /// Each vendor's GPUs, NVIDIA's and AMD's, in that order
+    #[serde(default)]
+    pub gpus: Vec<Gpus>,
+}
+
+/// One vendor's GPUs across the cluster.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Gpus {
+    pub vendor: String,
+    /// The resource a pod asks for them as
+    pub resource: String,
+    /// How many the nodes offer between them, in use or not
+    pub cards: i64,
+    /// The regions of the nodes offering them, so an application kept
+    /// to another region can be told it won't get one
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<String>,
+    pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// A node's GPUs of one vendor, as its device plugin offers them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeGpus {
+    pub vendor: GpuVendor,
+    pub cards: i64,
+    pub region: Option<String>,
 }
 
 /// One of the namespace's shared values: a plain one's value, a secret
@@ -175,6 +206,50 @@ pub struct Facts {
     /// The namespace's shared plain values, and its secret ones' names
     pub shared_plain: std::collections::BTreeMap<String, String>,
     pub shared_secret: Vec<String>,
+    /// What each node's device plugins offer, or nothing when the
+    /// nodes couldn't be read
+    pub gpus: Option<Vec<NodeGpus>>,
+}
+
+/// Each vendor's GPUs, from what the nodes offer.
+pub fn decide_gpus(nodes: Option<&[NodeGpus]>) -> Vec<Gpus> {
+    [GpuVendor::Nvidia, GpuVendor::Amd]
+        .into_iter()
+        .map(|vendor| {
+            let offering: Vec<&NodeGpus> = nodes
+                .unwrap_or_default()
+                .iter()
+                .filter(|node| node.vendor == vendor && node.cards > 0)
+                .collect();
+            let cards = offering.iter().map(|node| node.cards).sum();
+            let mut regions: Vec<String> = offering.iter().filter_map(|node| node.region.clone()).collect();
+            regions.sort();
+            regions.dedup();
+            let (available, reason) = match (nodes, cards) {
+                (None, _) => (
+                    false,
+                    Some("Cirrus couldn't read the nodes, so whether there are any isn't known.".to_string()),
+                ),
+                (Some(_), 0) => (
+                    false,
+                    Some(format!(
+                        "No node offers {}: none has a working card and the device plugin, which the installer's {} bundle sets up.",
+                        vendor.resource(),
+                        vendor.name()
+                    )),
+                ),
+                (Some(_), _) => (true, None),
+            };
+            Gpus {
+                vendor: vendor.name().to_string(),
+                resource: vendor.resource().to_string(),
+                cards,
+                regions,
+                available,
+                reason,
+            }
+        })
+        .collect()
 }
 
 /// What a namespace can have, from what was read.
@@ -270,6 +345,7 @@ pub fn decide(facts: &Facts) -> Capabilities {
                 value: None,
             }))
             .collect(),
+        gpus: decide_gpus(facts.gpus.as_deref()),
     }
 }
 
@@ -313,6 +389,41 @@ mod tests {
             storage_classes: vec!["cc-local-ssd-fast".to_string()],
             ..Facts::default()
         }
+    }
+
+    #[test]
+    fn gpus_are_counted_by_vendor_with_their_regions() {
+        let nodes = vec![
+            NodeGpus {
+                vendor: GpuVendor::Nvidia,
+                cards: 4,
+                region: Some("sea".into()),
+            },
+            NodeGpus {
+                vendor: GpuVendor::Nvidia,
+                cards: 4,
+                region: Some("eur".into()),
+            },
+            NodeGpus {
+                vendor: GpuVendor::Amd,
+                cards: 0,
+                region: Some("sea".into()),
+            },
+        ];
+        let gpus = decide_gpus(Some(&nodes));
+        assert_eq!(gpus[0].vendor, "nvidia");
+        assert_eq!(gpus[0].cards, 8);
+        assert_eq!(gpus[0].regions, ["eur", "sea"]);
+        assert!(gpus[0].available);
+        assert!(!gpus[1].available);
+        assert!(gpus[1].reason.as_deref().unwrap().contains("amd bundle"));
+    }
+
+    #[test]
+    fn gpus_are_unknown_when_the_nodes_cant_be_read() {
+        let gpus = decide_gpus(None);
+        assert!(gpus.iter().all(|each| !each.available));
+        assert!(gpus[0].reason.as_deref().unwrap().contains("couldn't read the nodes"));
     }
 
     #[test]

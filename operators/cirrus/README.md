@@ -265,6 +265,45 @@ done with it.
 A namespace already placed elsewhere when its Postgres was made keeps
 it where it is until it's restarted, as for any pod.
 
+### GPUs
+
+`spec.gpu` gives each copy a GPU, from the nodes the installer's
+`nvidia` and `amd` bundles set up:
+
+```yaml
+spec:
+  gpu:
+    vendor: nvidia   # or amd
+    count: 1         # 1 unless said; only ever 1 for nvidia
+```
+
+Cirrus adds the vendor's resource, `nvidia.com/gpu` or `amd.com/gpu`, to
+the container's limits, which is what gets a pod scheduled onto a node
+with a card free. NVIDIA's pods also get `runtimeClassName: nvidia`,
+since K3s doesn't make it the default runtime, and without it a pod is
+given a card it can't see. AMD's need nothing more: the device plugin
+passes the card's `/dev/kfd` and `/dev/dri` in. CUDA or ROCm comes in
+the image. Nothing keeps other pods off GPU nodes, so nothing needs
+tolerating (`src/reconcile/gpu.rs`).
+
+- NVIDIA cards are time-sliced, each offered as four, so a copy shares
+  its card with up to three other pods, and their memory isn't kept
+  apart. A second `nvidia.com/gpu` would only be another turn on the
+  same card, so the device plugin refuses more than one, and Cirrus
+  holds back an application asking for more, with `Provisioned` saying
+  why.
+- AMD cards are whole, one pod each. The device nodes belong to the
+  node's `render` group, so an image that doesn't run as root can't use
+  them without that group's ID in `supplementalGroups`, which Cirrus
+  doesn't set: it differs from node to node.
+
+A copy holds its card for as long as it runs, so an application with a
+GPU is rolled out by replacing its copies (`Recreate`), as one with a
+disk volume is. A rolling update's extra copy would wait for a card the
+old ones hold, and a cluster may have only the one. Migrations don't
+get a card, for the same reason. When every card is taken, a copy
+can't be scheduled, and `Healthy` says so.
+
 ### Volumes
 
 ```yaml
@@ -438,6 +477,11 @@ report as JSON under `capabilities.json` (`src/capabilities/`):
   ready.
 - `shared`: the namespace's shared values, plain ones with their
   values and secret ones by name alone.
+- `gpus`: NVIDIA's and AMD's cards, as `nvidia.com/gpu` and
+  `amd.com/gpu`: how many the nodes' device plugins offer between them,
+  in use or not, and the regions those nodes are in. Reading nodes
+  needs the `nodes` rule in the ClusterRole; without it, both are
+  reported as unknown.
 
 It's looked at again when the namespace or its shared values change,
 when an offering it lists does (in its own namespace, or one it's

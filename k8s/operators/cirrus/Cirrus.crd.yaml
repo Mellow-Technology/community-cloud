@@ -184,6 +184,33 @@ spec:
                   - name
                   type: object
                 type: array
+              gpu:
+                description: |-
+                  A GPU for each copy, from the nodes that have one. Each copy
+                  holds its card while it runs, so a rollout replaces the copies
+                  rather than running old and new side by side, which would need
+                  a card more than there may be.
+                nullable: true
+                properties:
+                  count:
+                    default: 1
+                    description: |-
+                      How many cards each copy gets. NVIDIA cards are shared by
+                      time-slicing, where a second one would only be another turn on
+                      the same card, so it's one for NVIDIA.
+                    format: int32
+                    type: integer
+                  vendor:
+                    description: |-
+                      The vendors the installer sets nodes up for: their device plugins
+                      offer cards as <vendor>.com/gpu.
+                    enum:
+                    - nvidia
+                    - amd
+                    type: string
+                required:
+                - vendor
+                type: object
               healthCheck:
                 description: |-
                   A path that answers 2xx once the application can serve. Used

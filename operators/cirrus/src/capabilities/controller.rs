@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
-use k8s_openapi::api::core::v1::{ConfigMap, Namespace, ResourceQuota, Secret};
+use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, ResourceQuota, Secret};
 use k8s_openapi::api::networking::v1::NetworkPolicy;
 use k8s_openapi::api::storage::v1::StorageClass;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
@@ -27,8 +27,11 @@ use kube::runtime::watcher;
 use kube::{Client, ResourceExt};
 use serde_json::json;
 
-use super::{CONFIG_MAP, Facts, KEY, Offering, cilium_policy_limits_egress, decide, network_policy_limits_egress};
+use super::{
+    CONFIG_MAP, Facts, KEY, NodeGpus, Offering, cilium_policy_limits_egress, decide, network_policy_limits_egress,
+};
 use crate::conditions::READY;
+use crate::crd::GpuVendor;
 use crate::error::{Error, Result};
 use crate::offerings::{ServiceOffering, may_connect};
 use crate::reconcile::bucket::BUCKETS_LABEL;
@@ -37,6 +40,9 @@ use crate::reconcile::network::{GATEWAY_LABEL, GATEWAY_LABEL_VALUE};
 use crate::reconcile::volumes::bytes;
 use crate::resources::{self, BUCKET, FIELD_MANAGER, Kind, POSTGRES_CLUSTER, VHOST};
 use crate::settings::Settings;
+
+// Kubernetes' own label for the region a node is in
+const REGION_LABEL: &str = "topology.kubernetes.io/region";
 
 // How often a namespace is looked at again on its own
 const REQUEUE: Duration = Duration::from_secs(180);
@@ -169,6 +175,34 @@ pub fn storage_room(quotas: &[ResourceQuota]) -> Option<f64> {
         .reduce(f64::min)
 }
 
+/// What each node's device plugins offer, or nothing when Cirrus may
+/// not list nodes, as an install from before it needed to can't.
+async fn node_gpus(client: &Client) -> Result<Option<Vec<NodeGpus>>> {
+    let nodes = match Api::<Node>::all(client.clone()).list(&ListParams::default()).await {
+        Ok(nodes) => nodes.items,
+        Err(kube::Error::Api(status)) if status.code == 403 => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(Some(nodes.iter().flat_map(gpus_on).collect()))
+}
+
+/// A node's GPUs, by vendor, from what it can allocate.
+pub fn gpus_on(node: &Node) -> Vec<NodeGpus> {
+    let allocatable = node.status.as_ref().and_then(|status| status.allocatable.as_ref());
+    let region = node.labels().get(REGION_LABEL).cloned();
+    [GpuVendor::Nvidia, GpuVendor::Amd]
+        .into_iter()
+        .filter_map(|vendor| {
+            let cards = allocatable?.get(vendor.resource())?.0.parse::<i64>().ok()?;
+            Some(NodeGpus {
+                vendor,
+                cards,
+                region: region.clone(),
+            })
+        })
+        .collect()
+}
+
 async fn gather(ctx: &Context, namespace: &Namespace) -> Result<Facts> {
     let client = &ctx.client;
     let settings = &ctx.settings;
@@ -269,6 +303,7 @@ async fn gather(ctx: &Context, namespace: &Namespace) -> Result<Facts> {
             .and_then(|secret| secret.data)
             .map(|data| data.into_keys().collect())
             .unwrap_or_default(),
+        gpus: node_gpus(client).await?,
     })
 }
 
