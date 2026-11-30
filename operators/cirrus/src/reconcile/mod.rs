@@ -37,6 +37,7 @@ pub mod cleanup;
 pub mod config_hash;
 pub mod connections;
 pub mod environment;
+pub mod gpu;
 pub mod labels;
 pub mod migrations;
 pub mod network;
@@ -324,6 +325,10 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
     let mut origins = Vec::new();
     let mut problems = Vec::new();
     let mut pending = Vec::new();
+    // GPUs it can't be given
+    if let Some(problem) = gpu::check(app) {
+        problems.push(problem);
+    }
     // Where it runs, which a namespace requiring its region overrules
     match region::ensure(ctx, app).await {
         Ok(()) => {}

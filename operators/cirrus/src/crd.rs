@@ -93,6 +93,13 @@ pub struct WebApplicationSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resources: Option<ResourceRequirements>,
 
+    /// A GPU for each copy, from the nodes that have one. Each copy
+    /// holds its card while it runs, so a rollout replaces the copies
+    /// rather than running old and new side by side, which would need
+    /// a card more than there may be.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<GpuSpec>,
+
     /// Secrets holding credentials for a registry the nodes can't
     /// already pull from.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -267,6 +274,63 @@ impl StorageType {
             StorageType::Sata => "sata",
             StorageType::Hdd => "hdd",
             StorageType::Ram => "ram",
+        }
+    }
+}
+
+/// A GPU, and whose. A pod's cards come from one vendor's device
+/// plugin, so the vendor is said rather than any card taken.
+#[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuSpec {
+    pub vendor: GpuVendor,
+    /// How many cards each copy gets. NVIDIA cards are shared by
+    /// time-slicing, where a second one would only be another turn on
+    /// the same card, so it's one for NVIDIA.
+    #[serde(default = "default_gpu_count")]
+    pub count: i32,
+}
+
+fn default_gpu_count() -> i32 {
+    1
+}
+
+/// The vendors the installer sets nodes up for: their device plugins
+/// offer cards as <vendor>.com/gpu.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Default, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum GpuVendor {
+    /// NVIDIA's cards, through the nvidia RuntimeClass K3s adds.
+    #[default]
+    Nvidia,
+    /// AMD's, through /dev/kfd and the card's /dev/dri, which AMD's
+    /// plugin passes in. ROCm comes in the image.
+    Amd,
+}
+
+impl GpuVendor {
+    /// The resource its device plugin offers cards as.
+    pub fn resource(self) -> &'static str {
+        match self {
+            GpuVendor::Nvidia => "nvidia.com/gpu",
+            GpuVendor::Amd => "amd.com/gpu",
+        }
+    }
+
+    /// The RuntimeClass its pods need, if any. Without NVIDIA's, a pod
+    /// is given a card and can't see it.
+    pub fn runtime_class(self) -> Option<&'static str> {
+        match self {
+            GpuVendor::Nvidia => Some("nvidia"),
+            GpuVendor::Amd => None,
+        }
+    }
+
+    /// What it's called in the resource.
+    pub fn name(self) -> &'static str {
+        match self {
+            GpuVendor::Nvidia => "nvidia",
+            GpuVendor::Amd => "amd",
         }
     }
 }

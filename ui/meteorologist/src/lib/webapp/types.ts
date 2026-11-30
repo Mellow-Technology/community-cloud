@@ -88,6 +88,26 @@ export const STORAGE_TYPES: Array<{ value: StorageType; label: string; storageCl
   { value: "ram", label: "RAM disk" },
 ];
 
+// The GPU vendors the installer sets nodes up for, and Cirrus asks
+// their device plugins for cards from
+export const GPU_VENDORS = ["nvidia", "amd"] as const;
+export type GpuVendor = (typeof GPU_VENDORS)[number];
+
+export const GPU_VENDOR_NAMES: Record<GpuVendor, string> = { nvidia: "NVIDIA", amd: "AMD" };
+
+// NVIDIA cards are time-sliced, and the device plugin refuses more
+// than one of them to a pod
+export const NVIDIA_GPU_MAX = 1;
+
+/**
+ * A GPU for each copy of the application.
+ */
+export interface GpuSpec {
+  vendor: GpuVendor;
+  // 1 unless said
+  count?: number;
+}
+
 /**
  * A volume of the application's own, mounted into every copy.
  */
@@ -159,6 +179,7 @@ export interface WebApplicationSpec {
   secrets?: SecretValueSpec[];
   shared?: SharedValueSpec[];
   resources?: ResourceRequirements;
+  gpu?: GpuSpec;
   imagePullSecrets?: string[];
   healthCheck?: HealthCheckSpec;
   hostnames?: string[];

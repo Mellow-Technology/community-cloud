@@ -25,10 +25,12 @@ const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
 
 // What a quota's keys mean, in the order they're shown, and whether
 // they count cores or bytes
-const QUOTA_FIGURES: Array<{ key: string; label: string; kind: "cores" | "bytes" }> = [
+const QUOTA_FIGURES: Array<{ key: string; label: string; kind: "cores" | "bytes" | "cards" }> = [
   { key: "requests.cpu", label: "CPU reserved", kind: "cores" },
   { key: "limits.memory", label: "Memory", kind: "bytes" },
   { key: "requests.storage", label: "Storage", kind: "bytes" },
+  { key: "requests.nvidia.com/gpu", label: "NVIDIA GPUs", kind: "cards" },
+  { key: "requests.amd.com/gpu", label: "AMD GPUs", kind: "cards" },
 ];
 
 /**
@@ -62,6 +64,9 @@ export function quotaFigures(quota: ResourceQuota | undefined): QuotaFigure[] {
     }
     if (kind === "cores") {
       return { key, label, used: figure(usedValue), limit: figure(limitValue), unit: "cores", comparable: true };
+    }
+    if (kind === "cards") {
+      return { key, label, used: String(usedValue), limit: String(limitValue), unit: "cards", comparable: true };
     }
     // Both in the unit the limit reads best in
     const unit = bytesIn(limitValue).unit;

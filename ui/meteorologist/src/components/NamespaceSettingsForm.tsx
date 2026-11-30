@@ -209,6 +209,22 @@ export function NamespaceSettingsForm({ initial, existing, regions }: NamespaceS
               {...text("quotaStorage")}
             />
           </div>
+          <div className={styles.row}>
+            <TextField
+              label="NVIDIA GPUs"
+              inputMode="numeric"
+              placeholder="No limit"
+              hint="Turns on time-sliced cards, each offered as four. 0 allows none."
+              {...text("quotaNvidiaGpu")}
+            />
+            <TextField
+              label="AMD GPUs"
+              inputMode="numeric"
+              placeholder="No limit"
+              hint="Whole cards, each one pod's at a time. 0 allows none."
+              {...text("quotaAmdGpu")}
+            />
+          </div>
           {storageProblem && (
             <Alert tone="warning" title="Not enough for Postgres">
               {storageProblem}

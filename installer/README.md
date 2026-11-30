@@ -1150,6 +1150,9 @@ spec:
           nvidia.com/gpu: 1
 ```
 
+A Cirrus WebApplication asks for one with `spec.gpu`, and Cirrus sets
+both (operators/cirrus/README.md, "GPUs").
+
 Cards are shared by time-slicing, so each one counts as four
 `nvidia.com/gpu`, set in `NvidiaDevicePlugin.values.yaml`. Pods take
 turns on the card and share its memory with no limits between them, so

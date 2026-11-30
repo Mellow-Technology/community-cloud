@@ -54,10 +54,19 @@ import {
 import { REGIONS, regionName, sortRegions } from "@/lib/regions";
 import { regionChoice, regionProblem } from "@/lib/webapp/region";
 import { pullSecretsFor, registryOf, type PullSecret } from "@/lib/webapp/registry";
-import { DEFAULT_GITLAB_REF, STORAGE_TYPES, type StorageType } from "@/lib/webapp/types";
+import {
+  DEFAULT_GITLAB_REF,
+  GPU_VENDOR_NAMES,
+  GPU_VENDORS,
+  STORAGE_TYPES,
+  type GpuVendor,
+  type StorageType,
+} from "@/lib/webapp/types";
 import { GitLabImagePicker } from "./GitLabImagePicker";
 import { ServiceConnections } from "./ServiceConnections";
 import type { OfferingChoice } from "@/lib/offerings/present";
+import type { Gpus } from "@/lib/mcp/capabilities";
+import { allHeld, gpuSharing, gpuSupply } from "@/lib/webapp/gpu";
 import { projectsFor } from "@/lib/gitlab/projects";
 import { postgresDatabase } from "@/lib/postgres";
 import { capabilityWarnings, postgresNote, type CapabilityWarning } from "@/lib/webapp/warnings";
@@ -83,6 +92,8 @@ export interface NamespaceChoice {
   dnsProviders?: DnsProvider[];
   // Its shared environment values, by name only
   sharedEnv?: Array<{ key: string; kind: SharedKind }>;
+  // The cluster's GPUs by vendor, as Cirrus reports them to it
+  gpus?: Gpus[];
 }
 
 export interface WebApplicationFormProps {
@@ -480,6 +491,30 @@ export function WebApplicationForm({
               Runs in {regionName(placement.namespaceRegion)}, which {form.namespace} requires of every pod in it.
             </p>
           )}
+          <div className={styles.row}>
+            <SelectField
+              label="GPU"
+              value={form.gpuVendor}
+              hint={gpuHint(form.gpuVendor, namespace?.gpus)}
+              onChange={(event) => set("gpuVendor", event.target.value as GpuVendor | "")}
+              options={[
+                { value: "", label: "None" },
+                ...GPU_VENDORS.map((vendor) => {
+                  const gpus = namespace?.gpus?.find((each) => each.vendor === vendor);
+                  const count =
+                    gpus === undefined
+                      ? ""
+                      : gpus.available
+                        ? ` (${gpus.cards} on the cluster)`
+                        : " (none on the cluster)";
+                  return { value: vendor, label: `${GPU_VENDOR_NAMES[vendor]}${count}` };
+                }),
+              ]}
+            />
+            {form.gpuVendor === "amd" && (
+              <TextField label="Cards for each copy" inputMode="numeric" {...text("gpuCount")} />
+            )}
+          </div>
           <Disclosure title="CPU and memory">
             <p className={styles.note}>Left empty, the application gets 256Mi of memory and no CPU limit.</p>
             <div className={styles.row}>
@@ -1169,4 +1204,23 @@ function VolumeEditor({
       </div>
     </fieldset>
   );
+}
+
+/**
+ * What choosing a GPU means, for the field's hint.
+ *
+ * @param vendor the one chosen, "" for none
+ * @param gpus what Cirrus reports the cluster has, if it does
+ * @returns
+ */
+function gpuHint(vendor: GpuVendor | "", gpus: Gpus[] | undefined): string {
+  if (vendor === "") {
+    return "For an application that computes on a GPU. Its image brings CUDA or ROCm.";
+  }
+  const found = gpus?.find((each) => each.vendor === vendor);
+  const supply = gpuSupply(found);
+  const waits = allHeld(found) ? " A copy started now waits for one to be free." : "";
+  const root =
+    vendor === "amd" ? " An image that doesn't run as root needs the node's render group in supplementalGroups." : "";
+  return `${supply === undefined ? "" : `${supply}${waits} `}${gpuSharing(vendor)}${root} Copies hold their cards while they run, so rollouts replace them rather than overlap.`;
 }

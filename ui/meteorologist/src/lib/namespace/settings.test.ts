@@ -35,6 +35,8 @@ describe("the quota", () => {
     const quota = toResourceQuota(form({ quotaCpu: "4", quotaMemory: "8Gi", quotaStorage: " 100Gi " }));
     expect(quota?.metadata).toMatchObject({ name: "community-cloud", namespace: "team-shop" });
     expect(quota?.spec?.hard).toEqual({ "requests.cpu": "4", "limits.memory": "8Gi", "requests.storage": "100Gi" });
+    const gpus = toResourceQuota(form({ quotaNvidiaGpu: "4", quotaAmdGpu: "0" }));
+    expect(gpus?.spec?.hard).toEqual({ "requests.nvidia.com/gpu": "4", "requests.amd.com/gpu": "0" });
   });
 });
 
@@ -191,6 +193,8 @@ describe("validation", () => {
 
   test("quantities", () => {
     expect(validateNamespaceForm(form({ quotaStorage: "lots" }), true).quotaStorage).toBeDefined();
+    expect(validateNamespaceForm(form({ quotaAmdGpu: "1.5" }), true).quotaAmdGpu).toBeDefined();
+    expect(validateNamespaceForm(form({ quotaAmdGpu: "1" }), true).quotaAmdGpu).toBeUndefined();
   });
 
   test("registries need every field, and a new name", () => {
