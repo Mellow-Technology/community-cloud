@@ -1,22 +1,22 @@
 /**
  * @file
- * The committed embedded database says what k8s/ says.
+ * What a checkout carries is k8s/ as it is.
  *
- * The installer applies the copy of each manifest inside
- * src/generated/embedded.sqlite, not the file in k8s/, and a run from a
- * checkout uses the committed database as it is. So a change to k8s/
- * without `bun run build:embedded` is a change nobody's cluster gets:
- * a release that bumped an image's pin in k8s/ alone went on applying
- * the old image. CI runs this before its own rebuild, which would
- * otherwise hide the difference.
+ * A run from a checkout builds the database in memory from k8s/ and
+ * the plugin builds (src/util/embeddedDatabase.ts), rather than
+ * reading src/generated/embedded.sqlite, which isn't committed and is
+ * only written for compiling. So an edit to a manifest is what the
+ * next run applies, with nothing to rebuild. A release once went on
+ * applying an old image because a committed copy hadn't been rebuilt;
+ * this is what stops that coming back.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { Database } from "bun:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import { INSTALLER_ROOT, REPO_ROOT } from "./helpers.ts";
+import { listEmbeddedFiles, readEmbeddedFile } from "../util/embedded.ts";
+import { REPO_ROOT } from "./helpers.ts";
 
 // What build:embedded stores from k8s/, and what it stores besides
 const EMBED_EXTENSIONS = [".yaml", ".yml"];
@@ -43,20 +43,20 @@ function manifestsOnDisk(directory = join(REPO_ROOT, "k8s")): Map<string, string
   return found;
 }
 
-describe("the committed embedded database", () => {
-  const database = new Database(join(INSTALLER_ROOT, "src/generated/embedded.sqlite"), { readonly: true });
-  const rows = database.query("select path, contents from files").all() as { path: string; contents: string }[];
-  const embedded = new Map(rows.filter((row) => !row.path.startsWith(PLUGIN_PREFIX)).map((row) => [row.path, row.contents]));
+describe("what a checkout carries", () => {
+  const carried = new Map(
+    listEmbeddedFiles()
+      .filter((path) => !path.startsWith(PLUGIN_PREFIX))
+      .map((path) => [path, readEmbeddedFile(path)]),
+  );
   const onDisk = manifestsOnDisk();
-  const hint = 'Run "bun run build:plugins && bun run build:embedded" in installer/ and commit the database.';
 
-  it("has every manifest in k8s/, as it is there", () => {
-    const stale = [...onDisk].filter(([path, contents]) => embedded.get(path) !== contents).map(([path]) => path);
-    assert.deepEqual(stale, [], `Out of date or missing in embedded.sqlite: ${stale.join(", ")}. ${hint}`);
+  it("is every manifest in k8s/, as it is there", () => {
+    const stale = [...onDisk].filter(([path, contents]) => carried.get(path) !== contents).map(([path]) => path);
+    assert.deepEqual(stale, []);
   });
 
-  it("has nothing k8s/ no longer has", () => {
-    const gone = [...embedded.keys()].filter((path) => !onDisk.has(path));
-    assert.deepEqual(gone, [], `In embedded.sqlite but not in k8s/: ${gone.join(", ")}. ${hint}`);
+  it("is nothing k8s/ doesn't have", () => {
+    assert.deepEqual([...carried.keys()].filter((path) => !onDisk.has(path)), []);
   });
 });

@@ -119,12 +119,11 @@ rest of the interface and follows the active theme.
 ### In a Community Cloud cluster
 
 The installer carries this plugin and the `headlamp` package mounts it, so
-there is nothing to copy. After changing it, rebuild the installer's copy from
-`installer/`:
+there is nothing to copy. After changing it, build it from `installer/`, which
+a run from the checkout picks up as it is:
 
 ```bash
 bun run build:plugins     # npm ci where needed, then npm run build, in each plugin
-bun run build:embedded
 ```
 
 and re-run the `helm-charts` bundle with the new installer. Headlamp restarts
