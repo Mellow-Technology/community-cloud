@@ -52,7 +52,9 @@ know about:
     the regions the cluster's nodes are in, or every region when the
     nodes can't be listed.
   - **Limits**: a ResourceQuota (`requests.cpu`, `limits.memory`,
-    `requests.storage`) for the namespace's totals. There's also a
+    `requests.storage`, and GPUs as `requests.nvidia.com/gpu` and
+    `requests.amd.com/gpu`, in cards) for the namespace's totals,
+    shown under Usage against what's used. There's also a
     LimitRange with each container's defaults, which a quota needs:
     without them, Kubernetes refuses every pod that doesn't state its
     own. Both are named `community-cloud`, and quotas made by hand are
@@ -123,7 +125,11 @@ know about:
   (`spec.gpu`): none, NVIDIA or AMD, each with how many cards Cirrus's
   capabilities report says the cluster has, and a card count for AMD,
   whose cards aren't shared. Agents set it with `gpu` over MCP, which
-  refuses a vendor the cluster has no cards from.
+  refuses a vendor the cluster has no cards from. The application's
+  page shows its GPU under "Asks for", with how many of the vendor's
+  cards are held across the cluster and where they are, and, while
+  every AMD card is held and it isn't healthy, that a copy waits until
+  one is free (`src/lib/webapp/gpu.ts`).
 
 - **Storage**, in two tabs, each with its own address and the
   namespace filter carried between them:

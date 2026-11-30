@@ -10,7 +10,9 @@
  *   what's reserved (requests) rather than by limits, so applications
  *   aren't throttled to stay under it; memory by limits, since memory
  *   can't be taken back once used. Storage covers every volume,
- *   Postgres's included.
+ *   Postgres's included. GPUs are counted per vendor, as their device
+ *   plugins offer them: a quota is the only way to say how many of
+ *   the cluster's few a namespace may hold.
  * - What each container gets when it doesn't say: a LimitRange. A
  *   quota on CPU or memory makes Kubernetes refuse any pod that
  *   doesn't state them, and plenty don't — CloudNativePG's Postgres,
@@ -58,6 +60,11 @@ export type Affinity = (typeof AFFINITIES)[number];
 export const LEGACY_PLACEMENT_ANNOTATION = "scheduler.alpha.kubernetes.io/node-selector";
 export const REGION_LABEL = "topology.kubernetes.io/region";
 
+// What a quota calls each vendor's GPUs. An extended resource can
+// only be capped by its requests, which for one are its limits.
+export const NVIDIA_GPU_QUOTA = "requests.nvidia.com/gpu";
+export const AMD_GPU_QUOTA = "requests.amd.com/gpu";
+
 // The type of Secret Kubernetes reads registry credentials from
 export const PULL_SECRET_TYPE = "kubernetes.io/dockerconfigjson";
 
@@ -90,6 +97,9 @@ export interface NamespaceForm {
   quotaCpu: string;
   quotaMemory: string;
   quotaStorage: string;
+  // Cards, as nvidia.com/gpu and amd.com/gpu; empty for no limit
+  quotaNvidiaGpu: string;
+  quotaAmdGpu: string;
 
   defaultCpuRequest: string;
   defaultCpuLimit: string;
@@ -120,6 +130,8 @@ export function emptyNamespaceForm(): NamespaceForm {
     quotaCpu: "",
     quotaMemory: "",
     quotaStorage: "",
+    quotaNvidiaGpu: "",
+    quotaAmdGpu: "",
     defaultCpuRequest: "100m",
     defaultCpuLimit: "",
     defaultMemoryRequest: "128Mi",
@@ -202,6 +214,8 @@ export function toNamespaceForm(
     quotaCpu: hard["requests.cpu"] ?? "",
     quotaMemory: hard["limits.memory"] ?? "",
     quotaStorage: hard["requests.storage"] ?? "",
+    quotaNvidiaGpu: hard[NVIDIA_GPU_QUOTA] ?? "",
+    quotaAmdGpu: hard[AMD_GPU_QUOTA] ?? "",
     defaultCpuRequest: container?.defaultRequest?.cpu ?? "",
     defaultCpuLimit: container?.default?.cpu ?? "",
     defaultMemoryRequest: container?.defaultRequest?.memory ?? "",
@@ -234,6 +248,8 @@ export function toResourceQuota(form: NamespaceForm): ResourceQuota | undefined 
     "requests.cpu": form.quotaCpu,
     "limits.memory": form.quotaMemory,
     "requests.storage": form.quotaStorage,
+    [NVIDIA_GPU_QUOTA]: form.quotaNvidiaGpu,
+    [AMD_GPU_QUOTA]: form.quotaAmdGpu,
   });
   return hard === undefined
     ? undefined
@@ -408,6 +424,13 @@ export function validateNamespaceForm(form: NamespaceForm, creating: boolean): N
     const value = form[field].trim();
     if (value !== "" && !QUANTITY.test(value)) {
       errors[field] = "A Kubernetes quantity, such as 500m, 2, 512Mi or 20Gi.";
+    }
+  }
+
+  for (const field of ["quotaNvidiaGpu", "quotaAmdGpu"] as const) {
+    const value = form[field].trim();
+    if (value !== "" && !/^\d+$/.test(value)) {
+      errors[field] = "A whole number of cards; 0 allows none.";
     }
   }
 

@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { availableProperties, unavailable, type Capabilities } from "../mcp/capabilities";
 import { applyChanges } from "../mcp/changes";
 import { emptyForm, fromForm, toForm, validateForm, type WebApplicationForm } from "./form";
+import { allHeld, describeGpu, gpuSharing, gpuSupply } from "./gpu";
 
 /**
  * @param changes
@@ -69,5 +70,33 @@ describe("an application's GPU", () => {
     expect(trimmed.gpu.properties.vendor.enum).toEqual(["amd"]);
     const none = availableProperties(properties, { ...report, gpus: [report.gpus![0]!] });
     expect("gpu" in none).toBe(false);
+  });
+});
+
+describe("the cluster's cards, as an application's page shows them", () => {
+  const amd = { vendor: "amd", resource: "amd.com/gpu", cards: 1, inUse: 1, regions: ["sea"], available: true };
+
+  test("say how many are held, and where", () => {
+    expect(gpuSupply(amd)).toBe("1 of 1 card in use, in Southeast Asia.");
+    expect(gpuSupply({ ...amd, vendor: "nvidia", cards: 8, inUse: 2 })).toBe(
+      "2 of 8 turns on the cards in use, in Southeast Asia.",
+    );
+    expect(gpuSupply(undefined)).toBeUndefined();
+    expect(gpuSupply({ ...amd, available: false, reason: "No node offers amd.com/gpu." })).toBe(
+      "No node offers amd.com/gpu.",
+    );
+  });
+
+  test("know when every card is held", () => {
+    expect(allHeld(amd)).toBe(true);
+    expect(allHeld({ ...amd, inUse: 0 })).toBe(false);
+    // From a Cirrus that didn't count them
+    expect(allHeld({ ...amd, inUse: undefined })).toBe(false);
+  });
+
+  test("say an AMD card is one pod's", () => {
+    expect(gpuSharing("amd")).toContain("one pod's at a time");
+    expect(describeGpu({ vendor: "amd", count: 2 })).toBe("AMD, 2 cards for each copy");
+    expect(describeGpu({ vendor: "nvidia" })).toBe("NVIDIA, 1 card for each copy");
   });
 });

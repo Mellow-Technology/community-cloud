@@ -18,6 +18,16 @@ describe("quota figures", () => {
     ]);
   });
 
+  test("counts GPUs in cards", () => {
+    const figures = quotaFigures({
+      metadata: { name: "community-cloud" },
+      status: { hard: { "requests.amd.com/gpu": "1" }, used: { "requests.amd.com/gpu": "1" } },
+    });
+    expect(figures).toEqual([
+      { key: "requests.amd.com/gpu", label: "AMD GPUs", used: "1", limit: "1", unit: "cards", comparable: true },
+    ]);
+  });
+
   test("leaves out limits that aren't set, and shows what it can't read as written", () => {
     const figures = quotaFigures({
       metadata: { name: "community-cloud" },

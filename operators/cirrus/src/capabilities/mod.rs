@@ -148,8 +148,13 @@ pub struct Gpus {
     pub vendor: String,
     /// The resource a pod asks for them as
     pub resource: String,
-    /// How many the nodes offer between them, in use or not
+    /// How many the nodes offer between them, in use or not. For
+    /// NVIDIA, each card is offered as several, one per turn on it.
     pub cards: i64,
+    /// How many of them pods hold now, in any namespace. An AMD card is
+    /// one pod's at a time, so with all of them held a new copy waits.
+    #[serde(default)]
+    pub in_use: i64,
     /// The regions of the nodes offering them, so an application kept
     /// to another region can be told it won't get one
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -209,10 +214,12 @@ pub struct Facts {
     /// What each node's device plugins offer, or nothing when the
     /// nodes couldn't be read
     pub gpus: Option<Vec<NodeGpus>>,
+    /// How many each vendor's running pods hold, across the cluster
+    pub gpus_in_use: Vec<(GpuVendor, i64)>,
 }
 
 /// Each vendor's GPUs, from what the nodes offer.
-pub fn decide_gpus(nodes: Option<&[NodeGpus]>) -> Vec<Gpus> {
+pub fn decide_gpus(nodes: Option<&[NodeGpus]>, in_use: &[(GpuVendor, i64)]) -> Vec<Gpus> {
     [GpuVendor::Nvidia, GpuVendor::Amd]
         .into_iter()
         .map(|vendor| {
@@ -221,7 +228,12 @@ pub fn decide_gpus(nodes: Option<&[NodeGpus]>) -> Vec<Gpus> {
                 .iter()
                 .filter(|node| node.vendor == vendor && node.cards > 0)
                 .collect();
-            let cards = offering.iter().map(|node| node.cards).sum();
+            let cards: i64 = offering.iter().map(|node| node.cards).sum();
+            let held: i64 = in_use
+                .iter()
+                .filter(|(each, _)| *each == vendor)
+                .map(|(_, count)| count)
+                .sum();
             let mut regions: Vec<String> = offering.iter().filter_map(|node| node.region.clone()).collect();
             regions.sort();
             regions.dedup();
@@ -238,18 +250,32 @@ pub fn decide_gpus(nodes: Option<&[NodeGpus]>) -> Vec<Gpus> {
                         vendor.name()
                     )),
                 ),
+                (Some(_), _) if held >= cards => (true, Some(all_held(vendor, cards))),
                 (Some(_), _) => (true, None),
             };
             Gpus {
                 vendor: vendor.name().to_string(),
                 resource: vendor.resource().to_string(),
                 cards,
+                in_use: held,
                 regions,
                 available,
                 reason,
             }
         })
         .collect()
+}
+
+/// Why a copy asking for a card would wait now, though there are some.
+fn all_held(vendor: GpuVendor, cards: i64) -> String {
+    match vendor {
+        GpuVendor::Amd => format!(
+            "All {cards} in use. An AMD card is one pod's at a time, so another copy waits until a pod holding one stops."
+        ),
+        GpuVendor::Nvidia => format!(
+            "All {cards} in use. Each NVIDIA card is offered as several turns, and every turn is taken, so another copy waits until a pod holding one stops."
+        ),
+    }
 }
 
 /// What a namespace can have, from what was read.
@@ -345,7 +371,7 @@ pub fn decide(facts: &Facts) -> Capabilities {
                 value: None,
             }))
             .collect(),
-        gpus: decide_gpus(facts.gpus.as_deref()),
+        gpus: decide_gpus(facts.gpus.as_deref(), &facts.gpus_in_use),
     }
 }
 
@@ -410,9 +436,11 @@ mod tests {
                 region: Some("sea".into()),
             },
         ];
-        let gpus = decide_gpus(Some(&nodes));
+        let gpus = decide_gpus(Some(&nodes), &[(GpuVendor::Nvidia, 3)]);
         assert_eq!(gpus[0].vendor, "nvidia");
         assert_eq!(gpus[0].cards, 8);
+        assert_eq!(gpus[0].in_use, 3);
+        assert_eq!(gpus[0].reason, None);
         assert_eq!(gpus[0].regions, ["eur", "sea"]);
         assert!(gpus[0].available);
         assert!(!gpus[1].available);
@@ -420,8 +448,21 @@ mod tests {
     }
 
     #[test]
+    fn an_amd_card_held_by_a_pod_is_said_to_be() {
+        let nodes = vec![NodeGpus {
+            vendor: GpuVendor::Amd,
+            cards: 1,
+            region: Some("sea".into()),
+        }];
+        let amd = &decide_gpus(Some(&nodes), &[(GpuVendor::Amd, 1)])[1];
+        assert!(amd.available);
+        assert_eq!(amd.in_use, 1);
+        assert!(amd.reason.as_deref().unwrap().contains("one pod's at a time"));
+    }
+
+    #[test]
     fn gpus_are_unknown_when_the_nodes_cant_be_read() {
-        let gpus = decide_gpus(None);
+        let gpus = decide_gpus(None, &[]);
         assert!(gpus.iter().all(|each| !each.available));
         assert!(gpus[0].reason.as_deref().unwrap().contains("couldn't read the nodes"));
     }

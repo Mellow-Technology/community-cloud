@@ -63,6 +63,9 @@ export interface Gpus {
   vendor: string;
   resource: string;
   cards: number;
+  // How many pods hold now, across the cluster. Missing from a Cirrus
+  // before it counted them.
+  inUse?: number;
   regions?: string[];
   available: boolean;
   reason?: string;

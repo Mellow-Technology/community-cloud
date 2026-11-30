@@ -302,7 +302,13 @@ GPU is rolled out by replacing its copies (`Recreate`), as one with a
 disk volume is. A rolling update's extra copy would wait for a card the
 old ones hold, and a cluster may have only the one. Migrations don't
 get a card, for the same reason. When every card is taken, a copy
-can't be scheduled, and `Healthy` says so.
+can't be scheduled, and `Healthy` says so, explaining that every card
+is held: for AMD, that a card is one pod's at a time, so the copy waits
+until a pod holding one stops.
+
+A namespace's share of the cards is capped with a ResourceQuota on
+`requests.nvidia.com/gpu` or `requests.amd.com/gpu`, which
+Meteorologist's namespace settings set.
 
 ### Volumes
 
@@ -478,10 +484,13 @@ report as JSON under `capabilities.json` (`src/capabilities/`):
 - `shared`: the namespace's shared values, plain ones with their
   values and secret ones by name alone.
 - `gpus`: NVIDIA's and AMD's cards, as `nvidia.com/gpu` and
-  `amd.com/gpu`: how many the nodes' device plugins offer between them,
-  in use or not, and the regions those nodes are in. Reading nodes
-  needs the `nodes` rule in the ClusterRole; without it, both are
-  reported as unknown.
+  `amd.com/gpu`: how many the nodes' device plugins offer between them
+  (`cards`), how many running pods in any namespace hold (`inUse`),
+  and the regions those nodes are in. With every card held, the
+  `reason` says a new copy will wait, which matters most for AMD: a
+  card is one pod's at a time, and a Strix Halo node has only the one.
+  Reading nodes needs the `nodes` rule in the ClusterRole; without it,
+  both are reported as unknown.
 
 It's looked at again when the namespace or its shared values change,
 when an offering it lists does (in its own namespace, or one it's

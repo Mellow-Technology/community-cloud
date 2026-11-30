@@ -551,6 +551,7 @@ function seed(): FixtureStore {
         image: { repository: "registry.gitlab.com/acme/api", tag: "main" },
         replicas: 2,
         port: 8080,
+        gpu: { vendor: "amd" },
         source: {
           gitlab: {
             project: "acme/api",
@@ -1067,6 +1068,19 @@ function capabilitiesFor(
       { name: "cache", namespace: "cc-office", title: "Shared Redis", protocol: "redis", ready: true },
     ],
     shared,
+    gpus: [
+      { vendor: "nvidia", resource: "nvidia.com/gpu", cards: 8, inUse: 2, regions: ["sea"], available: true },
+      {
+        vendor: "amd",
+        resource: "amd.com/gpu",
+        cards: 1,
+        inUse: 1,
+        regions: ["sea"],
+        available: true,
+        reason:
+          "All 1 in use. An AMD card is one pod's at a time, so another copy waits until a pod holding one stops.",
+      },
+    ],
   };
   return {
     metadata: { name: CAPABILITIES_CONFIG_MAP, namespace, labels: { "app.kubernetes.io/managed-by": "cirrus" } },

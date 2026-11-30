@@ -64,7 +64,7 @@ import { GitLabImagePicker } from "./GitLabImagePicker";
 import { ServiceConnections } from "./ServiceConnections";
 import type { OfferingChoice } from "@/lib/offerings/present";
 import type { Gpus } from "@/lib/mcp/capabilities";
-import { regionName } from "@/lib/regions";
+import { allHeld, gpuSharing, gpuSupply } from "@/lib/webapp/gpu";
 import { projectsFor } from "@/lib/gitlab/projects";
 import { postgresDatabase } from "@/lib/postgres";
 import { capabilityWarnings, postgresNote, type CapabilityWarning } from "@/lib/webapp/warnings";
@@ -1162,17 +1162,9 @@ function gpuHint(vendor: GpuVendor | "", gpus: Gpus[] | undefined): string {
     return "For an application that computes on a GPU. Its image brings CUDA or ROCm.";
   }
   const found = gpus?.find((each) => each.vendor === vendor);
-  const where =
-    found === undefined
-      ? ""
-      : !found.available
-        ? `${found.reason ?? "No node offers one."} Copies wait until one does. `
-        : (found.regions ?? []).length > 0
-          ? `They're in ${(found.regions ?? []).map(regionName).join(", ")}. `
-          : "";
-  const sharing =
-    vendor === "nvidia"
-      ? "Each copy gets a turn on a card shared with up to three other pods, and their memory isn't kept apart."
-      : "Each copy gets whole cards of its own. An image that doesn't run as root needs the node's render group in supplementalGroups.";
-  return `${where}${sharing} Copies hold their cards while they run, so rollouts replace them rather than overlap.`;
+  const supply = gpuSupply(found);
+  const waits = allHeld(found) ? " A copy started now waits for one to be free." : "";
+  const root =
+    vendor === "amd" ? " An image that doesn't run as root needs the node's render group in supplementalGroups." : "";
+  return `${supply === undefined ? "" : `${supply}${waits} `}${gpuSharing(vendor)}${root} Copies hold their cards while they run, so rollouts replace them rather than overlap.`;
 }

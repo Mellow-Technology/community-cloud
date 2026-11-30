@@ -145,6 +145,18 @@ pub fn assess(pods: &[Pod], replicas: i32, now: Timestamp) -> PodHealth {
     }
 }
 
+/// What a scheduler's message about GPUs means here, if it's about
+/// them: "Insufficient amd.com/gpu" is every card being held.
+fn gpu_note(why: &str) -> &'static str {
+    if why.contains("Insufficient amd.com/gpu") {
+        ". Every AMD card is in use, and an AMD card is one pod's at a time, so this waits until a pod holding one stops; the namespace's capabilities report says how many there are and how many are held"
+    } else if why.contains("Insufficient nvidia.com/gpu") {
+        ". Every turn on the NVIDIA cards is taken, so this waits until a pod holding one stops"
+    } else {
+        ""
+    }
+}
+
 fn is_ready(pod: &Pod) -> bool {
     condition(pod, "Ready").is_some_and(|ready| ready.status == "True")
 }
@@ -190,7 +202,13 @@ fn stuck(pod: &Pod, now: Timestamp) -> Option<String> {
         && scheduled.reason.as_deref() == Some("Unschedulable")
     {
         let why = scheduled.message.as_deref().unwrap_or("no node fits it");
-        return Some(format!("{name} can't be scheduled: {why}"));
+        let note = gpu_note(why);
+        let why = if note.is_empty() {
+            why
+        } else {
+            why.trim_end_matches('.')
+        };
+        return Some(format!("{name} can't be scheduled: {why}{note}"));
     }
 
     for container in containers(pod) {
@@ -383,6 +401,25 @@ mod tests {
                 }]
             }),
         );
+        let waiting_for_a_card = pod(
+            "c",
+            json!({
+                "phase": "Pending",
+                "conditions": [{
+                    "type": "PodScheduled", "status": "False", "reason": "Unschedulable",
+                    "message": "0/5 nodes are available: 1 Insufficient amd.com/gpu, 4 node(s) didn't match."
+                }]
+            }),
+        );
+        let health = assess(&[waiting_for_a_card], 1, now());
+        assert!(
+            health
+                .message
+                .contains("didn't match. Every AMD card is in use, and an AMD card is one pod's at a time"),
+            "{}",
+            health.message
+        );
+
         let health = assess(&[unschedulable], 1, now());
         assert_eq!(health.state, State::Failing);
         assert!(

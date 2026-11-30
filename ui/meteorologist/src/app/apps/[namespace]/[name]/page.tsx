@@ -33,6 +33,8 @@ import { POSTGRES_CLUSTER, postgresDatabase } from "@/lib/postgres";
 import { certificateStatus, findCertificate } from "@/lib/webapp/certificate";
 import { deletionSummary } from "@/lib/webapp/deletion";
 import { forgeStatus } from "@/lib/webapp/forge";
+import { allHeld, describeGpu, gpuSharing, gpuSupply } from "@/lib/webapp/gpu";
+import { readCapabilities } from "@/lib/mcp/capabilities";
 import { appHealth } from "@/lib/webapp/health";
 import { portLabel, requestedServices, specImage } from "@/lib/webapp/present";
 import { GROUP, PLURAL, STORAGE_TYPES, type StorageType } from "@/lib/webapp/types";
@@ -88,12 +90,14 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
   const kube = await getKube();
   const allowed = (verb: string) =>
     kube.canI({ verb, resource: PLURAL, group: GROUP, namespace: decodeURIComponent(namespace) }).catch(() => false);
-  const [found, certificates, builds, canEdit, canDelete] = await Promise.all([
+  const [found, certificates, builds, canEdit, canDelete, capabilities] = await Promise.all([
     settle(() => kube.getWebApplication(decodeURIComponent(namespace), decodeURIComponent(name))),
     settle(() => kube.listCertificates(decodeURIComponent(namespace))),
     settle(() => kube.getConfigMap(decodeURIComponent(namespace), BUILDS_CONFIG_MAP)),
     allowed("update"),
     allowed("delete"),
+    // Cirrus's report, for how many GPUs there are and how many are held
+    settle(() => readCapabilities(kube, decodeURIComponent(namespace))),
   ]);
 
   if (!found.ok) {
@@ -117,6 +121,9 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
   const editHref = `/apps/${namespace}/${name}/edit`;
   const buildSettings = builds.ok ? buildSettingsFrom(builds.value) : undefined;
   const appNamespace = app.metadata.namespace ?? decodeURIComponent(namespace);
+  const gpu = app.spec.gpu;
+  const gpus =
+    gpu && capabilities.ok ? capabilities.value?.gpus?.find((each) => each.vendor === gpu.vendor) : undefined;
 
   return (
     <>
@@ -210,6 +217,27 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
                   ),
               },
               { label: "Bucket quota", value: app.spec.bucket?.quota },
+              {
+                label: "GPU",
+                value: gpu && (
+                  <>
+                    {describeGpu(gpu)}
+                    <span className={styles.detail}>
+                      {[
+                        gpuSupply(gpus),
+                        // Its own copies hold cards too, so only worth
+                        // saying while one of them is waiting
+                        allHeld(gpus) && health.state !== "healthy"
+                          ? "A copy waiting for one waits until one is free."
+                          : undefined,
+                        gpuSharing(gpu.vendor),
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                    </span>
+                  </>
+                ),
+              },
               {
                 label: "Volumes",
                 value: app.spec.volumes?.length ? (

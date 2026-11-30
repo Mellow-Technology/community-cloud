@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
-use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, ResourceQuota, Secret};
+use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, ResourceQuota, Secret};
 use k8s_openapi::api::networking::v1::NetworkPolicy;
 use k8s_openapi::api::storage::v1::StorageClass;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
@@ -203,6 +203,34 @@ pub fn gpus_on(node: &Node) -> Vec<NodeGpus> {
         .collect()
 }
 
+/// How many GPUs of each vendor running pods hold, across the cluster.
+async fn gpus_in_use(client: &Client) -> Result<Vec<(GpuVendor, i64)>> {
+    let pods = Api::<Pod>::all(client.clone())
+        .list(&ListParams::default().fields("status.phase!=Succeeded,status.phase!=Failed"))
+        .await?;
+    Ok(pods.items.iter().flat_map(gpus_held).collect())
+}
+
+/// The GPUs a pod holds: those its containers are limited to, once
+/// it's on a node. A pod waiting to be scheduled holds none yet.
+pub fn gpus_held(pod: &Pod) -> Vec<(GpuVendor, i64)> {
+    let Some(spec) = pod.spec.as_ref().filter(|spec| spec.node_name.is_some()) else {
+        return Vec::new();
+    };
+    [GpuVendor::Nvidia, GpuVendor::Amd]
+        .into_iter()
+        .filter_map(|vendor| {
+            let held: i64 = spec
+                .containers
+                .iter()
+                .filter_map(|container| container.resources.as_ref()?.limits.as_ref()?.get(vendor.resource()))
+                .filter_map(|quantity| quantity.0.parse::<i64>().ok())
+                .sum();
+            (held > 0).then_some((vendor, held))
+        })
+        .collect()
+}
+
 async fn gather(ctx: &Context, namespace: &Namespace) -> Result<Facts> {
     let client = &ctx.client;
     let settings = &ctx.settings;
@@ -304,6 +332,7 @@ async fn gather(ctx: &Context, namespace: &Namespace) -> Result<Facts> {
             .map(|data| data.into_keys().collect())
             .unwrap_or_default(),
         gpus: node_gpus(client).await?,
+        gpus_in_use: gpus_in_use(client).await?,
     })
 }
 
@@ -365,6 +394,29 @@ async fn write(client: &Client, namespace: &str, capabilities: &super::Capabilit
 mod tests {
     use super::*;
     use k8s_openapi::api::core::v1::ResourceQuotaStatus;
+
+    fn gpu_pod(node: Option<&str>, limits: serde_json::Value) -> Pod {
+        serde_json::from_value(json!({
+            "metadata": { "name": "p" },
+            "spec": {
+                "nodeName": node,
+                "containers": [{ "name": "app", "resources": { "limits": limits } }]
+            }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_pod_on_a_node_holds_its_cards() {
+        let held = gpus_held(&gpu_pod(Some("n"), json!({ "amd.com/gpu": "1", "memory": "1Gi" })));
+        assert_eq!(held, vec![(GpuVendor::Amd, 1)]);
+    }
+
+    #[test]
+    fn a_pod_waiting_for_a_node_holds_none() {
+        assert!(gpus_held(&gpu_pod(None, json!({ "amd.com/gpu": "1" }))).is_empty());
+        assert!(gpus_held(&gpu_pod(Some("n"), json!({ "memory": "1Gi" }))).is_empty());
+    }
     use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 
     fn quota(hard: &str, used: &str) -> ResourceQuota {
