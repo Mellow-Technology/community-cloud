@@ -558,8 +558,8 @@ through Authentik too, and then talks to the Kubernetes API as
 whoever signed in; see [signing in to the cluster](#signing-in-to-the-cluster).
 Like Documenso, it waits for Authentik. Headlamp's own account has no
 permissions. It carries Community Cloud's plugins from
-`headlamp/plugins/`, built into the installer with
-`bun run build:plugins` then `bun run build:embedded` (see
+`headlamp/plugins/`, carried once they're built with
+`bun run build:plugins` (see
 [Embedded manifests](#embedded-manifests)) and mounted from a
 ConfigMap applied before the chart; see
 `installer/src/util/headlampPlugins.ts`. Headlamp has no bundle of its
@@ -1655,9 +1655,19 @@ instead, `-n <node>` runs kubectl on that node over SSH, and
 `--namespace` scopes the operation and says which namespace's
 `.Values.mail` to render.
 
-`bun run build` rebuilds `src/generated/embedded.sqlite` before
-compiling, so anything added under `k8s/` is picked up automatically.
-Rebuild it on its own with:
+Where they come from depends on how the installer is run:
+
+- **A compiled executable** carries `src/generated/embedded.sqlite`,
+  which `bun run build` rebuilds before compiling, so anything added
+  under `k8s/` is picked up automatically.
+- **A run from a checkout** (`bun run cc`, the tests) builds the same
+  database in memory from `k8s/` every time, and ignores the file. An
+  edit to a manifest applies on the next run, with nothing to rebuild.
+
+The file isn't committed; it's in `.gitignore`. A committed copy made
+any two pull requests touching `k8s/` conflict over it. It only has to
+exist for the import in `src/util/embedded.ts` to resolve, so
+`bun install` writes it, and it can be written on its own with:
 
 ```bash
 bun run build:embedded
@@ -1665,20 +1675,17 @@ bun run build:embedded
 
 The Headlamp plugins in `headlamp/plugins/` go into the same database,
 built: each one's `dist/main.js` and `package.json`, stored as
-`headlamp-plugins/<name>/`. Neither `build` nor `build:embedded` builds
-them, and a plugin with no build is left out with only a warning, so
-after changing one, build it first:
+`headlamp-plugins/<name>/`. Nothing here builds them, and a plugin
+with no build is left out with a warning, so after changing one,
+build it:
 
 ```bash
 bun run build:plugins     # npm ci where needed, then npm run build, in each plugin
-bun run build:embedded
 ```
 
 The database has one table, `files`, with `path` and `contents`
-columns and a unique index on `path`. It's built from scratch each
-time and the rows go in sorted, so the same tree always produces the
-same bytes and a rebuild only shows up in a diff when something under
-`k8s/` actually changed.
+columns and a unique index on `path`. Building it is
+`src/util/embeddedDatabase.ts`, shared by both.
 
 From `k8s/`, only `.yaml` and `.yml` files are embedded — the READMEs
 there are for people reading the repository, and nothing reads them at
@@ -1690,7 +1697,7 @@ runtime.
 bun run cc <args>        # run from source without building
 bun run typecheck        # tsc --noEmit
 bun run build:linux      # one platform's executables (also :macos, :windows)
-bun run build:plugins    # the Headlamp plugins, for build:embedded
+bun run build:plugins    # the Headlamp plugins, which the installer carries
 ```
 
 ## Writing commands

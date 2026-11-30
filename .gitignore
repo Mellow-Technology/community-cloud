@@ -43,3 +43,9 @@ registries.yaml
 # when it's interrupted
 installer/build
 *.bun-build
+
+# The manifests compiled into the installer's binary, written by
+# build:embedded. Not committed: a checkout builds the same thing in
+# memory, and a committed copy made any two pull requests touching
+# k8s/ conflict.
+installer/src/generated/embedded.sqlite

@@ -22,12 +22,18 @@ declare module "bun:sqlite" {
   interface Statement {
     get(...parameters: unknown[]): unknown;
     all(...parameters: unknown[]): unknown[];
+    run(...parameters: unknown[]): unknown;
   }
 
+  // Built in memory by src/util/embeddedDatabase.ts, and serialized
+  // by build:embedded for compiling
   export class Database {
-    // Opened from a file by the test that checks the committed copy
     constructor(filename?: string, options?: { readonly?: boolean; create?: boolean });
     static deserialize(contents: Uint8Array): Database;
     query(sql: string): Statement;
+    prepare(sql: string): Statement;
+    run(sql: string): unknown;
+    serialize(): Uint8Array;
+    close(): void;
   }
 }

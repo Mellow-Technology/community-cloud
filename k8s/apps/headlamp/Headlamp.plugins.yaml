@@ -1,7 +1,7 @@
 # Community Cloud's Headlamp plugins, one ConfigMap each.
 #
 # Built from headlamp/plugins/ in the repository and carried inside the
-# installer (bun run build:plugins, then bun run build:embedded), so
+# installer once built (bun run build:plugins), so
 # nothing has to be built on the cluster. The files are base64, as
 # binaryData, so a plugin's JavaScript reaches Headlamp exactly as it
 # was built; see installer/src/util/headlampPlugins.ts.
