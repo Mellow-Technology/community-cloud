@@ -519,6 +519,8 @@ report as JSON under `capabilities.json` (`src/capabilities/`):
   and the regions those nodes are in. With every card held, the
   `reason` says a new copy will wait, which matters most for AMD: a
   card is one pod's at a time, and a Strix Halo node has only the one.
+  They're the same for every namespace, so they're read once a minute
+  for all of them, from the nodes and the pods on the GPU nodes alone.
   Reading nodes needs the `nodes` rule in the ClusterRole; without it,
   both are reported as unknown.
 

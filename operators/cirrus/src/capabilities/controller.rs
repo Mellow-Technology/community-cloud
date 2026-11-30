@@ -13,7 +13,7 @@
 //! to them through Cirrus.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, ResourceQuota, Secret};
@@ -67,14 +67,37 @@ const CILIUM_CLUSTER_POLICY: Kind = Kind {
     service: "Cilium",
 };
 
+// How long the cluster's GPUs, read once for every namespace, are
+// trusted before they're read again. They're the same for every
+// namespace, and reading them is a list of the nodes and of the pods on
+// the GPU nodes: done for each of a few dozen namespaces at once, as
+// they all are when Cirrus starts, that was enough to run it out of
+// memory.
+const GPU_SNAPSHOT_AGE: Duration = Duration::from_secs(60);
+
 pub struct Context {
     pub client: Client,
     pub settings: Settings,
+    // The cluster's GPUs as last read, and when. Behind a lock, so the
+    // namespaces wanting them at once wait for one read rather than
+    // each making their own.
+    gpus: tokio::sync::Mutex<Option<(Instant, GpuSnapshot)>>,
+}
+
+/// The cluster's GPUs: what the nodes offer, and what pods hold.
+#[derive(Clone, Debug, Default)]
+struct GpuSnapshot {
+    nodes: Option<Vec<NodeGpus>>,
+    in_use: Vec<(GpuVendor, i64)>,
 }
 
 pub async fn run(client: Client, settings: Settings) {
     let namespaces = Api::<Namespace>::all(client.clone());
-    let context = Arc::new(Context { client, settings });
+    let context = Arc::new(Context {
+        client,
+        settings,
+        gpus: tokio::sync::Mutex::new(None),
+    });
     // Only the shared values' ConfigMap and Secret, by name
     let shared = || watcher::Config::default().fields(&format!("metadata.name={SHARED}"));
     let namespace_of = |namespace: Option<String>| namespace.map(|name| ObjectRef::<Namespace>::new(&name));
@@ -173,15 +196,54 @@ pub fn storage_room(quotas: &[ResourceQuota]) -> Option<f64> {
         .reduce(f64::min)
 }
 
-/// What each node's device plugins offer, or nothing when Cirrus may
-/// not list nodes, as an install from before it needed to can't.
-async fn node_gpus(client: &Client) -> Result<Option<Vec<NodeGpus>>> {
+/// The cluster's GPUs, read at most once a minute for every namespace.
+async fn gpu_snapshot(ctx: &Context) -> Result<GpuSnapshot> {
+    let mut cached = ctx.gpus.lock().await;
+    if let Some((read_at, snapshot)) = cached.as_ref()
+        && read_at.elapsed() < GPU_SNAPSHOT_AGE
+    {
+        return Ok(snapshot.clone());
+    }
+    let snapshot = read_gpus(&ctx.client).await?;
+    *cached = Some((Instant::now(), snapshot.clone()));
+    Ok(snapshot)
+}
+
+/// What each node's device plugins offer, and what the pods on those
+/// nodes hold. Nothing is offered when Cirrus may not list nodes, as an
+/// install from before it needed to can't. Only the GPU nodes' pods are
+/// listed, and none when no node offers a GPU: a list of every pod in
+/// the cluster is megabytes.
+async fn read_gpus(client: &Client) -> Result<GpuSnapshot> {
     let nodes = match Api::<Node>::all(client.clone()).list(&ListParams::default()).await {
         Ok(nodes) => nodes.items,
-        Err(kube::Error::Api(status)) if status.code == 403 => return Ok(None),
+        Err(kube::Error::Api(status)) if status.code == 403 => return Ok(GpuSnapshot::default()),
         Err(error) => return Err(error.into()),
     };
-    Ok(Some(nodes.iter().flat_map(gpus_on).collect()))
+    let mut offered = Vec::new();
+    let mut gpu_nodes = Vec::new();
+    for node in &nodes {
+        let gpus = gpus_on(node);
+        if gpus.iter().any(|each| each.cards > 0) {
+            gpu_nodes.push(node.name_any());
+        }
+        offered.extend(gpus);
+    }
+
+    let pods = Api::<Pod>::all(client.clone());
+    let mut in_use = Vec::new();
+    for node in gpu_nodes {
+        let on_node = pods
+            .list(&ListParams::default().fields(&format!(
+                "spec.nodeName={node},status.phase!=Succeeded,status.phase!=Failed"
+            )))
+            .await?;
+        in_use.extend(on_node.items.iter().flat_map(gpus_held));
+    }
+    Ok(GpuSnapshot {
+        nodes: Some(offered),
+        in_use,
+    })
 }
 
 /// A node's GPUs, by vendor, from what it can allocate.
@@ -199,14 +261,6 @@ pub fn gpus_on(node: &Node) -> Vec<NodeGpus> {
             })
         })
         .collect()
-}
-
-/// How many GPUs of each vendor running pods hold, across the cluster.
-async fn gpus_in_use(client: &Client) -> Result<Vec<(GpuVendor, i64)>> {
-    let pods = Api::<Pod>::all(client.clone())
-        .list(&ListParams::default().fields("status.phase!=Succeeded,status.phase!=Failed"))
-        .await?;
-    Ok(pods.items.iter().flat_map(gpus_held).collect())
 }
 
 /// The GPUs a pod holds: those its containers are limited to, once
@@ -231,6 +285,7 @@ pub fn gpus_held(pod: &Pod) -> Vec<(GpuVendor, i64)> {
 
 async fn gather(ctx: &Context, namespace: &Namespace) -> Result<Facts> {
     let client = &ctx.client;
+    let gpus = gpu_snapshot(ctx).await?;
     let settings = &ctx.settings;
     let name = namespace.name_any();
     let labels = namespace.labels();
@@ -329,8 +384,8 @@ async fn gather(ctx: &Context, namespace: &Namespace) -> Result<Facts> {
             .and_then(|secret| secret.data)
             .map(|data| data.into_keys().collect())
             .unwrap_or_default(),
-        gpus: node_gpus(client).await?,
-        gpus_in_use: gpus_in_use(client).await?,
+        gpus: gpus.nodes,
+        gpus_in_use: gpus.in_use,
     })
 }
 
