@@ -49,11 +49,15 @@ spec:
             claimName: models
       containers:
         - name: llama-swap
-          # llama-swap v275 with llama.cpp build b12679, for Vulkan. Tag
-          # and digest, so the image can't change under the tag. It runs
+          # llama-swap v278 with llama.cpp build b12855, for Vulkan. v278
+          # is the first with the sysfs monitor, which reads the GPU's
+          # use, memory, temperature and power straight from the kernel,
+          # so the Performance page has them without rocm-smi in the
+          # image. Tag and digest, so the image can't change under the
+          # tag. It runs
           # as root: the card's device nodes keep the host's render
           # group, whose number differs from host to host.
-          image: ghcr.io/mostlygeek/llama-swap:v275-vulkan-b12679@sha256:6046efb17aea34769349e40052cffdd76dd9f711d256f1c25c81a432e424a5ba
+          image: ghcr.io/mostlygeek/llama-swap:v278-vulkan-b12855@sha256:fd5529fe894e8c81e022cc7caf1b7dfc1198bb04225c3d7be1df6b2565f1b61c
           # The ConfigMap's directory rather than a subPath of it, so an
           # edit reaches the file, and -watch-config reloads it without
           # a restart. Models already running aren't stopped by a reload
