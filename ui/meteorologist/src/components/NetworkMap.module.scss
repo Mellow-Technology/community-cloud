@@ -1,0 +1,137 @@
+// The network map. Colours come from GUI Mellow's tokens, so it follows
+// the theme in light and dark.
+
+.layout {
+  display: grid;
+  gap: var(--gm-space-4);
+}
+
+.figure {
+  margin: 0;
+  border: 1px solid var(--gm-color-border-subtle);
+  border-radius: var(--gm-radius-lg, 12px);
+  background: var(--gm-color-surface);
+  padding: var(--gm-space-3);
+}
+
+.map {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.sphere {
+  fill: var(--gm-color-surface-sunken);
+  stroke: var(--gm-color-border-subtle);
+}
+
+.land {
+  fill: var(--gm-color-border-subtle);
+  stroke: var(--gm-color-border);
+  stroke-width: 0.5;
+}
+
+.arc {
+  fill: none;
+  stroke: var(--gm-color-primary);
+  stroke-linecap: round;
+  stroke-opacity: 0.75;
+  stroke-dasharray: 6 6;
+  animation: flow linear infinite;
+}
+
+.dropping {
+  stroke: var(--gm-color-danger);
+}
+
+@keyframes flow {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arc {
+    animation: none;
+  }
+}
+
+.site {
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: none;
+
+    .marker {
+      stroke: var(--gm-color-focus);
+      stroke-width: 3;
+    }
+  }
+
+  &[data-tone="success"] .marker {
+    fill: var(--gm-color-success);
+  }
+
+  &[data-tone="warning"] .marker {
+    fill: var(--gm-color-warning);
+  }
+
+  &[data-tone="danger"] .marker {
+    fill: var(--gm-color-danger);
+  }
+
+  &[data-selected] .marker {
+    stroke: var(--gm-color-heading);
+    stroke-width: 3;
+  }
+}
+
+.marker {
+  stroke: var(--gm-color-surface);
+  stroke-width: 2;
+}
+
+.approximate {
+  stroke: var(--gm-color-text-muted);
+  stroke-dasharray: 3 2;
+}
+
+.ring {
+  fill: none;
+  stroke: var(--gm-color-primary);
+  stroke-opacity: 0.45;
+}
+
+.label {
+  fill: var(--gm-color-heading);
+  font-size: 13px;
+  font-weight: 600;
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: var(--gm-color-surface);
+  stroke-width: 3px;
+  pointer-events: none;
+}
+
+.caption,
+.note {
+  color: var(--gm-color-text-muted);
+  font-size: var(--gm-text-sm);
+  margin: 0;
+}
+
+.caption {
+  margin-block-start: var(--gm-space-2);
+}
+
+.panels {
+  display: grid;
+  gap: var(--gm-space-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+}
+
+.subheading {
+  font-size: var(--gm-text-sm);
+  color: var(--gm-color-text-muted);
+  margin-block: var(--gm-space-4) var(--gm-space-2);
+}

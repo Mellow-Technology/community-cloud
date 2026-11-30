@@ -14,7 +14,7 @@ const config: NextConfig = {
   // A server.js and only the node_modules it needs, for the image
   output: "standalone",
   transpilePackages: ["gui-mellow"],
-  serverExternalPackages: ["@kubernetes/client-node"],
+  serverExternalPackages: ["@kubernetes/client-node", "@grpc/grpc-js"],
   // Root imports from gui-mellow otherwise pull in every component's CSS
   experimental: { optimizePackageImports: ["gui-mellow"] },
   // next dev otherwise writes an AGENTS.md into the app on every start

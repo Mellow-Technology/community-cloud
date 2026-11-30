@@ -236,6 +236,16 @@ export function getOidcSettings(): OidcSettings {
 }
 
 /**
+ * Hubble Relay, as host:port, for the network map's traffic, or
+ * nothing when it isn't set and the map shows only where nodes are.
+ *
+ * @returns
+ */
+export function getHubbleRelay(): string | undefined {
+  return setting("METEOROLOGIST_HUBBLE_RELAY");
+}
+
+/**
  * The public address. A deployment has to say, since behind the
  * Gateway a request arrives at the pod's own address; locally it's
  * wherever `next dev` is listening.

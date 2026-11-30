@@ -147,6 +147,11 @@ spec:
           env:
             - name: METEOROLOGIST_KUBE_MODE
               value: user
+            # Cilium's Hubble Relay, for the network map's traffic. It
+            # has no authentication; the map shows only counts between
+            # nodes, and only to people who can list nodes
+            - name: METEOROLOGIST_HUBBLE_RELAY
+              value: hubble-relay.kube-system.svc:80
             - name: METEOROLOGIST_URL
               value: {{ printf "https://%s" .Values.domain.meteorologist | quote }}
             - name: OIDC_ISSUER

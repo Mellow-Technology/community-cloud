@@ -23,6 +23,7 @@ import { ENV_LABEL, SHARED_ENV } from "../environment";
 import { getCapability } from "../capabilities";
 import { CAPABILITIES_CONFIG_MAP, CAPABILITIES_KEY, SERVICES, type Capabilities } from "../mcp/capabilities";
 import type { NodeUsage } from "../cluster";
+import type { MapNode } from "../map/sites";
 import { DNS_API_VERSION, DNS_KIND, DNS_NAMESPACE, type DnsProvider } from "../dns/types";
 import { CONNECTION_LABEL, URL_ANNOTATION } from "../gitlab/connections";
 import { RECORD_KEY, RECORD_LABEL, RECORD_NAMESPACE, type PackageRecord } from "../office";
@@ -154,6 +155,55 @@ function certificate(namespaceName: string, app: string, condition: Condition): 
  * @param usedMemory GiB in use
  * @returns
  */
+// A pretend cluster across three sites, one of them placed by
+// annotation and the others by their zones' countries
+export const FIXTURE_MAP_NODES: MapNode[] = [
+  {
+    name: "fra-1",
+    zone: "eur-de-1",
+    region: "eur",
+    ready: true,
+    roles: ["gateway", "worker"],
+    annotations: {
+      "location.community-cloud.technology/latitude": "50.1",
+      "location.community-cloud.technology/longitude": "8.7",
+      "location.community-cloud.technology/site": "Frankfurt",
+    },
+    addresses: ["100.100.0.1"],
+    podCidrs: ["10.42.0.0/24"],
+  },
+  {
+    name: "sea-1",
+    zone: "sea-th-1",
+    region: "sea",
+    ready: true,
+    roles: ["worker", "worker-gpu"],
+    annotations: {},
+    addresses: ["100.100.0.2"],
+    podCidrs: ["10.42.1.0/24"],
+  },
+  {
+    name: "sea-2",
+    zone: "sea-th-1",
+    region: "sea",
+    ready: false,
+    roles: ["storage", "worker"],
+    annotations: {},
+    addresses: ["100.100.0.3"],
+    podCidrs: ["10.42.2.0/24"],
+  },
+  {
+    name: "nyc-1",
+    zone: "nam-us-1",
+    region: "nam",
+    ready: true,
+    roles: ["gateway", "worker"],
+    annotations: {},
+    addresses: ["100.100.0.4"],
+    podCidrs: ["10.42.3.0/24"],
+  },
+];
+
 function fixtureNode(name: string, cores: number, memory: number, usedCores: number, usedMemory: number): NodeUsage {
   return {
     name,
@@ -1181,6 +1231,7 @@ export function limitedToNamespaces(client: KubeClient, allowed: string[]): Kube
     createNamespace: async () => refuse("namespaces"),
     listRegions: async () => refuse("nodes"),
     getClusterUsage: async () => refuse("nodes"),
+    listMapNodes: async () => refuse("nodes"),
     listDnsProviders: async () => refuse("dnsproviders"),
     applyResourceQuota: async (quota) => refuse("resourcequotas", quota.metadata.namespace),
     applyLimitRange: async (limitRange) => refuse("limitranges", limitRange.metadata.namespace),
@@ -1795,6 +1846,8 @@ export function fixtureClient(): KubeClient {
     whoAmI: async () => ({ username: "fixtures", groups: [] }),
 
     listRegions: async () => [...store().regions],
+
+    listMapNodes: async () => FIXTURE_MAP_NODES.map((node) => copy(node)),
 
     getClusterUsage: async () => ({
       nodes: [fixtureNode("fra-1", 16, 64, 5.2, 38), fixtureNode("sea-1", 8, 32, 1.4, 11)],

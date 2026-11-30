@@ -26,6 +26,7 @@ import type {
 } from "./types";
 import type { Agent, AgentToken } from "../agents/tokens";
 import type { ClusterUsage } from "../cluster";
+import type { MapNode } from "../map/sites";
 import type { DnsProvider } from "../dns/types";
 import type { ServiceOffering } from "../offerings/types";
 import type { Bucket, NewS3Credentials, S3CredentialsSummary, S3Identity } from "../storage/types";
@@ -129,6 +130,15 @@ export interface KubeClient {
    * @returns
    */
   getClusterUsage(): Promise<ClusterUsage>;
+
+  /**
+   * The nodes as the network map needs them: where they are, whether
+   * they're ready, and the addresses traffic is matched to them by.
+   * Needs nodes to be listable, so for most people it's a 403.
+   *
+   * @returns
+   */
+  listMapNodes(): Promise<MapNode[]>;
 
   /**
    * ResourceQuotas, in one namespace or in all of them.
