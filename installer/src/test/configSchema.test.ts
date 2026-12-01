@@ -176,6 +176,13 @@ describe("what checking a configuration finds", () => {
     assert.match(warnings.join(), /"nodes\[srv\]\.sshHost" is an older name for "address"/);
   });
 
+  it("a package Community Cloud no longer has, which is ignored", () => {
+    const { problems, warnings } = checkSchema({ packages: { plane: true } });
+
+    assert.deepEqual(problems, []);
+    assert.match(warnings.join(), /"packages\.plane" was taken out of Community Cloud/);
+  });
+
   it("nothing about a Nebula \"id\", which preflight explains itself", () => {
     assert.deepEqual(checkSchema({ network: { nebula: { id: "x" } } }), { problems: [], warnings: [] });
   });

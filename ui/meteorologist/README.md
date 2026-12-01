@@ -202,7 +202,7 @@ know about:
     its `S3Credentials`, by name only), every bucket that names it and
     what it may do there, and what looks after it. **New user** (`/storage/users/new`) makes an S3Identity, with its first key if asked (on by default, since nothing can use a user without one), and then opens the user's Access Keys tab, where the secret key can be seen. S3Identity, S3Credentials and Bucket are all namespaced, but a user's name in SeaweedFS is one list across every namespace, so it's `<namespace>-<name>` unless another is typed, and can't change later. A user's name opens its page, which shows its keys and the buckets it may use above two tabs. **Edit** (`/storage/users/<namespace>/<name>/edit`) changes what can change on an S3Identity: its display name and email, whether it's disabled, and whether deleting it takes the user out of SeaweedFS (its reclaim policy); its name in SeaweedFS can't change once set. **Access Keys** (`…/keys`) lists its key pairs, its `S3Credentials`, with each access key's ID, the Secret it's in and when it was made. The secret key is read from the Secret only when asked, as the person asking, so only those who can read Secrets there see it. It makes new keys, into a Secret named for the user unless another is given, so a key can be replaced without a gap, and deletes old ones, which takes the key out of SeaweedFS unless its reclaim policy is Retain.
 - **Office**: the office applications the installer put on the
-  cluster, such as ProjectSend, Plane and Twenty, each with its
+  cluster, such as ProjectSend, Methods and Twenty, each with its
   address, its health, how people sign in, and how an administrator
   gets in. It's made from the record each package's install leaves:
   a ConfigMap in `community-cloud` labelled

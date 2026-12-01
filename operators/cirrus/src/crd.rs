@@ -6,8 +6,7 @@
 //! manifests that had to agree with each other — a role and database
 //! in Postgres, a bucket and keys in SeaweedFS, a vhost in the
 //! shared RabbitMQ, a ListenerSet and routes on the cluster Gateway,
-//! and a Deployment wired to all of it (k8s/apps/plane is the fullest
-//! example). Every one of those was copied from the last application
+//! and a Deployment wired to all of it (k8s/apps/lago is one). Every one of those was copied from the last application
 //! and edited, and a new image meant editing the Deployment again.
 //!
 //! This resource says what the application needs rather than how to

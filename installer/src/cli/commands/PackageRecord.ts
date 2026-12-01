@@ -2,9 +2,9 @@
  * @file
  * Tell the cluster what's installed on it, and how to use it.
  *
- * Nothing in a cluster says which of its Deployments add up to Plane,
- * where Plane is reached, or that its first administrator's password
- * is in the Secret "plane-admin". The installer knows all of that, from
+ * Nothing in a cluster says which of its Deployments add up to
+ * ProjectSend, where ProjectSend is reached, or that its first
+ * administrator's password is in the Secret "projectsend-admin". The installer knows all of that, from
  * the catalogue in packages.ts, and forgets it the moment it exits. So
  * every package's install leaves a record of it behind: a ConfigMap
  * in community-cloud called "cc-package-<name>", labelled

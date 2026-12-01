@@ -3,7 +3,7 @@
 //! Gateway, a route to it, and plain HTTP sent to HTTPS.
 //!
 //! The same arrangement every application in k8s/apps uses (see
-//! Plane.network.yaml): a ListenerSet attached to the one Gateway,
+//! Lago.network.yaml): a ListenerSet attached to the one Gateway,
 //! with an HTTP and an HTTPS listener per hostname, and cert-manager
 //! asked for the certificate by an annotation. cert-manager answers
 //! the HTTP-01 challenge on the HTTP listener, so the redirect route

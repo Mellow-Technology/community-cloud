@@ -838,102 +838,6 @@ const builtInPackages: PackageDefinition[] = [
     },
   },
   {
-    name: "plane",
-    description: "Projects, issues and docs",
-    namespace: "cc-office",
-
-    // Its database is in cc-postgres, its cache in the shared Redis,
-    // its job queue in the shared RabbitMQ, and its files in a bucket
-    // in SeaweedFS
-    requires: ["cloudnative-pg", "redis-operator", "rabbitmq-operator", "seaweedfs"],
-
-    // No chart: the project's runs its own database, Redis, RabbitMQ
-    // and MinIO, and stamps every pod with the time so each upgrade
-    // restarts all of them
-    manifests: {
-      // The namespace again, for the label the cluster Gateway looks
-      // for, as for Documenso
-      before: ["embed://apps/office/Office.namespace.yaml"],
-
-      after: [
-        "embed://apps/plane/Plane.database.yaml",
-        "embed://apps/plane/Plane.queue.yaml",
-        "embed://apps/plane/Plane.bucket.yaml",
-        "embed://apps/plane/Plane.config.yaml",
-        "embed://apps/plane/Plane.yaml",
-        "embed://apps/plane/Plane.mcp.yaml",
-        "embed://apps/plane/Plane.network.yaml",
-      ],
-    },
-
-    secrets: [
-      // Its role in cc-postgres, brought with it as Lago's is
-      {
-        name: "plane-db",
-        description: "the Plane database role",
-        username: "plane",
-        labels: { "cnpg.io/reload": "true" },
-      },
-
-      // What it signs sessions with, and what the settings it keeps in
-      // its database are encrypted with — the mail password among
-      // them. Losing it loses those.
-      {
-        name: "plane-secret-key",
-        description: "the key Plane signs and encrypts with",
-        keyBytes: 32,
-      },
-
-      // What the API and the live server prove themselves to each
-      // other with
-      {
-        name: "plane-live-secret-key",
-        description: "the key Plane's live server and API share",
-        keyBytes: 32,
-      },
-
-      // The first administrator, made by the install with the
-      // cluster's admin address; see Plane.config.yaml
-      {
-        name: "plane-admin",
-        description: "Plane's first administrator's password",
-      },
-    ],
-
-    // The shared Redis and RabbitMQ first, since the operators make
-    // them; then its vhost, user, bucket and keys; then its own
-    ready: [
-      "vhosts.rabbitmq.com/plane",
-      "users.rabbitmq.com/plane",
-      "permissions.rabbitmq.com/plane",
-      "buckets.seaweed.seaweedfs.com/plane-uploads",
-      "s3credentials.seaweed.seaweedfs.com/plane",
-    ],
-    rollout: [
-      "statefulset/redis",
-      "statefulset/rabbitmq-server",
-      "deployment/plane-api",
-      "deployment/plane-worker",
-      "deployment/plane-beat",
-      "deployment/plane-live",
-      "deployment/plane-web",
-      "deployment/plane-space",
-      "deployment/plane-admin",
-      "deployment/plane-mcp",
-    ],
-    mail: true,
-
-    values: ["domain.plane", "adminEmail"],
-
-    app: {
-      title: "Plane",
-      url: "domain.plane",
-      signIn: SignIn.Own,
-      admin: { secret: "plane-admin", login: "adminEmail" },
-      note: "The instance's own settings are at /god-mode/, for the same account.",
-    },
-  },
-  {
     name: "methods",
     description: "Projects and work items, for people and their bots, signed into through Authentik",
     namespace: "cc-office",
@@ -1437,12 +1341,26 @@ export function getPackageSelections(
     if (typeof selection === "string") {
       continue;
     }
+    // One Community Cloud no longer has, which a configuration from
+    // before still names; the schema warns about it
+    if (RETIRED_PACKAGES.includes(name)) {
+      continue;
+    }
 
     selections[name] = selection === true ? { enabled: true } : (selection as PackageSelection);
   }
 
   return selections;
 }
+
+/**
+ * Packages Community Cloud used to have, which a configuration may
+ * still name: they're ignored, with a warning from the schema, rather
+ * than refused as unknown. What they installed is left on the cluster.
+ *
+ * - plane: replaced by Methods
+ */
+export const RETIRED_PACKAGES: readonly string[] = ["plane"];
 
 /**
  * Find a package in the catalogue.

@@ -95,7 +95,7 @@ community-cloud/
 │   └── package.json
 ├── k8s/                # Kubernetes manifests & Helm values
 │   ├── ai/             # The NVIDIA and AMD device plugins' values; local models behind llama-swap (AMD Ryzen AI Max), applied by hand
-│   ├── apps/           # Application deployments (Twenty CRM, Lago, Documenso, Mattermost, Plane, Methods, Headlamp, Meteorologist, etc.)
+│   ├── apps/           # Application deployments (Twenty CRM, Lago, Documenso, Mattermost, Methods, Headlamp, Meteorologist, etc.)
 │   ├── certs/          # cert-manager values and the cluster's Let's Encrypt issuer
 │   ├── crd/            # The Site CRD draft, not yet applied by anything
 │   ├── database/       # PostGIS
@@ -189,7 +189,6 @@ Webapp draft.
 | Authentik | `cc-office` | `authentik` package — single sign on, for the applications and the cluster, on cc-postgres and a SeaweedFS bucket |
 | Twenty CRM | `cc-office` | `twenty` package — server and worker, on cc-postgres, Redis and a SeaweedFS bucket |
 | Lago | `cc-office` | `lago` package — billing, on cc-postgres, Redis and a SeaweedFS bucket |
-| Plane | `cc-office` | `plane` package — projects, on cc-postgres, Redis, RabbitMQ and a SeaweedFS bucket |
 | Methods | `cc-office` | `methods` package — projects, for people and bots, on cc-postgres and a SeaweedFS bucket, through Authentik |
 | Documenso | `cc-office` | `documenso` package — document signing, through Authentik |
 | ProjectSend | `cc-office` | `projectsend` package — file sharing with clients, through Authentik, on cc-mariadb, Redis and a volume or SeaweedFS bucket |
@@ -199,7 +198,7 @@ Webapp draft.
 | Prometheus and Grafana | `community-cloud` | `monitoring` package — metrics and alerts, with Grafana signed into through Authentik |
 | Picoclaw | `cc-office` | `picoclaw` package — AI agent, behind an Authentik gate |
 
-Authentik, Twenty, Plane, Methods, ProjectSend, monitoring and
+Authentik, Twenty, Methods, ProjectSend, monitoring and
 Meteorologist run on our own cluster, along with Cirrus. The rest
 haven't run on real hardware in their current form yet.
 

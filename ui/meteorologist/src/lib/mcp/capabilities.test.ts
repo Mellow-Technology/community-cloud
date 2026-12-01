@@ -54,7 +54,7 @@ describe("the offerings in the report", () => {
     ...structuredClone(baseReport),
     offerings: [
       { name: "old", namespace: "team-shop", title: "Gone since", protocol: "http", ready: true },
-      { name: "plane", namespace: "cc-office", title: "Plane API", protocol: "http", ready: true },
+      { name: "tracker", namespace: "cc-office", title: "Tracker API", protocol: "http", ready: true },
     ],
   };
   const kube = (own: string[] | Error) => ({
@@ -75,7 +75,7 @@ describe("the offerings in the report", () => {
     // One just offered, which the report is too old to have
     const read = await readCapabilities(kube(["sonic-ml"]), "team-shop");
     expect(read?.offerings.map((each) => `${each.namespace}/${each.name}`)).toEqual([
-      "cc-office/plane",
+      "cc-office/tracker",
       "team-shop/sonic-ml",
     ]);
     expect(unavailable({ connections: [{ offering: "sonic-ml" }] }, read, nothing)).toEqual([]);
@@ -83,7 +83,7 @@ describe("the offerings in the report", () => {
 
   test("are the report's when the namespace's can't be listed", async () => {
     const read = await readCapabilities(kube(new KubeError(403, "forbidden", "Forbidden")), "team-shop");
-    expect(read?.offerings.map((each) => each.name)).toEqual(["old", "plane"]);
+    expect(read?.offerings.map((each) => each.name)).toEqual(["old", "tracker"]);
   });
 });
 

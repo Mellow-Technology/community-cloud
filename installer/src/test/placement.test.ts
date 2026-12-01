@@ -174,18 +174,18 @@ describe("checking placement", () => {
   const LABELS = "sea required";
 
   it("passes a namespace labelled and running where it should be", () => {
-    const run = verifyAgainst({ labels: LABELS, pods: "plane-api guandi \\nplane-web cleverswing \\n" });
+    const run = verifyAgainst({ labels: LABELS, pods: "twenty-server guandi \\nmethods cleverswing \\n" });
 
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /cc-office: placed in sea \(required\)/);
   });
 
   it("names the pods running outside the region", () => {
-    const run = verifyAgainst({ labels: LABELS, pods: "plane-api brahma \\nplane-web cleverswing \\n" });
+    const run = verifyAgainst({ labels: LABELS, pods: "twenty-server brahma \\nmethods cleverswing \\n" });
 
     assert.notEqual(run.status, 0);
-    assert.match(run.stderr, /plane-api \(on brahma, in eur\)/);
-    assert.doesNotMatch(run.stderr, /plane-web/);
+    assert.match(run.stderr, /twenty-server \(on brahma, in eur\)/);
+    assert.doesNotMatch(run.stderr, /methods/);
   });
 
   it("lets a pod that chose its own region be elsewhere", () => {
@@ -195,14 +195,14 @@ describe("checking placement", () => {
   });
 
   it("only mentions pods outside a region the namespace merely prefers", () => {
-    const run = verifyAgainst({ labels: "sea preferred", pods: "plane-api brahma \\n" }, PREFERRED);
+    const run = verifyAgainst({ labels: "sea preferred", pods: "twenty-server brahma \\n" }, PREFERRED);
 
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /prefers sea, but running outside it: plane-api \(on brahma, in eur\)/);
+    assert.match(run.stdout, /prefers sea, but running outside it: twenty-server \(on brahma, in eur\)/);
   });
 
   it("fails a namespace without the labels", () => {
-    const run = verifyAgainst({ labels: " ", pods: "plane-web cleverswing \\n" });
+    const run = verifyAgainst({ labels: " ", pods: "methods cleverswing \\n" });
 
     assert.notEqual(run.status, 0);
     assert.match(run.stderr, /labelled "", not "sea required"/);

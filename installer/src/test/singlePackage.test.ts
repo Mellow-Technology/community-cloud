@@ -6,7 +6,7 @@
  * has to find out first whether those are there. It used to ask
  * whether the package's namespace was there instead, which refused an
  * operator whose own manifests make its namespace (RabbitMQ) and let
- * an application through without what it runs on (Plane without
+ * an application through without what it runs on (Cirrus without
  * RabbitMQ). These hold it to asking about the packages themselves.
  */
 import { describe, it } from "node:test";
@@ -42,10 +42,10 @@ function shellOf(command: CommandSpec): string {
 }
 
 describe("what a package needs, before it's installed on its own", () => {
-  it("asks about each package Plane requires, RabbitMQ included", () => {
-    const shell = shellOf(commandsOf("plane").get("require-cluster-plane")!);
+  it("asks about each package Cirrus requires, RabbitMQ included", () => {
+    const shell = shellOf(commandsOf("cirrus").get("require-cluster-cirrus")!);
 
-    for (const required of ["cloudnative-pg", "redis-operator", "rabbitmq-operator", "seaweedfs"]) {
+    for (const required of ["cert-manager", "cloudnative-pg", "seaweedfs", "rabbitmq-operator"]) {
       assert.match(shell, new RegExp(`missing="\\$missing ${required}"`), required);
     }
   });
@@ -64,13 +64,12 @@ describe("what a package needs, before it's installed on its own", () => {
   });
 
   it("doesn't suggest re-running the bundle when something it needs is missing", () => {
-    assert.equal(commandsOf("plane").get("require-cluster-plane")!.remedy, false);
+    assert.equal(commandsOf("methods").get("require-cluster-methods")!.remedy, false);
   });
 });
 
 describe("telling whether an application is installed", () => {
   it("looks for its own workload, not the shared Redis it waits on first", () => {
-    assert.match(buildPresenceProbe(getPackage("plane")!)!.probe, /deployment\/plane-api/);
     assert.match(buildPresenceProbe(getPackage("twenty")!)!.probe, /deployment\/twenty-crm/);
     assert.match(buildPresenceProbe(getPackage("lago")!)!.probe, /deployment\/lago/);
   });

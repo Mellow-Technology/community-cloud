@@ -3,8 +3,8 @@
 //! that can only use that vhost.
 //!
 //! The topology operator only acts on resources that can see the
-//! RabbitmqCluster, which is in cc-office, so these go there as they
-//! do in k8s/apps/plane/Plane.queue.yaml — and are removed by the
+//! RabbitmqCluster, which is in cc-office, so these go there — and are
+//! removed by the
 //! finalizer, since nothing in another namespace can own them. The
 //! operator makes up the user's name and password into
 //! `<user>-user-credentials` beside them; those are copied into the
