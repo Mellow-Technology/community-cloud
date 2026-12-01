@@ -312,12 +312,12 @@ test("a namespace's only connection is chosen for you", () => {
 
 describe("volumes", () => {
   const rows = [
-    { name: "uploads", mountPath: "/app/uploads", size: "200Gi", type: "hdd" as const },
-    { name: "cache", mountPath: "/app/cache", size: "10Gi", type: "fast" as const },
+    { name: "uploads", mountPath: "/app/uploads", size: "200Gi", type: "hdd" as const, node: "" },
+    { name: "cache", mountPath: "/app/cache", size: "10Gi", type: "fast" as const, node: "" },
   ];
 
   test("are written with fast left out, as it's Cirrus's default, and blank rows dropped", () => {
-    const app = fromForm(form({ volumes: [...rows, { name: "", mountPath: "", size: "", type: "fast" }] }));
+    const app = fromForm(form({ volumes: [...rows, { name: "", mountPath: "", size: "", type: "fast", node: "" }] }));
     expect(app.spec.volumes).toEqual([
       { name: "uploads", mountPath: "/app/uploads", size: "200Gi", type: "hdd" },
       { name: "cache", mountPath: "/app/cache", size: "10Gi" },
@@ -331,11 +331,26 @@ describe("volumes", () => {
   });
 
   test("include a RAM disk, written as type ram", () => {
-    const ram = { name: "scratch", mountPath: "/tmp/scratch", size: "512Mi", type: "ram" as const };
+    const ram = { name: "scratch", mountPath: "/tmp/scratch", size: "512Mi", type: "ram" as const, node: "" };
     const app = fromForm(form({ volumes: [ram] }));
-    expect(app.spec.volumes).toEqual([ram]);
+    const { node: _, ...written } = ram;
+    expect(app.spec.volumes).toEqual([written]);
     expect(toForm(app).volumes).toEqual([ram]);
     expect(validateForm(form({ volumes: [ram] })).volumes).toBeUndefined();
+  });
+
+  test("say which node a disk is to be on, and a RAM disk never", () => {
+    const placed = fromForm(
+      form({
+        volumes: [
+          { ...rows[0]!, node: "guandi" },
+          { name: "scratch", mountPath: "/tmp", size: "1Gi", type: "ram", node: "guandi" },
+        ],
+      }),
+    );
+    expect(placed.spec.volumes?.[0]?.node).toBe("guandi");
+    expect(placed.spec.volumes?.[1]?.node).toBeUndefined();
+    expect(toForm(placed).volumes[0]?.node).toBe("guandi");
   });
 
   test("are checked as Cirrus checks them", () => {

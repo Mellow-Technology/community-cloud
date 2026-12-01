@@ -19,6 +19,11 @@
 //! claim's StorageClass is fixed. Either asked for is reported rather
 //! than tried, so the application keeps running on the volume it has.
 //!
+//! A volume can be asked to be on a node (`node`): before it's made,
+//! its pods are kept to that node so it's made there; once it's on
+//! another, Cirrus moves it (moves.rs), and from then on its claim is
+//! whichever the move made, as `status.volumes` records.
+//!
 //! A RAM disk ("ram") isn't a claim. It's a memory-backed emptyDir,
 //! emptied whenever the pod restarts, and what's in it counts against
 //! the container's memory, so its size is added to the container's
@@ -37,14 +42,45 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kube::Api;
 
 use super::{Context, Outcome, Provided};
-use crate::crd::{VolumeSpec, WebApplication, labels};
+use crate::crd::{VolumeSpec, VolumeStatus, WebApplication, labels};
 use crate::error::{Error, Result};
 use crate::resources;
 
 // Which volume of which application a claim is, for finding them again
 const VOLUME_LABEL: &str = "cirrus.community-cloud.technology/volume";
 
-/// The claim a volume is: <application>-<volume>.
+/// The claim a volume is now: the one a move left it on, as its status
+/// says, or <application>-<volume> for one never moved.
+pub fn current_claim(app: &WebApplication, volume: &VolumeSpec) -> String {
+    app.status
+        .as_ref()
+        .and_then(|status| status.volumes.iter().find(|each| each.name == volume.name))
+        .map(|each| each.claim.clone())
+        .unwrap_or_else(|| claim_name(&super::identity(app).1, volume))
+}
+
+/// The node every volume asking for one is to be on, or why there
+/// isn't one: two asking for different nodes.
+pub fn asked_node(app: &WebApplication) -> std::result::Result<Option<String>, String> {
+    let mut asked: Option<(&str, &str)> = None;
+    for volume in app.spec.volumes.iter().filter(|volume| volume.storage_type.is_disk()) {
+        let Some(node) = volume.node.as_deref().map(str::trim).filter(|node| !node.is_empty()) else {
+            continue;
+        };
+        match asked {
+            Some((other, at)) if at != node => {
+                return Err(format!(
+                    "the volume {other} is asked to be on {at} and {} on {node}, but an application's pods run on one node with all its volumes",
+                    volume.name
+                ));
+            }
+            _ => asked = Some((&volume.name, node)),
+        }
+    }
+    Ok(asked.map(|(_, node)| node.to_string()))
+}
+
+/// The claim a volume is first made as: <application>-<volume>.
 pub fn claim_name(app_name: &str, volume: &VolumeSpec) -> String {
     format!("{app_name}-{}", volume.name)
 }
@@ -182,14 +218,20 @@ pub fn with_ram_disks(app: &WebApplication, resources: ResourceRequirements) -> 
     resources
 }
 
-/// The claim for one volume on a node's disks.
+/// The claim for one volume on a node's disks, as it is now.
 pub fn claim(app: &WebApplication, volume: &VolumeSpec) -> PersistentVolumeClaim {
+    named_claim(app, volume, &current_claim(app, volume))
+}
+
+/// A claim for one volume, by name: the one it is, or the one a move
+/// copies it to.
+pub fn named_claim(app: &WebApplication, volume: &VolumeSpec, claim_name: &str) -> PersistentVolumeClaim {
     let (namespace, name) = super::identity(app);
     let mut claim_labels = labels(&name);
     claim_labels.insert(VOLUME_LABEL.to_string(), volume.name.clone());
     PersistentVolumeClaim {
         metadata: ObjectMeta {
-            name: Some(claim_name(&name, volume)),
+            name: Some(claim_name.to_string()),
             namespace: Some(namespace),
             labels: Some(claim_labels),
             // Not owned: deleting the application keeps the data
@@ -243,6 +285,47 @@ pub fn conflict(volume: &VolumeSpec, existing: &PersistentVolumeClaim) -> Option
     None
 }
 
+// Where the scheduler put a claim's volume, which it can't leave
+const SELECTED_NODE: &str = "volume.kubernetes.io/selected-node";
+
+/// Where each of its volumes on disk is, from their claims: the node
+/// the scheduler chose, once a pod using it has been placed.
+pub async fn placement(ctx: &Context, app: &WebApplication) -> Result<Vec<VolumeStatus>> {
+    let (namespace, _) = super::identity(app);
+    let claims = Api::<PersistentVolumeClaim>::namespaced(ctx.client.clone(), &namespace);
+    let earlier = app
+        .status
+        .as_ref()
+        .map(|status| status.volumes.as_slice())
+        .unwrap_or_default();
+    let mut placed = Vec::new();
+    for volume in app.spec.volumes.iter().filter(|volume| volume.storage_type.is_disk()) {
+        let claim = current_claim(app, volume);
+        let node = claims
+            .get_opt(&claim)
+            .await?
+            .and_then(|found| found.metadata.annotations?.get(SELECTED_NODE).cloned());
+        // What's under way, or was kept, carries over
+        let before = earlier.iter().find(|each| each.name == volume.name);
+        placed.push(VolumeStatus {
+            name: volume.name.clone(),
+            claim,
+            node,
+            moving: before.and_then(|each| each.moving.clone()),
+            previous: before.and_then(|each| each.previous.clone()),
+        });
+    }
+    Ok(placed)
+}
+
+/// Where a claim's volume was made, once it has been.
+pub async fn node_of(ctx: &Context, namespace: &str, claim: &str) -> Result<Option<String>> {
+    Ok(Api::<PersistentVolumeClaim>::namespaced(ctx.client.clone(), namespace)
+        .get_opt(claim)
+        .await?
+        .and_then(|found| found.metadata.annotations?.get(SELECTED_NODE).cloned()))
+}
+
 /// Makes or grows each volume's claim. A claim stays Pending until a
 /// pod using it is scheduled, since the volume is made on that pod's
 /// node, so this doesn't wait for them to be bound.
@@ -251,10 +334,10 @@ pub async fn ensure(ctx: &Context, app: &WebApplication) -> Result<Outcome> {
     if !problems.is_empty() {
         return Err(Error::NotPermitted(problems.join("; ")));
     }
-    let (namespace, name) = super::identity(app);
+    let (namespace, _) = super::identity(app);
     let claims = Api::<PersistentVolumeClaim>::namespaced(ctx.client.clone(), &namespace);
     for volume in app.spec.volumes.iter().filter(|volume| volume.storage_type.is_disk()) {
-        let claim_name = claim_name(&name, volume);
+        let claim_name = current_claim(app, volume);
         if let Some(existing) = claims.get_opt(&claim_name).await?
             && let Some(problem) = conflict(volume, &existing)
         {
@@ -272,7 +355,6 @@ pub async fn ensure(ctx: &Context, app: &WebApplication) -> Result<Outcome> {
 /// The pod's volumes: a claim for each disk, and memory for each RAM
 /// disk, no bigger than its size.
 pub fn pod_volumes(app: &WebApplication) -> Option<Vec<Volume>> {
-    let (_, name) = super::identity(app);
     (!app.spec.volumes.is_empty()).then(|| {
         app.spec
             .volumes
@@ -284,7 +366,7 @@ pub fn pod_volumes(app: &WebApplication) -> Option<Vec<Volume>> {
                 };
                 if volume.storage_type.is_disk() {
                     pod_volume.persistent_volume_claim = Some(PersistentVolumeClaimVolumeSource {
-                        claim_name: claim_name(&name, volume),
+                        claim_name: current_claim(app, volume),
                         read_only: None,
                     });
                 } else {
@@ -331,7 +413,63 @@ mod tests {
             mount_path: path.to_string(),
             size: size.to_string(),
             storage_type,
+            node: None,
         }
+    }
+
+    #[test]
+    fn a_moved_volume_is_its_new_claim() {
+        let mut app = app_with(vec![volume("data", "/data", "10Gi", StorageType::Fast)]);
+        assert_eq!(current_claim(&app, &app.spec.volumes[0]), "shop-data");
+        app.status = Some(crate::crd::WebApplicationStatus {
+            volumes: vec![VolumeStatus {
+                name: "data".into(),
+                claim: "shop-data-2".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        assert_eq!(current_claim(&app, &app.spec.volumes[0]), "shop-data-2");
+        assert_eq!(
+            claim(&app, &app.spec.volumes[0]).metadata.name.as_deref(),
+            Some("shop-data-2")
+        );
+        let mounted = pod_volumes(&app).unwrap();
+        assert_eq!(
+            mounted[0].persistent_volume_claim.as_ref().unwrap().claim_name,
+            "shop-data-2"
+        );
+    }
+
+    #[test]
+    fn volumes_asked_onto_different_nodes_are_refused() {
+        let at = |name: &str, node: Option<&str>| VolumeSpec {
+            node: node.map(str::to_string),
+            ..volume(name, &format!("/{name}"), "1Gi", StorageType::Fast)
+        };
+        assert_eq!(asked_node(&app_with(vec![at("a", None)])), Ok(None));
+        assert_eq!(
+            asked_node(&app_with(vec![
+                at("a", Some("guandi")),
+                at("b", None),
+                at("c", Some("guandi"))
+            ])),
+            Ok(Some("guandi".to_string()))
+        );
+        assert!(
+            asked_node(&app_with(vec![at("a", Some("guandi")), at("b", Some("brahma"))]))
+                .unwrap_err()
+                .contains("one node with all its volumes")
+        );
+        // A RAM disk is on whatever node the pod is
+        let ram = VolumeSpec {
+            node: Some("brahma".into()),
+            ..volume("tmp", "/tmp", "1Gi", StorageType::Ram)
+        };
+        assert_eq!(
+            asked_node(&app_with(vec![at("a", Some("guandi")), ram])),
+            Ok(Some("guandi".to_string()))
+        );
     }
 
     #[test]

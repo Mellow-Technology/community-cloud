@@ -40,6 +40,7 @@ pub mod environment;
 pub mod gpu;
 pub mod labels;
 pub mod migrations;
+pub mod moves;
 pub mod network;
 pub mod pods;
 pub mod port;
@@ -69,7 +70,9 @@ use kube::runtime::watcher;
 use kube::{Client, Resource, ResourceExt};
 use serde_json::json;
 
-use crate::conditions::{self, HEALTHY, LABELS_READ, PROVISIONED, READY, RELEASE_CHECKED, ROLLED_OUT, WEBHOOK};
+use crate::conditions::{
+    self, HEALTHY, LABELS_READ, PROVISIONED, READY, RELEASE_CHECKED, ROLLED_OUT, VOLUMES_PLACED, WEBHOOK,
+};
 use crate::crd::{DetectedStatus, WebApplication};
 use crate::error::{Error, Result};
 use crate::offerings::ServiceOffering;
@@ -344,6 +347,50 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
         );
         original.clone()
     };
+
+    // 0b. Where its volumes are, which holds its pods to their nodes,
+    // and any of them asked to be elsewhere moved there (moves.rs).
+    // While one's being moved, it's held at no copies, and once one's
+    // moved, its claim is the new one.
+    let mut effective = effective;
+    let placed = volumes::placement(ctx, &effective).await?;
+    let asks_for_a_node = effective.spec.volumes.iter().any(|volume| volume.node.is_some());
+    let moved = if asks_for_a_node || placed.iter().any(|volume| volume.moving.is_some()) {
+        moves::ensure(ctx, &effective, placed).await?
+    } else {
+        moves::Moves {
+            volumes: placed,
+            ..Default::default()
+        }
+    };
+    effective.status.get_or_insert_with(Default::default).volumes = moved.volumes.clone();
+    if moved.holding {
+        effective.spec.replicas = 0;
+    }
+    if asks_for_a_node || moved.active {
+        let failed = moved.volumes.iter().any(|volume| {
+            volume
+                .moving
+                .as_ref()
+                .is_some_and(|moving| moving.phase == moves::FAILED)
+        });
+        let (ok, reason) = if failed {
+            (false, "MoveFailed")
+        } else if moved.active {
+            (false, "Moving")
+        } else {
+            (true, "Placed")
+        };
+        conditions::set(
+            &mut conditions,
+            VOLUMES_PLACED,
+            ok,
+            reason,
+            moved.notes.join("; "),
+            generation,
+        );
+    }
+    let placed = moved.volumes;
     let app = &effective;
 
     // 1. What it depends on
@@ -351,8 +398,30 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
     let mut origins = Vec::new();
     let mut problems = Vec::new();
     let mut pending = Vec::new();
-    // GPUs it can't be given
+    // Its volumes asked to be on different nodes
+    if let Err(problem) = volumes::asked_node(app) {
+        problems.push(problem);
+    }
+    // GPUs it can't be given: where a volume is asked to be is where it
+    // will be, once it's moved
+    let headed: Vec<_> = placed
+        .iter()
+        .map(|volume| {
+            let asked = app
+                .spec
+                .volumes
+                .iter()
+                .find(|spec| spec.name == volume.name)
+                .and_then(|spec| spec.node.clone());
+            crate::crd::VolumeStatus {
+                node: asked.or_else(|| volume.node.clone()),
+                ..volume.clone()
+            }
+        })
+        .collect();
     if let Some(problem) = gpu::check(app) {
+        problems.push(problem);
+    } else if let Some(problem) = gpu::volume_problem(ctx, app, &headed).await? {
         problems.push(problem);
     }
     // Where it runs, which a namespace requiring its region overrules
@@ -670,6 +739,7 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
         "environment": environment_status,
         "detected": detected,
         "variables": given_variables,
+        "volumes": placed,
     });
     if let Some(webhook) = &found.webhook {
         status["webhook"] = json!(webhook);

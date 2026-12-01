@@ -60,6 +60,7 @@ import {
   STORAGE_TYPES,
   type GpuVendor,
   type StorageType,
+  type VolumeStatus,
 } from "@/lib/webapp/types";
 import { ChoiceField } from "@/components/ChoiceField";
 import { FormFooter } from "@/components/FormFooter";
@@ -67,7 +68,7 @@ import { GitLabImagePicker } from "./GitLabImagePicker";
 import { ServiceConnections } from "./ServiceConnections";
 import type { OfferingChoice } from "@/lib/offerings/present";
 import type { Gpus } from "@/lib/mcp/capabilities";
-import { allHeld, gpuSharing, gpuSupply } from "@/lib/webapp/gpu";
+import { allHeld, gpuSharing, gpuSupply, volumeKeepsFromGpu } from "@/lib/webapp/gpu";
 import { projectsFor } from "@/lib/gitlab/projects";
 import { postgresDatabase } from "@/lib/postgres";
 import { capabilityWarnings, postgresNote, type CapabilityWarning } from "@/lib/webapp/warnings";
@@ -95,6 +96,8 @@ export interface NamespaceChoice {
   sharedEnv?: Array<{ key: string; kind: SharedKind }>;
   // The cluster's GPUs by vendor, as Cirrus reports them to it
   gpus?: Gpus[];
+  // Each disk type's nodes, where a volume of it can be
+  diskNodes?: Partial<Record<string, string[]>>;
 }
 
 export interface WebApplicationFormProps {
@@ -107,6 +110,8 @@ export interface WebApplicationFormProps {
   // The regions the cluster's nodes are in; empty when they couldn't
   // be listed, and every region is offered
   regions?: string[];
+  // Present when editing: where its volumes are, as Cirrus reports
+  volumes?: VolumeStatus[];
 }
 
 /**
@@ -119,6 +124,7 @@ export function WebApplicationForm({
   offerings,
   resourceVersion,
   regions = [],
+  volumes,
 }: WebApplicationFormProps) {
   const router = useRouter();
   const editing = resourceVersion !== undefined;
@@ -133,6 +139,20 @@ export function WebApplicationForm({
   const errors = useMemo(() => validateForm(form), [form]);
   const shownErrors = attempted ? errors : {};
   const namespace = namespaces.find((choice) => choice.name === form.namespace);
+  // Only what's on the form now: a volume taken off is no longer in the way
+  const gpuBlocked =
+    form.gpuVendor === ""
+      ? undefined
+      : volumeKeepsFromGpu(
+          form.gpuVendor,
+          namespace?.gpus?.find((each) => each.vendor === form.gpuVendor),
+          // Where each will be: where it's asked to be, once it's moved
+          volumes?.flatMap((volume) => {
+            const row = form.volumes.find((each) => each.name === volume.name);
+            if (row === undefined) return [];
+            return [row.node.trim() !== "" ? { ...volume, node: row.node.trim() } : volume];
+          }),
+        );
   const warnings = capabilityWarnings(form, namespace?.labels);
   const postgres = namespace && postgresNote(namespace);
   const placement = regionChoice(namespace?.labels);
@@ -516,6 +536,11 @@ export function WebApplicationForm({
               <TextField label="Cards for each copy" inputMode="numeric" {...text("gpuCount")} />
             )}
           </div>
+          {form.gpuVendor !== "" && gpuBlocked && (
+            <Alert tone="warning" title="Its volume is on a node without this card">
+              {gpuBlocked}
+            </Alert>
+          )}
           <Disclosure title="CPU and memory">
             <p className={styles.note}>Left empty, the application gets 256Mi of memory and no CPU limit.</p>
             <div className={styles.row}>
@@ -624,6 +649,8 @@ export function WebApplicationForm({
             appName={form.name}
             replicas={form.replicas}
             error={shownErrors.volumes}
+            diskNodes={namespace?.diskNodes}
+            placed={volumes}
             onChange={(volumes) => set("volumes", volumes)}
           />
           <Switch
@@ -1106,6 +1133,8 @@ function SharedEnvPicker({
  * @param props.appName for the claims' names
  * @param props.replicas as typed, to say what sharing a volume means
  * @param props.error
+ * @param props.diskNodes each disk type's nodes, as Cirrus reports them
+ * @param props.placed where the volumes are now, when editing
  * @param props.onChange
  * @returns
  */
@@ -1114,12 +1143,16 @@ function VolumeEditor({
   appName,
   replicas,
   error,
+  diskNodes,
+  placed,
   onChange,
 }: {
   rows: VolumeRow[];
   appName: string;
   replicas: string;
   error?: string;
+  diskNodes?: Partial<Record<string, string[]>>;
+  placed?: VolumeStatus[];
   onChange: (rows: VolumeRow[]) => void;
 }) {
   const update = (index: number, change: Partial<VolumeRow>) =>
@@ -1137,60 +1170,104 @@ function VolumeEditor({
         and what&apos;s on them. A RAM disk is different: memory of each copy&apos;s own, emptied whenever it restarts,
         for caches and scratch files; its size is added to the application&apos;s memory.
       </p>
-      {rows.map((row, index) => (
-        <div className={styles.listRow} key={index}>
-          <TextField
-            label="Name"
-            className={styles.grow}
-            placeholder="uploads"
-            value={row.name}
-            onChange={(event) => update(index, { name: event.target.value })}
-            autoCapitalize="none"
-            spellCheck={false}
-          />
-          <TextField
-            label="Mounted at"
-            className={styles.grow}
-            placeholder="/app/uploads"
-            value={row.mountPath}
-            onChange={(event) => update(index, { mountPath: event.target.value })}
-            autoCapitalize="none"
-            spellCheck={false}
-          />
-          <TextField
-            label="Size"
-            placeholder="10Gi"
-            value={row.size}
-            onChange={(event) => update(index, { size: event.target.value })}
-          />
-          <SelectField
-            label="Type"
-            value={row.type}
-            options={STORAGE_TYPES.map((type) => ({ value: type.value, label: type.label }))}
-            onChange={(event) => update(index, { type: event.target.value as StorageType })}
-          />
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label={`Remove ${row.name || `volume ${index + 1}`}`}
-            onClick={() => onChange(rows.filter((_, at) => at !== index))}
-          >
-            Remove
-          </Button>
-        </div>
-      ))}
+      {rows.map((row, index) => {
+        const here = placed?.find((each) => each.name === row.name.trim());
+        return (
+          <div className={styles.fields} key={index}>
+            <div className={styles.listRow}>
+              <TextField
+                label="Name"
+                className={styles.grow}
+                placeholder="uploads"
+                value={row.name}
+                onChange={(event) => update(index, { name: event.target.value })}
+                autoCapitalize="none"
+                spellCheck={false}
+              />
+              <TextField
+                label="Mounted at"
+                className={styles.grow}
+                placeholder="/app/uploads"
+                value={row.mountPath}
+                onChange={(event) => update(index, { mountPath: event.target.value })}
+                autoCapitalize="none"
+                spellCheck={false}
+              />
+              <TextField
+                label="Size"
+                placeholder="10Gi"
+                value={row.size}
+                onChange={(event) => update(index, { size: event.target.value })}
+              />
+              <SelectField
+                label="Type"
+                value={row.type}
+                options={STORAGE_TYPES.map((type) => ({ value: type.value, label: type.label }))}
+                onChange={(event) => update(index, { type: event.target.value as StorageType })}
+              />
+              {row.type !== "ram" && (diskNodes !== undefined || row.node !== "") && (
+                <SelectField
+                  label="Node"
+                  value={row.node}
+                  options={[
+                    { value: "", label: here?.node ? `Where it is, ${here.node}` : "Wherever it's made" },
+                    ...[...new Set([...(diskNodes?.[row.type] ?? []), ...(row.node ? [row.node] : [])])]
+                      .filter((node) => node !== here?.node || row.node === node)
+                      .map((node) => ({ value: node, label: node === here?.node ? `${node}, where it is` : node })),
+                  ]}
+                  onChange={(event) => update(index, { node: event.target.value })}
+                />
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={`Remove ${row.name || `volume ${index + 1}`}`}
+                onClick={() => onChange(rows.filter((_, at) => at !== index))}
+              >
+                Remove
+              </Button>
+            </div>
+            {volumeNote(row, here) && <p className={styles.note}>{volumeNote(row, here)}</p>}
+          </div>
+        );
+      })}
       {error && <p className={styles.error}>{error}</p>}
       <div>
         <Button
           variant="secondary"
           size="sm"
-          onClick={() => onChange([...rows, { name: "", mountPath: "", size: "", type: "fast" }])}
+          onClick={() => onChange([...rows, { name: "", mountPath: "", size: "", type: "fast", node: "" }])}
         >
           Add a volume
         </Button>
       </div>
     </fieldset>
   );
+}
+
+/**
+ * What saving a volume's node will do, or what its move is doing.
+ *
+ * @param row the volume as the form has it
+ * @param here where it is, as Cirrus reports
+ * @returns
+ */
+function volumeNote(row: VolumeRow, here: VolumeStatus | undefined): string | undefined {
+  const moving = here?.moving;
+  if (moving?.phase === "Failed") {
+    return `Moving it to ${moving.to} failed, so it's still on ${here?.node ?? "its node"}: ${moving.message ?? "see its page"}. Try again from the application's page.`;
+  }
+  if (moving !== undefined) {
+    return `Being moved to ${moving.to}: ${moving.phase === "Copying" ? "copying its data" : "waiting for the application to stop"}. It starts again on ${moving.to} once the copy is checked.`;
+  }
+  const to = row.node.trim();
+  if (to !== "" && here?.node !== undefined && here.node !== to) {
+    return `Saving moves it from ${here.node} to ${to}: the application stops, its data is copied across and checked, and it starts again on ${to}. The copy on ${here.node} is kept until an admin removes it.`;
+  }
+  if (to !== "" && here?.node === undefined) {
+    return `It's made on ${to}, and the application's copies run there.`;
+  }
+  return undefined;
 }
 
 /**

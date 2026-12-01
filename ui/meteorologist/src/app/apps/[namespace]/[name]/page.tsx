@@ -14,6 +14,7 @@ import { Grid } from "gui-mellow/Grid";
 import { TagList } from "gui-mellow/Tag";
 import { stringify } from "yaml";
 
+import { VolumeMoves } from "@/components/VolumeMoves";
 import { ConditionsTable } from "@/components/ConditionsTable";
 import { AppActions } from "@/components/AppActions";
 import { AppConnections } from "@/components/AppConnections";
@@ -152,6 +153,13 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
       <Alert tone={health.tone} title={<HealthBadge health={health} />} className={styles.stats}>
         {health.message}
       </Alert>
+      <VolumeMoves
+        namespace={appNamespace}
+        name={app.metadata.name}
+        volumes={status?.volumes}
+        canEdit={canEdit}
+        className={styles.stats}
+      />
 
       <Grid min="320px" gap={5}>
         <Card title="Running" level={2}>
@@ -268,19 +276,26 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
                 label: "Volumes",
                 value: app.spec.volumes?.length ? (
                   <>
-                    {app.spec.volumes.map((volume) => (
-                      <span key={volume.name} className={styles.detail}>
-                        <code>{volume.mountPath}</code>: {volume.size}, {storageLabel(volume.type)}
-                        {volume.type !== "ram" && (
-                          <>
-                            , in{" "}
-                            <code>
-                              {app.metadata.name}-{volume.name}
-                            </code>
-                          </>
-                        )}
-                      </span>
-                    ))}
+                    {app.spec.volumes.map((volume) => {
+                      const placed = status?.volumes?.find((each) => each.name === volume.name);
+                      return (
+                        <span key={volume.name} className={styles.detail}>
+                          <code>{volume.mountPath}</code>: {volume.size}, {storageLabel(volume.type)}
+                          {volume.type !== "ram" && (
+                            <>
+                              , in <code>{placed?.claim ?? `${app.metadata.name}-${volume.name}`}</code>
+                              {placed?.node && <> on {placed.node}</>}
+                              {placed?.previous && (
+                                <>
+                                  . Moved from {placed.previous.node ?? "another node"}, where the old copy,{" "}
+                                  <code>{placed.previous.claim}</code>, is kept until an admin removes it
+                                </>
+                              )}
+                            </>
+                          )}
+                        </span>
+                      );
+                    })}
                   </>
                 ) : undefined,
               },

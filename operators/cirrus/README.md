@@ -342,6 +342,15 @@ can't be scheduled, and `Healthy` says so, explaining that every card
 is held: for AMD, that a card is one pod's at a time, so the copy waits
 until a pod holding one stops.
 
+A disk volume holds the application to the node it was made on, so a
+card on any other node is no use to it. Asking for a card while a
+volume is on a node without that kind is held back, with `Provisioned`
+naming the volume, its node and the nodes that have the cards, and
+nothing is changed: the copies running keep running, rather than being
+stopped for ones that could never be scheduled. Where each volume is
+goes in `status.volumes`, and which nodes have each vendor's cards in
+the namespace's capabilities report.
+
 A namespace's share of the cards is capped with a ResourceQuota on
 `requests.nvidia.com/gpu` or `requests.amd.com/gpu`, which
 Meteorologist's namespace settings set.
@@ -434,6 +443,69 @@ other.
 Migrations don't mount the volumes: a migration Job runs while the
 application is still up on the old image, and could be scheduled on
 another node.
+
+#### Moving a volume
+
+A volume on disk can't leave its node, so its application can only run
+there. `node` says which node a volume is to be on:
+
+```yaml
+  volumes:
+    - name: data
+      mountPath: /data
+      size: 20Gi
+      node: guandi
+```
+
+Before the volume is made, its pods are kept to that node
+(`kubernetes.io/hostname`), so it's made there. Once it's on another
+node, Cirrus moves it (`src/reconcile/moves.rs`), step by step, with
+each step recorded in `status.volumes[].moving` and said in the
+`VolumesPlaced` condition:
+
+1. **Stopping**: the application is scaled to no copies, so nothing
+   writes to the volume while it's copied. Its migrations and new
+   images wait.
+2. **Copying**: a new claim, `<app>-<volume>-2` (or `-1` for one that's
+   been moved before), is made on the new node by the pod copying into
+   it. A Job on the old node serves the old volume, read only, with an
+   rsync daemon behind a password made for the move; a Job on the new
+   node pulls from it with `rsync -aH --numeric-ids --partial --delete`,
+   trying again from where it stopped if it's interrupted, then makes
+   a second, checksummed pass that has to find nothing left to copy.
+   Both run as root, so owners and modes come across as they were.
+3. The application's claim becomes the new one, its copies are started
+   again, and they go where the claim is. `status.volumes[].claim` is
+   the claim it's on now.
+
+The old claim is kept, and named in `status.volumes[].previous`:
+Cirrus never deletes a volume's data. Once the moved copy is known to
+be right, an admin removes the old one (its claim, and with the
+StorageClasses' `Retain`, its PersistentVolume and TopoLVM
+LogicalVolume).
+
+A copy that fails leaves the application on the old volume, started
+again, with the move marked `Failed` and why. Changing the
+application's `cirrus.community-cloud.technology/move-attempt`
+annotation tries it again (Meteorologist's **Try again**); taking
+`node` off, or setting it to where the volume is, gives it up.
+
+- The application is down for the whole copy. Across regions a full
+  20Gi takes minutes to tens of minutes.
+- The node has to have the volume's kind of disk, by its
+  `storage.community-cloud.technology/classes` label; the namespace's
+  capabilities report lists each type's nodes. A namespace limited to
+  a region can't be moved out of it.
+- All of an application's volumes on disk are on one node with its
+  pods, so they have to ask for the same one.
+- The copy Jobs use `ghcr.io/mellow-technology/cirrus-rsync`, at
+  Cirrus's version, built with Cirrus (`rsync/Dockerfile`).
+  `CIRRUS_RSYNC_IMAGE` names another.
+
+A GPU and a volume meet here: a card on a node other than the volume's
+is no use, so asking for one while a volume is on a node without that
+kind is held back (see [GPUs](#gpus)). Setting the volume's `node` to a
+node with the card moves it there, and the card can be had.
 
 ### Connecting to services
 

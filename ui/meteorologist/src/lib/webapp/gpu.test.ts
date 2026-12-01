@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { availableProperties, unavailable, type Capabilities } from "../mcp/capabilities";
 import { applyChanges } from "../mcp/changes";
 import { emptyForm, fromForm, toForm, validateForm, type WebApplicationForm } from "./form";
-import { allHeld, describeGpu, gpuSharing, gpuSupply } from "./gpu";
+import { allHeld, describeGpu, gpuSharing, gpuSupply, volumeKeepsFromGpu } from "./gpu";
 
 /**
  * @param changes
@@ -98,5 +98,32 @@ describe("the cluster's cards, as an application's page shows them", () => {
     expect(gpuSharing("amd")).toContain("one pod's at a time");
     expect(describeGpu({ vendor: "amd", count: 2 })).toBe("AMD, 2 cards for each copy");
     expect(describeGpu({ vendor: "nvidia" })).toBe("NVIDIA, 1 card for each copy");
+  });
+});
+
+describe("a volume on a node without the card", () => {
+  const nvidia = {
+    vendor: "nvidia",
+    resource: "nvidia.com/gpu",
+    cards: 8,
+    available: true,
+    nodes: ["guandi", "mamoru-bkk"],
+  };
+
+  test("is said, with where the cards are", () => {
+    const problem = volumeKeepsFromGpu("nvidia", nvidia, [{ name: "data", claim: "app-data", node: "cleverswing" }]);
+    expect(problem).toContain("Its volume data is on cleverswing, which has no NVIDIA card");
+    expect(problem).toContain("guandi and mamoru-bkk have them");
+  });
+
+  test("isn't, where the volume is with the cards, or not made yet", () => {
+    expect(volumeKeepsFromGpu("nvidia", nvidia, [{ name: "data", claim: "c", node: "guandi" }])).toBeUndefined();
+    expect(volumeKeepsFromGpu("nvidia", nvidia, [{ name: "data", claim: "c" }])).toBeUndefined();
+    expect(volumeKeepsFromGpu("nvidia", nvidia, undefined)).toBeUndefined();
+  });
+
+  test("isn't guessed at when Cirrus doesn't say where the cards are", () => {
+    const { nodes: _, ...older } = nvidia;
+    expect(volumeKeepsFromGpu("nvidia", older, [{ name: "data", claim: "c", node: "cleverswing" }])).toBeUndefined();
   });
 });

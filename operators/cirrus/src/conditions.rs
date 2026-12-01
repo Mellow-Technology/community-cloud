@@ -20,6 +20,10 @@ pub const HEALTHY: &str = "Healthy";
 /// read and used (reconcile/labels.rs). Not part of Ready: a label it
 /// doesn't know is worth saying, not worth stopping for.
 pub const LABELS_READ: &str = "LabelsRead";
+/// Whether its volumes are on the nodes their spec asks for: False
+/// while one is being moved (reconcile/moves.rs), or a move failed.
+/// Only set once a volume asks for a node.
+pub const VOLUMES_PLACED: &str = "VolumesPlaced";
 
 /// Set a condition in `conditions`, keeping its transition time when
 /// its status hasn't changed.

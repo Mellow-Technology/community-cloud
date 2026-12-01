@@ -566,6 +566,7 @@ function seed(): FixtureStore {
         bucket: { quota: "20Gi" },
         rabbitmq: {},
         migrations: { command: ["./bin/docker-entrypoint-migrator.sh"] },
+        volumes: [{ name: "attachments", mountPath: "/srv/attachments", size: "20Gi" }],
         offers: {
           title: "Tracker API",
           description: "Issues and milestones. Token auth: an API key from its settings, in X-API-Key.",
@@ -587,6 +588,58 @@ function seed(): FixtureStore {
         deployedImage: "ghcr.io/acme/tracker:v1.1.4",
         migrationJob: "tracker-migrate-7c1d",
         url: "https://tracker.example.org",
+        // On a node without an NVIDIA card, for the form's warning
+        volumes: [{ name: "attachments", claim: "tracker-attachments", node: "brahma" }],
+      },
+    },
+    {
+      apiVersion: API_VERSION,
+      kind: KIND,
+      // Asked to move its volume to a node with an NVIDIA card, and the
+      // copy failed: back on the old one, waiting to be tried again
+      metadata: {
+        name: "trainer",
+        namespace: "team-shop",
+        generation: 2,
+        creationTimestamp: CREATED,
+        uid: "fixture-9",
+      },
+      spec: {
+        image: { repository: "ghcr.io/acme/trainer", tag: "main" },
+        port: 8080,
+        gpu: { vendor: "nvidia" },
+        volumes: [{ name: "data", mountPath: "/data", size: "20Gi", node: "guandi" }],
+      },
+      status: {
+        observedGeneration: 2,
+        conditions: [
+          condition("Provisioned", true, "Provisioned"),
+          condition(
+            "VolumesPlaced",
+            false,
+            "MoveFailed",
+            "Moving data to guandi failed, so it's still on cleverswing: rsync didn't get through after 30 tries",
+          ),
+          condition("RolledOut", true, "RolledOut"),
+          condition("Healthy", true, "PodsReady"),
+          condition("Ready", true, "Ready"),
+        ],
+        deployedImage: "ghcr.io/acme/trainer:main",
+        volumes: [
+          {
+            name: "data",
+            claim: "trainer-data",
+            node: "cleverswing",
+            moving: {
+              to: "guandi",
+              fromClaim: "trainer-data",
+              toClaim: "trainer-data-2",
+              phase: "Failed",
+              message: "rsync didn't get through after 30 tries",
+              started: CREATED,
+            },
+          },
+        ],
       },
     },
     {
@@ -1119,9 +1172,14 @@ function capabilitiesFor(
       bucket: availability("bucket"),
     },
     storage: [
-      { type: "fast", storageClass: "cc-local-ssd-fast", available: true },
-      { type: "sata", storageClass: "cc-local-ssd-sata", available: true },
-      { type: "hdd", storageClass: "cc-local-hdd", available: false },
+      {
+        type: "fast",
+        storageClass: "cc-local-ssd-fast",
+        available: true,
+        nodes: ["brahma", "cleverswing", "guandi", "mamoru-bkk"],
+      },
+      { type: "sata", storageClass: "cc-local-ssd-sata", available: true, nodes: [] },
+      { type: "hdd", storageClass: "cc-local-hdd", available: false, nodes: ["guandi", "krishna"] },
       { type: "ram", available: true },
     ],
     ingress: { available: true, reason: "A person gives an application its hostnames, in Meteorologist." },
@@ -1140,13 +1198,22 @@ function capabilitiesFor(
     ],
     shared,
     gpus: [
-      { vendor: "nvidia", resource: "nvidia.com/gpu", cards: 8, inUse: 2, regions: ["sea"], available: true },
+      {
+        vendor: "nvidia",
+        resource: "nvidia.com/gpu",
+        cards: 8,
+        inUse: 2,
+        regions: ["sea"],
+        nodes: ["guandi", "mamoru-bkk"],
+        available: true,
+      },
       {
         vendor: "amd",
         resource: "amd.com/gpu",
         cards: 1,
         inUse: 1,
         regions: ["sea"],
+        nodes: ["cleverswing"],
         available: true,
         reason:
           "All 1 in use. An AMD card is one pod's at a time, so another copy waits until a pod holding one stops.",

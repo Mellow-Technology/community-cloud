@@ -226,6 +226,13 @@ pub struct VolumeSpec {
     /// change once the volume is made.
     #[serde(default, rename = "type")]
     pub storage_type: StorageType,
+    /// The node it's to be on, for a disk. Left out, it's made wherever
+    /// the first pod is scheduled. Set to another node than the one
+    /// it's on, Cirrus moves it there: it stops the application, copies
+    /// the data across, and starts it again on the new node, keeping
+    /// the old copy. See the README, "Moving a volume".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
 }
 
 /// Community Cloud's storage types: TopoLVM device classes, each a
@@ -256,6 +263,18 @@ impl StorageType {
             StorageType::Fast => Some("cc-local-ssd-fast"),
             StorageType::Sata => Some("cc-local-ssd-sata"),
             StorageType::Hdd => Some("cc-local-hdd"),
+            StorageType::Ram => None,
+        }
+    }
+
+    /// Its TopoLVM device class, as a node's
+    /// storage.community-cloud.technology/classes label lists the ones
+    /// it has, dot separated.
+    pub fn device_class(self) -> Option<&'static str> {
+        match self {
+            StorageType::Fast => Some("ssd"),
+            StorageType::Sata => Some("ssd-sata"),
+            StorageType::Hdd => Some("hdd"),
             StorageType::Ram => None,
         }
     }
@@ -535,6 +554,67 @@ pub struct WebApplicationStatus {
     /// and a plain one's value; one from a Secret only by name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<VariableStatus>,
+    /// Its volumes on disk: each one's claim, and the node it's on once
+    /// it's been made, which its pods can't leave.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub volumes: Vec<VolumeStatus>,
+}
+
+/// Where one of an application's volumes is.
+#[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VolumeStatus {
+    /// The volume's name, as the spec has it.
+    pub name: String,
+    /// The PersistentVolumeClaim it is now. <application>-<name> until
+    /// it's been moved, then alternately with -2 and -1 after it.
+    pub claim: String,
+    /// The node it was made on. Missing until a pod using it has been
+    /// scheduled, since that decides where it's made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    /// A move to another node, while it's under way or after it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moving: Option<VolumeMove>,
+    /// The copy it was moved from, kept: Cirrus never deletes a
+    /// volume's data. Removing it, once the moved copy is known to be
+    /// right, is an admin's to do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<PreviousVolume>,
+}
+
+/// A volume being moved to another node.
+#[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VolumeMove {
+    /// The node it's going to.
+    pub to: String,
+    /// The claim being copied from, which is left as it is.
+    pub from_claim: String,
+    /// The claim being copied to, on the new node.
+    pub to_claim: String,
+    /// Stopping (waiting for the application's pods to go), Copying,
+    /// or Failed, when it's back on the old copy until it's tried again.
+    pub phase: String,
+    /// What's happening, or why it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// The application's move-attempt annotation when this one
+    /// started: changing it tries a failed move again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<String>,
+    /// When it started, as RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<String>,
+}
+
+/// The copy a volume was moved from.
+#[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviousVolume {
+    pub claim: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
 }
 
 /// One environment variable an application is given.

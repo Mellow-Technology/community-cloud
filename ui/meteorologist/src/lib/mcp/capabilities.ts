@@ -38,7 +38,9 @@ export interface Capabilities {
   version: number;
   namespace: string;
   services: { postgres: Availability; rabbitmq: Availability; bucket: Availability };
-  storage: Array<{ type: string; storageClass?: string; available: boolean }>;
+  // Each type's nodes: where a volume of it can be. Missing from a
+  // Cirrus before 0.14.
+  storage: Array<{ type: string; storageClass?: string; available: boolean; nodes?: string[] }>;
   ingress: Availability;
   egress: { restricted: boolean; policies?: string[]; clusterPolicies?: string[] };
   offerings: Array<{
@@ -71,6 +73,8 @@ export interface Gpus {
   // before it counted them.
   inUse?: number;
   regions?: string[];
+  // The nodes offering them. Missing from a Cirrus before 0.13.
+  nodes?: string[];
   available: boolean;
   reason?: string;
 }

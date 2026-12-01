@@ -83,7 +83,7 @@ import {
 import { confirmsDeletion } from "./webapp/deletion";
 import { fromForm, validateForm, type WebApplicationForm } from "./webapp/form";
 import { REGISTRY_ANNOTATION, normaliseRegistry } from "./webapp/registry";
-import { API_VERSION, KIND, type WebApplication } from "./webapp/types";
+import { API_VERSION, KIND, MOVE_ATTEMPT_ANNOTATION, type WebApplication } from "./webapp/types";
 
 /**
  * What an action did: done, with anything worth handing back, or not,
@@ -225,6 +225,27 @@ export async function deleteWebApplication(namespace: string, name: string, type
     return undefined;
   });
   revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * Tries a failed volume move again, by changing the application's
+ * move-attempt annotation, which Cirrus watches for. As the person, so
+ * only someone who may edit the application can.
+ *
+ * @param namespace
+ * @param name
+ * @returns
+ */
+export async function retryVolumeMove(namespace: string, name: string): Promise<ActionResult> {
+  const result = await run(async () => {
+    const kube = await getKube();
+    const app = await kube.getWebApplication(namespace, name);
+    app.metadata.annotations = { ...app.metadata.annotations, [MOVE_ATTEMPT_ANNOTATION]: new Date().toISOString() };
+    await kube.replaceWebApplication(app);
+    return undefined;
+  });
+  revalidatePath(`/apps/${namespace}/${name}`);
   return result;
 }
 

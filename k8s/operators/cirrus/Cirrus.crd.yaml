@@ -531,6 +531,15 @@ spec:
                         letters, digits and hyphens. The claim is named
                         <application>-<name>.
                       type: string
+                    node:
+                      description: |-
+                        The node it's to be on, for a disk. Left out, it's made wherever
+                        the first pod is scheduled. Set to another node than the one
+                        it's on, Cirrus moves it there: it stops the application, copies
+                        the data across, and starts it again on the new node, keeping
+                        the old copy. See the README, "Moving a volume".
+                      nullable: true
+                      type: string
                     size:
                       description: |-
                         How big, as a Kubernetes quantity, e.g. 10Gi. It can grow;
@@ -774,6 +783,85 @@ spec:
                       type: string
                   required:
                   - from
+                  - name
+                  type: object
+                type: array
+              volumes:
+                description: |-
+                  Its volumes on disk: each one's claim, and the node it's on once
+                  it's been made, which its pods can't leave.
+                items:
+                  description: Where one of an application's volumes is.
+                  properties:
+                    claim:
+                      description: |-
+                        The PersistentVolumeClaim it is now. <application>-<name> until
+                        it's been moved, then alternately with -2 and -1 after it.
+                      type: string
+                    moving:
+                      description: A move to another node, while it's under way or after it failed.
+                      nullable: true
+                      properties:
+                        attempt:
+                          description: |-
+                            The application's move-attempt annotation when this one
+                            started: changing it tries a failed move again.
+                          nullable: true
+                          type: string
+                        fromClaim:
+                          description: The claim being copied from, which is left as it is.
+                          type: string
+                        message:
+                          description: What's happening, or why it failed.
+                          nullable: true
+                          type: string
+                        phase:
+                          description: |-
+                            Stopping (waiting for the application's pods to go), Copying,
+                            or Failed, when it's back on the old copy until it's tried again.
+                          type: string
+                        started:
+                          description: When it started, as RFC 3339.
+                          nullable: true
+                          type: string
+                        to:
+                          description: The node it's going to.
+                          type: string
+                        toClaim:
+                          description: The claim being copied to, on the new node.
+                          type: string
+                      required:
+                      - fromClaim
+                      - phase
+                      - to
+                      - toClaim
+                      type: object
+                    name:
+                      description: The volume's name, as the spec has it.
+                      type: string
+                    node:
+                      description: |-
+                        The node it was made on. Missing until a pod using it has been
+                        scheduled, since that decides where it's made.
+                      nullable: true
+                      type: string
+                    previous:
+                      description: |-
+                        The copy it was moved from, kept: Cirrus never deletes a
+                        volume's data. Removing it, once the moved copy is known to be
+                        right, is an admin's to do.
+                      nullable: true
+                      properties:
+                        claim:
+                          type: string
+                        node:
+                          nullable: true
+                          type: string
+                      required:
+                      - claim
+                      type: object
+                  required:
+                  - claim
                   - name
                   type: object
                 type: array
