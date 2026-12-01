@@ -60,6 +60,9 @@ export interface ConnectionSpec {
   offering: string;
   namespace?: string;
   name?: string;
+  // The offering's APIs it uses through it: only a record, which the
+  // image's connects label says too (./labels.ts)
+  apis?: string[];
 }
 
 /**
@@ -244,7 +247,9 @@ export interface VariableStatus {
 export interface DetectedStatus {
   image: string;
   labels?: Record<string, string>;
-  applied?: Array<{ field: string; value?: string; evidence: string; image: string }>;
+  // A connection the labels made is connections.<name>, its value the
+  // offering as <namespace>/<name>, with the APIs asked for
+  applied?: Array<{ field: string; value?: string; evidence: string; image: string; apis?: string[] }>;
 }
 
 export interface ValueStatus {

@@ -379,6 +379,12 @@ pub struct ConnectionSpec {
     /// gives SEARCH_URL. The offering's name when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The offering's APIs the application uses through it, such as
+    /// openai.chat-completions. Only a record: it's what the image's
+    /// technology.community-cloud.connects label says, for a connection
+    /// made from one, and what a label written for the image would say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apis: Vec<String>,
 }
 
 impl ConnectionSpec {
@@ -569,15 +575,20 @@ pub struct DetectedStatus {
 #[serde(rename_all = "camelCase")]
 pub struct Detection {
     /// The spec field, as it's written: postgres, rabbitmq, bucket,
-    /// migrations.command, healthCheck.path.
+    /// migrations.command, healthCheck.path, or connections.<name> for
+    /// a connection.
     pub field: String,
-    /// What it was set to, for the command and the path.
+    /// What it was set to, for the command and the path, and the
+    /// offering, as <namespace>/<name>, for a connection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
     /// How it was known: "image label".
     pub evidence: String,
     /// The image it was first read from.
     pub image: String,
+    /// For a connection, the APIs asked for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apis: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]

@@ -53,6 +53,15 @@ spec:
                 items:
                   description: A connection to a ServiceOffering.
                   properties:
+                    apis:
+                      description: |-
+                        The offering's APIs the application uses through it, such as
+                        openai.chat-completions. Only a record: it's what the image's
+                        technology.community-cloud.connects label says, for a connection
+                        made from one, and what a label written for the image would say.
+                      items:
+                        type: string
+                      type: array
                     name:
                       description: |-
                         What the environment variables start with, as a name: "search"
@@ -598,19 +607,27 @@ spec:
                     items:
                       description: One thing filled in, and how it was known.
                       properties:
+                        apis:
+                          description: For a connection, the APIs asked for.
+                          items:
+                            type: string
+                          type: array
                         evidence:
                           description: 'How it was known: "image label".'
                           type: string
                         field:
                           description: |-
                             The spec field, as it's written: postgres, rabbitmq, bucket,
-                            migrations.command, healthCheck.path.
+                            migrations.command, healthCheck.path, or connections.<name> for
+                            a connection.
                           type: string
                         image:
                           description: The image it was first read from.
                           type: string
                         value:
-                          description: What it was set to, for the command and the path.
+                          description: |-
+                            What it was set to, for the command and the path, and the
+                            offering, as <namespace>/<name>, for a connection.
                           nullable: true
                           type: string
                       required:

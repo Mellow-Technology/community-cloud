@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { dockerfileLabels, labelsFor, needsOf } from "./labels";
+import { connectsValue, dockerfileLabels, labelsFor, needsOf } from "./labels";
 
 describe("an application's needs", () => {
   test("are read from the fields that ask for something", () => {
@@ -49,5 +49,40 @@ describe("the Dockerfile's LABEL", () => {
 
   test("is nothing when there's nothing to say", () => {
     expect(dockerfileLabels({})).toBeUndefined();
+  });
+});
+
+describe("connects", () => {
+  test("comes from connections that say what they're used for, and those the labels made", () => {
+    const needs = needsOf(
+      {
+        image: { repository: "app" },
+        connections: [
+          { offering: "models", name: "llm", apis: ["openai.chat-completions", "openai.embeddings"] },
+          { offering: "search" },
+        ],
+      },
+      {
+        image: "app:1",
+        applied: [
+          { field: "connections.s3", value: "cc-office/files", evidence: "image label", image: "app:1", apis: ["s3"] },
+          // One the spec has by name wins
+          { field: "connections.llm", value: "cc-ai/other", evidence: "image label", image: "app:1", apis: ["mcp"] },
+          { field: "postgres", evidence: "image label", image: "app:1" },
+        ],
+      },
+    );
+    expect(needs.connects).toEqual([
+      { name: "llm", apis: ["openai.chat-completions", "openai.embeddings"] },
+      { name: "s3", apis: ["s3"] },
+    ]);
+    expect(labelsFor(needs)["technology.community-cloud.connects"]).toBe(
+      "llm=openai.chat-completions+openai.embeddings, s3",
+    );
+  });
+
+  test("names a connection when it isn't the API's own", () => {
+    expect(connectsValue([{ name: "files", apis: ["s3"] }])).toBe("files=s3");
+    expect(needsOf({ image: { repository: "app" }, connections: [{ offering: "search" }] }).connects).toBeUndefined();
   });
 });

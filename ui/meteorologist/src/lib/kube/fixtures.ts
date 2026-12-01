@@ -527,6 +527,21 @@ function seed(): FixtureStore {
         url: "https://shop.example.org",
         webhook: { hookId: 4242, url: "https://cirrus.example.org/hooks/gitlab/team-shop/shop" },
         lastChecked: "2026-10-27T08:55:00Z",
+        // Its image's labels connect it to a service speaking OpenAI's
+        // chat completions, wherever it's deployed
+        detected: {
+          image: "registry.gitlab.com/acme/shop@sha256:4be2a1c0de",
+          labels: { "technology.community-cloud.connects": "llm=openai.chat-completions" },
+          applied: [
+            {
+              field: "connections.llm",
+              value: "cc-office/models",
+              evidence: "image label",
+              image: "registry.gitlab.com/acme/shop@sha256:4be2a1c0de",
+              apis: ["openai.chat-completions"],
+            },
+          ],
+        },
       },
     },
     {
@@ -1002,7 +1017,8 @@ function seed(): FixtureStore {
       fixtureOffering("cc-office", "models", {
         spec: {
           title: "Local models",
-          description: "Language models on the cluster's GPU, behind one OpenAI-compatible API. GET /models lists them.",
+          description:
+            "Language models on the cluster's GPU, behind one OpenAI-compatible API. GET /models lists them.",
           protocol: "http",
           service: { name: "models" },
           path: "/v1",

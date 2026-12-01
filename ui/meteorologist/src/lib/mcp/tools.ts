@@ -198,7 +198,7 @@ export function describeApplication(app: WebApplication, publicUrl: string): Rec
     // What the image's labels filled in that the spec leaves out
     detected: app.status?.detected?.applied ?? [],
     page: new URL(appHref(app), publicUrl).toString(),
-    dockerfileLabels: dockerfileLabels(needsOf(spec)),
+    dockerfileLabels: dockerfileLabels(needsOf(spec, app.status?.detected)),
   };
 }
 
@@ -345,6 +345,12 @@ const CHANGES_PROPERTIES: Record<string, unknown> = {
         name: {
           type: "string",
           description: "What its variables start with, when the application expects other names than the offering's.",
+        },
+        apis: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "What the application uses it for, of the APIs the offering speaks, such as openai.chat-completions. Written into the image's connects label, so it connects to whatever speaks them where it's deployed.",
         },
       },
       required: ["offering"],

@@ -272,6 +272,7 @@ mod tests {
             offering: "search".into(),
             namespace: Some("catalogue".into()),
             name: name.map(str::to_string),
+            ..Default::default()
         }
     }
 

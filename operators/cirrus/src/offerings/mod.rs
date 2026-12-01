@@ -152,6 +152,23 @@ pub const KNOWN_APIS: [(&str, &str); 7] = [
     ("mcp", "A Model Context Protocol server, over streamable HTTP"),
 ];
 
+/// Whether a name is one an API can have: lower case, with dots
+/// between the parts, each part letters, digits and hyphens, neither
+/// starting nor ending with a hyphen. The CRD's pattern for ApiSpec's
+/// name says the same.
+pub fn is_api_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 63
+        && name.split('.').all(|part| {
+            !part.is_empty()
+                && !part.starts_with('-')
+                && !part.ends_with('-')
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        })
+}
+
 /// The APIs' names, as the binding and <NAME>_APIS have them: comma
 /// separated, in the order given, each once.
 pub fn api_names(apis: &[ApiSpec]) -> String {
@@ -348,6 +365,16 @@ mod tests {
             ]),
             "openai.chat-completions,rerank"
         );
+    }
+
+    #[test]
+    fn api_names_are_lower_case_and_dotted() {
+        for good in ["s3", "openai.chat-completions", "example.inventory.v2"] {
+            assert!(is_api_name(good), "{good}");
+        }
+        for bad in ["", "OpenAI", "openai..chat", ".s3", "s3.", "-s3", "a b", "llm=s3"] {
+            assert!(!is_api_name(bad), "{bad}");
+        }
     }
 
     #[test]
