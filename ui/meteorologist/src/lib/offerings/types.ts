@@ -6,6 +6,7 @@
  * services".
  */
 import type { Condition, ObjectMeta } from "../kube/types";
+import type { ApiSpec } from "./apis";
 
 export const OFFERING_PLURAL = "serviceofferings";
 
@@ -22,6 +23,8 @@ export interface ServiceOffering {
     protocol?: Protocol;
     service: { name: string; port?: string };
     path?: string;
+    // The well-known APIs it speaks (./apis.ts)
+    apis?: ApiSpec[];
     shareWith?: string[];
     secret?: string;
     values?: Record<string, string>;

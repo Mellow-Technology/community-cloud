@@ -417,6 +417,9 @@ spec:
     name: search          # a Service in this namespace
     port: http            # name or number; its only port, or "http", when left out
   path: /v1               # added to the URL: a path, a database, a vhost
+  apis:                   # the well-known APIs it speaks, if any
+    - name: openapi
+      schema: https://search.example/openapi.json
   shareWith: [shop]       # other namespaces that may connect
   secret: search-api      # a Secret here whose keys go to connections from here
   values: { region: sea } # more for every connection
@@ -433,7 +436,7 @@ An application then connects to it:
 
 and gets `SEARCH_HOST` (`search.catalogue.svc.cluster.local`),
 `SEARCH_PORT`, `SEARCH_URL` (`http://search.catalogue.svc.cluster.local:8080/v1`),
-`SEARCH_TYPE` (`http`) and `SEARCH_REGION`. The naming follows Radius's
+`SEARCH_TYPE` (`http`), `SEARCH_APIS` (`openapi`) and `SEARCH_REGION`. The naming follows Radius's
 connections (`CONNECTION_<NAME>_<PROPERTY>`), less the first word. An
 application can offer itself without writing one:
 
@@ -447,6 +450,30 @@ application can offer itself without writing one:
 
 makes an offering named for the application, for its Service's `http`
 port, owned by it, and removed with it or when `offers` goes.
+
+**What it speaks.** `protocol` is how it's reached; `apis` says
+what it speaks there, so whatever's choosing what to connect to, a
+person in Meteorologist or an agent, can find one by what it does
+rather than by its name. The names Cirrus and Meteorologist know:
+
+| API | What it is |
+|---|---|
+| `s3` | Amazon S3's object storage API, path-style |
+| `openai.chat-completions` | OpenAI's chat completions, `POST /chat/completions` |
+| `openai.responses` | OpenAI's responses, `POST /responses` |
+| `openai.embeddings` | OpenAI's embeddings, `POST /embeddings` |
+| `rerank` | Reranking documents by relevance to a query, `POST /rerank`, as Jina and Cohere have it |
+| `openapi` | An HTTP API described by an OpenAPI document, at `schema` |
+| `mcp` | A Model Context Protocol server, over streamable HTTP |
+
+Any other name is taken as given (lower case, dotted, such as
+`example.inventory`), with `schema` as the URL of an OpenAPI document
+or JSON Schema describing it. Nothing is checked against a schema:
+it's passed on, in the offering and the namespace's capabilities, for
+whoever's connecting to read. An OpenAI-style API is at the offering's
+URL, so its `path` is usually `/v1`. A connection gets the names,
+comma separated, as `<NAME>_APIS`, and the binding Secret as `apis`.
+An application's `offers` takes `apis` too.
 
 **Who may connect.** Namespaces are tenants, so an offering is usable
 from its own namespace and the ones in `shareWith`, and nowhere else;

@@ -6,6 +6,7 @@
  * (operators/cirrus/src/offerings and reconcile/connections.rs).
  */
 import { envPrefix } from "../webapp/form";
+import { apiNames, speaksAll } from "./apis";
 import type { ServiceOffering } from "./types";
 
 /**
@@ -17,6 +18,8 @@ export interface OfferingChoice {
   title: string;
   description: string;
   protocol: string;
+  // The well-known APIs it speaks, by name
+  apis: string[];
   shareWith: string[];
   uri?: string;
   ready: boolean;
@@ -37,6 +40,7 @@ export function offeringChoice(offering: ServiceOffering): OfferingChoice {
     title: offering.spec.title,
     description: offering.spec.description ?? "",
     protocol: offering.spec.protocol ?? "http",
+    apis: apiNames(offering.spec.apis),
     shareWith: offering.spec.shareWith ?? [],
     uri: offering.status?.uri,
     ready: offering.status?.conditions?.find((condition) => condition.type === "Ready")?.status === "True",
@@ -92,11 +96,22 @@ export function connectionEnv(
 ): { variables: string[]; credentials: "given" | "withheld" | "none" } {
   const prefix = envPrefix(name.trim() || choice.name);
   const variables = [
-    ...["HOST", "PORT", "URL", "TYPE"].map((part) => `${prefix}_${part}`),
+    ...["HOST", "PORT", "URL", "TYPE", ...(choice.apis.length > 0 ? ["APIS"] : [])].map((part) => `${prefix}_${part}`),
     ...choice.values.map((value) => `${prefix}_${envPrefix(value)}`),
   ];
   const credentials = !choice.hasSecret ? "none" : choice.namespace === namespace ? "given" : "withheld";
   return { variables, credentials };
+}
+
+/**
+ * The offerings that speak every one of the APIs wanted.
+ *
+ * @param choices
+ * @param wanted API names
+ * @returns
+ */
+export function offeringsSpeaking(choices: OfferingChoice[], wanted: readonly string[]): OfferingChoice[] {
+  return choices.filter((choice) => speaksAll(choice.apis, wanted));
 }
 
 /**

@@ -278,6 +278,32 @@ spec:
                   ServiceOffering for its Service, named for the application.
                 nullable: true
                 properties:
+                  apis:
+                    description: The well-known APIs it speaks, as the ServiceOffering's apis.
+                    items:
+                      description: An API an offering speaks.
+                      properties:
+                        name:
+                          description: |-
+                            Its name: one of the well-known ones (s3, openai.chat-completions,
+                            openai.embeddings, openai.responses, rerank, openapi, mcp), or
+                            one of its own, such as example.inventory. Lower case, with
+                            dots between the parts.
+                          maxLength: 63
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                          type: string
+                        schema:
+                          description: |-
+                            Where it's described, for one that isn't well known: an OpenAPI
+                            document or a JSON Schema, by URL. Only passed on; Cirrus never
+                            fetches it.
+                          nullable: true
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    type: array
                   description:
                     description: What it does and how to use it.
                     type: string
@@ -952,6 +978,35 @@ spec:
           spec:
             description: A service, what it does, and who may connect to it.
             properties:
+              apis:
+                description: |-
+                  The well-known APIs it speaks, over its protocol and at its URL,
+                  so it can be chosen by what it does: s3,
+                  openai.chat-completions, openai.embeddings and so on.
+                items:
+                  description: An API an offering speaks.
+                  properties:
+                    name:
+                      description: |-
+                        Its name: one of the well-known ones (s3, openai.chat-completions,
+                        openai.embeddings, openai.responses, rerank, openapi, mcp), or
+                        one of its own, such as example.inventory. Lower case, with
+                        dots between the parts.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                      type: string
+                    schema:
+                      description: |-
+                        Where it's described, for one that isn't well known: an OpenAPI
+                        document or a JSON Schema, by URL. Only passed on; Cirrus never
+                        fetches it.
+                      nullable: true
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
               description:
                 description: |-
                   What it does and how to use it, for whoever's choosing what to

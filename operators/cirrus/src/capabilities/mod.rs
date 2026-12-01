@@ -16,7 +16,7 @@
 //! - ingress: whether an application here can have public hostnames
 //! - egress: whether any network policy limits what it can reach
 //! - offerings: the ServiceOfferings it may connect to, its own and
-//!   those shared with it
+//!   those shared with it, and the APIs each speaks
 //! - gpus: each vendor's cards on the cluster's nodes, and which
 //!   regions they're in (spec.gpu)
 //! - shared: the values the namespace shares with its applications
@@ -121,6 +121,9 @@ pub struct Offering {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
     pub protocol: String,
+    /// The well-known APIs it speaks, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apis: Vec<String>,
     pub ready: bool,
 }
 

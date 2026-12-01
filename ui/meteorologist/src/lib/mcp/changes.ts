@@ -40,6 +40,7 @@ import {
   type GpuVendor,
   type StorageType,
 } from "../webapp/types";
+import { apisFromArgument } from "../offerings/apis";
 import { PROTOCOLS } from "../offerings/types";
 import { validateForm, type WebApplicationForm } from "../webapp/form";
 
@@ -74,7 +75,17 @@ export interface ApplicationChanges {
   // Its own ServiceOffering, for other applications in the namespace;
   // shareWith, which reaches others, is a person's to set
   offers?:
-    { title?: string; description?: string; protocol?: string; path?: string; shareWith?: unknown } | false | null;
+    | {
+        title?: string;
+        description?: string;
+        protocol?: string;
+        path?: string;
+        // Names, or { name, schema }; replaces the list it had
+        apis?: unknown;
+        shareWith?: unknown;
+      }
+    | false
+    | null;
   gitlab?: { project: string; connection: string; url?: string; ref?: string };
 }
 
@@ -244,6 +255,15 @@ export function applyChanges(
       }
     }
     if (changes.offers.path !== undefined) form.offerPath = changes.offers.path;
+    if (changes.offers.apis !== undefined) {
+      const given = apisFromArgument(changes.offers.apis ?? [], "offers.apis");
+      if (given.problems.length > 0) problems.push(...given.problems);
+      // A schema it had stays when the API's given by name alone
+      else
+        form.offerApis = given.apis.map(
+          (api) => (api.schema === undefined && form.offerApis.find((had) => had.name === api.name)) || api,
+        );
+    }
   }
 
   if (changes.gitlab !== undefined) {

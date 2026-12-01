@@ -23,6 +23,7 @@
  * shareWith and secret included, stays as it was.
  */
 import { envPrefix } from "../webapp/form";
+import { apiNames, apisFromArgument } from "../offerings/apis";
 import { PROTOCOLS, type Protocol, type ServiceOffering } from "../offerings/types";
 import { API_VERSION } from "../webapp/types";
 
@@ -37,16 +38,18 @@ export interface OfferingChanges {
   service?: { name: string; port?: string | number };
   // null removes it
   path?: string | null;
+  // Names, or { name, schema }: replaces the list. null or [] removes it
+  apis?: unknown;
   // A value sets one; null removes it
   values?: Record<string, string | null>;
 }
 
 // The fields an agent may give, so anything else is refused by name
-export const OFFERING_FIELDS = ["title", "description", "protocol", "service", "path", "values"] as const;
+export const OFFERING_FIELDS = ["title", "description", "protocol", "service", "path", "apis", "values"] as const;
 
 // What the binding has already and a value can't replace (Cirrus's
 // RESERVED_ENTRIES, operators/cirrus/src/offerings/mod.rs)
-const RESERVED = ["type", "provider", "host", "port", "uri"];
+const RESERVED = ["type", "provider", "host", "port", "uri", "apis"];
 
 // A Kubernetes name of one DNS label, as Services and offerings are
 const NAME = /^[a-z]([-a-z0-9]*[a-z0-9])?$/;
@@ -132,6 +135,16 @@ export function applyOfferingChanges(
       spec.path = changes.path.trim();
     }
   }
+  if (changes.apis !== undefined) {
+    const given = apisFromArgument(changes.apis ?? [], "apis");
+    problems.push(...given.problems);
+    // A schema it had stays when the API's given by name alone
+    const apis = given.apis.map(
+      (api) => (api.schema === undefined && spec.apis?.find((had) => had.name === api.name)) || api,
+    );
+    if (apis.length > 0) spec.apis = apis;
+    else delete spec.apis;
+  }
   for (const [key, value] of Object.entries(changes.values ?? {})) {
     if (!VALUE_KEY.test(key)) {
       problems.push(`values.${key}: a value's name is letters, digits, - and _, starting with a letter.`);
@@ -183,6 +196,8 @@ export function describeOffering(offering: ServiceOffering): Record<string, unkn
     protocol: spec.protocol ?? "http",
     service: spec.service,
     path: spec.path,
+    // The well-known APIs it speaks, with a schema's URL where it has one
+    apis: spec.apis ?? [],
     values: spec.values ?? {},
     // A person's to set; shown so an agent knows who else can connect
     shareWith: spec.shareWith ?? [],
@@ -197,6 +212,7 @@ export function describeOffering(offering: ServiceOffering): Record<string, unkn
       `${prefix}_PORT`,
       `${prefix}_URL`,
       `${prefix}_TYPE`,
+      ...(apiNames(spec.apis).length > 0 ? [`${prefix}_APIS`] : []),
       ...Object.keys(spec.values ?? {}).map((key) => `${prefix}_${envPrefix(key)}`),
     ],
     consumers: offering.status?.consumers ?? [],

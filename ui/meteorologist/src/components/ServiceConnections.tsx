@@ -6,15 +6,30 @@
  * from the ServiceOfferings it may use, with what each will set; and
  * whether it offers itself, and how. See src/lib/offerings.
  */
+import { useState } from "react";
 import { Button } from "gui-mellow/Button";
-import { ComboboxField } from "gui-mellow/Combobox";
+import { ComboboxField, type ComboboxOption } from "gui-mellow/Combobox";
 import { SelectField, TextField } from "gui-mellow/Field";
 import { Switch } from "gui-mellow/Switch";
 
+import { apiNameProblem, apisFromNames, apiTitle, KNOWN_APIS } from "@/lib/offerings/apis";
 import { connectionEnv, offeringKey, usableOfferings, type OfferingChoice } from "@/lib/offerings/present";
 import { PROTOCOLS } from "@/lib/offerings/types";
 import type { ConnectionRow, WebApplicationForm as FormModel } from "@/lib/webapp/form";
 import styles from "./WebApplicationForm.module.scss";
+
+// The picker matches what's typed against an offering's title, its
+// name, and its description, which has its APIs: "embeddings" finds
+// whatever speaks openai.embeddings
+const matchesAnything = (option: ComboboxOption, text: string) => {
+  const needle = text.trim().toLowerCase();
+  return (
+    needle === "" ||
+    [option.label, option.value, typeof option.description === "string" ? option.description : ""].some((each) =>
+      each.toLowerCase().includes(needle),
+    )
+  );
+};
 
 /**
  * @param props
@@ -43,6 +58,24 @@ export function ServiceConnections({
       rows.map((row, at) => (at === index ? { ...row, ...change } : row)),
     );
   const appName = form.name || "<app>";
+  // What's being typed into the APIs field, offered as an API of its
+  // own when it isn't one of the known ones
+  const [apiText, setApiText] = useState("");
+  const typedApi = apiText.trim().toLowerCase();
+  const offeredApis = form.offerApis.map((api) => api.name);
+  const apiOptions: ComboboxOption[] = [
+    ...KNOWN_APIS.map((api) => ({ value: api.name, label: api.name, description: api.description })),
+    // Ones it already names that aren't known
+    ...form.offerApis
+      .filter((offered) => !KNOWN_APIS.some((api) => api.name === offered.name))
+      .map((offered) => ({ value: offered.name, label: offered.name, description: offered.schema ?? "Its own" })),
+    ...(typedApi !== "" &&
+    apiNameProblem(typedApi) === undefined &&
+    !KNOWN_APIS.some((api) => api.name === typedApi) &&
+    !offeredApis.includes(typedApi)
+      ? [{ value: typedApi, label: typedApi, description: "An API of its own" }]
+      : []),
+  ];
 
   return (
     <div className={styles.fields}>
@@ -66,7 +99,8 @@ export function ServiceConnections({
                 <ComboboxField
                   label="Service"
                   className={styles.grow}
-                  placeholder="Search services"
+                  placeholder="Search services, or what they speak"
+                  filter={matchesAnything}
                   emptyMessage={
                     form.namespace
                       ? `Nothing offered to ${form.namespace} matches.`
@@ -79,6 +113,7 @@ export function ServiceConnections({
                       description: [
                         `${each.namespace}/${each.name}`,
                         each.protocol,
+                        each.apis.length > 0 ? `speaks ${each.apis.join(", ")}` : undefined,
                         each.ready ? undefined : "not ready",
                         each.description,
                       ]
@@ -129,6 +164,7 @@ export function ServiceConnections({
               {choice && env && (
                 <p className={styles.note}>
                   {choice.description && <>{choice.description} </>}
+                  {choice.apis.length > 0 && <>Speaks {choice.apis.map(apiTitle).join(", ")}. </>}
                   Sets{" "}
                   {env.variables.map((variable, at) => (
                     <span key={variable}>
@@ -197,6 +233,23 @@ export function ServiceConnections({
             hint="Shown to whoever's choosing what to connect to: what it's for, and how to use it."
             value={form.offerDescription}
             onChange={(event) => set("offerDescription", event.target.value)}
+          />
+          <ComboboxField
+            multiple
+            label="Speaks"
+            placeholder={form.offerApis.length > 0 ? "" : "None"}
+            hint="Well-known APIs it serves at its URL, so it can be found by what it does. Type a name for one of its own."
+            error={errors.offerApis}
+            options={apiOptions}
+            value={offeredApis}
+            onInputChange={setApiText}
+            onChange={(values) => {
+              set("offerApis", apisFromNames(values, form.offerApis));
+              setApiText("");
+            }}
+            emptyMessage="Lower case, with dots between the parts, such as example.inventory."
+            autoCapitalize="none"
+            spellCheck={false}
           />
           <div className={styles.row}>
             <TextField

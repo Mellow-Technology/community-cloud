@@ -342,6 +342,7 @@ async fn gather(ctx: &Context, namespace: &Namespace) -> Result<Facts> {
                 title: offering.spec.title.clone(),
                 description: offering.spec.description.clone(),
                 protocol: offering.spec.protocol.name().to_string(),
+                apis: offering.spec.apis.iter().map(|api| api.name.clone()).collect(),
                 ready,
             })
         })

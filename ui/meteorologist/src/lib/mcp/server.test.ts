@@ -451,6 +451,19 @@ describe("offers", () => {
     expect(result.structuredContent.offers).toEqual(app.spec.offers);
   });
 
+  test("says which APIs it speaks", async () => {
+    const result = await call("update_application", {
+      name: "shop",
+      offers: { title: "Shop API", apis: [{ name: "openapi", schema: "https://shop.example/openapi.json" }] },
+    });
+    expect(result.isError).toBeUndefined();
+    expect((await fixtureClient().getWebApplication("team-shop", "shop")).spec.offers?.apis).toEqual([
+      { name: "openapi", schema: "https://shop.example/openapi.json" },
+    ]);
+    const refused = await call("update_application", { name: "shop", offers: { apis: ["Shop API"] } });
+    expect(refused.content[0]?.text).toContain("offers.apis:");
+  });
+
   test("but can't share it with other namespaces", async () => {
     const result = await call("update_application", { name: "shop", offers: { title: "x", shareWith: ["sandbox"] } });
     expect(result.isError).toBe(true);
@@ -569,6 +582,46 @@ describe("offerings of Services that aren't applications", () => {
     if (entry) entry.metadata.ownerReferences = [{ kind: "WebApplication", name: "shop" }];
     const result = await call("update_offering", { name: "owned", title: "Renamed" });
     expect(result.content[0]?.text).toContain("change it through offers on update_application");
+  });
+
+  test("says which APIs it speaks, keeps a schema given before, and can be found by them", async () => {
+    const kube = fixtureClient();
+    const result = await call("create_offering", {
+      name: "inventory",
+      title: "Inventory",
+      service: { name: "inventory" },
+      apis: ["openai.embeddings", { name: "openapi", schema: "https://inventory.example/openapi.json" }],
+    });
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent.variables).toContain("INVENTORY_APIS");
+
+    // Named alone, the schema it had stays
+    await call("update_offering", { name: "inventory", apis: ["openapi", "mcp"] });
+    expect((await kube.getServiceOffering("team-shop", "inventory")).spec.apis).toEqual([
+      { name: "openapi", schema: "https://inventory.example/openapi.json" },
+      { name: "mcp" },
+    ]);
+
+    const speaking = await call("get_capabilities", { apis: ["mcp"] });
+    expect(speaking.structuredContent.offerings.map((each: { name: string }) => each.name)).toEqual(["inventory"]);
+    const none = await call("get_capabilities", { apis: ["s3"] });
+    expect(none.structuredContent.offerings).toEqual([]);
+
+    await call("update_offering", { name: "inventory", apis: null });
+    expect((await kube.getServiceOffering("team-shop", "inventory")).spec.apis).toBeUndefined();
+  });
+
+  test("refuses an API that isn't named as one", async () => {
+    const result = await call("create_offering", {
+      name: "odd",
+      title: "Odd",
+      service: { name: "odd" },
+      apis: ["OpenAI", { name: "x", schema: "not a url" }, 3],
+    });
+    expect(result.isError).toBe(true);
+    for (const problem of ["OpenAI isn't an API's name", "x's schema isn't a URL", "each is an API's name"]) {
+      expect(result.content[0]?.text).toContain(problem);
+    }
   });
 
   test("get_offering shows what connecting gives and who's connected", async () => {

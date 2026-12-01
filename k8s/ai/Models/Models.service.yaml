@@ -19,7 +19,11 @@ spec:
 ---
 # How applications find it: pick "Local models" when connecting, and
 # get MODELS_URL (http://models.cc-ai.svc.cluster.local:80/v1) for any
-# OpenAI client. GET /v1/models lists what's there.
+# OpenAI client, and MODELS_APIS saying which of its APIs there are.
+# GET /v1/models lists what's there.
+#
+# apis needs Cirrus 0.12 or later, whose CRD has it: an older one's
+# refuses the field.
 #
 # Shared with cc-office for its applications to connect to. This is
 # what hands out the address; nothing yet stops other pods reaching it
@@ -40,5 +44,11 @@ spec:
   service:
     name: models
   path: /v1
+  # What it speaks at that URL, for choosing it by what it does. Not
+  # openai.responses, until it's been tried through llama-swap.
+  apis:
+    - name: openai.chat-completions
+    - name: openai.embeddings
+    - name: rerank
   shareWith:
     - cc-office
