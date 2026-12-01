@@ -1305,6 +1305,56 @@ GPU pod for it to miss.
 
 None of this has run on AMD hardware yet.
 
+#### Local models
+
+The `local-ai` bundle serves language models from a node's GPU:
+llama-swap in front of llama.cpp's servers, in `cc-ai`, as one
+OpenAI-compatible endpoint that `cc-office`'s applications find as the
+`models` ServiceOffering. What it runs is `k8s/ai/Models/`. Run it
+against the node with the card:
+
+```sh
+community-cloud run-bundle local-ai <gpu-node> cc.config.json
+```
+
+It looks at that node's GPU, as the `gpu` bundle does, and chooses the
+models for it:
+
+| The node's GPU | Runs | Model list |
+|---|---|---|
+| AMD Ryzen AI Max, or an AMD GPU with 64 GB or more to use | llama.cpp for Vulkan (`Models.yaml`) | `Models.config.yaml`: Qwen3.8 Flash-Next by default, gpt-oss 120B and others |
+| NVIDIA, 16 GB or more | llama.cpp for CUDA (`Models.nvidia.yaml`) | `Models.config.nvidia-16gb.yaml`: Qwen3.8 27B at 3 bits by default, or gpt-oss 20B, taking turns |
+| NVIDIA, 8 GB, or anything from 7.5 GB to under 15 | llama.cpp for CUDA (`Models.nvidia.yaml`) | `Models.config.nvidia-8gb.yaml`: Qwen3.5 9B |
+
+Anything else is refused, with why. On a node with several NVIDIA
+cards the pod gets one of them, so the smallest decides. On the NVIDIA
+cards the embedding and reranking models run on the CPU, leaving the
+card to the chat models. The NVIDIA model lists are sized from the
+files, not measured: none of them has run on a card yet.
+
+It's no part of an install. It needs the card offered to pods, by the
+`amd` or the `nvidia` bundle, and Cirrus for the ServiceOffering, and
+checks for both before applying anything. It labels the node
+`ai.community-cloud.technology/local-ai`, which the Deployment selects
+on, and takes the label off any other. Then it applies the namespace,
+the volume the weights are kept on, the model list, llama-swap and its
+Service, waits for llama-swap to be running and asks it which models it
+has. A model is fetched the first time it's asked for, or as llama-swap
+starts for the ones it preloads, so the bundle doesn't wait for any.
+
+Running it again is how a change to any of them reaches the cluster. A
+change to the model list is picked up without a restart; anything else
+in the Deployment restarts the pod. The volume is node-local and stays
+on the node it was first made on, so moving the models to another node
+means deleting it, and the weights, first; the bundle says how. Most
+clusters don't have it, so a check-up of everything leaves it out:
+`community-cloud doctor cc.config.json --bundle local-ai -n <gpu-node>`
+asks about it.
+
+On an NVIDIA card, other pods can share it: the `nvidia` bundle offers
+each card as four `nvidia.com/gpu`, and nothing divides its memory. The
+model lists leave a little of it free, and no more.
+
 ## Adding a node
 
 ```bash

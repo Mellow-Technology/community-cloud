@@ -1,0 +1,107 @@
+# Language models on an NVIDIA card, served from one pod by llama-swap:
+# Models.yaml's counterpart, for a node with an NVIDIA card instead of
+# an AMD APU. Applied by the installer's local-ai bundle, after
+# Models.namespace.yaml, Models.volume.yaml and the model list it chose
+# for the card's memory (Models.config.nvidia-8gb.yaml or
+# Models.config.nvidia-16gb.yaml), and before Models.service.yaml. It
+# needs the nvidia bundle to have run, so the cluster has the nvidia
+# runtime and "nvidia.com/gpu" to give it.
+#
+# The servers are llama.cpp's, built for CUDA. Unlike the APU, the card
+# has memory of its own: the weights go into it, and the pod's memory
+# is the processes, and the embedding and reranking models, which run
+# on the CPU to leave the card to the chat models.
+#
+# The nvidia bundle offers each card as four "nvidia.com/gpu", taking
+# turns on it, so other pods can share this card. Nothing divides its
+# memory between them: the model lists leave some of it free, and a
+# pod that takes more than that will fail to load a model here, or
+# fail itself. On a card kept for models, nothing else asks for one.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: models
+  namespace: cc-ai
+  labels:
+    app: models
+spec:
+  replicas: 1
+  # One card and a volume on one node: the old pod has to let go of both
+  # before a new one can start
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: models
+  template:
+    metadata:
+      labels:
+        app: models
+    spec:
+      # The node the local-ai bundle was run against, which it labels:
+      # the one whose card the model list was chosen for
+      nodeSelector:
+        ai.community-cloud.technology/local-ai: "true"
+      # The runtime that puts the driver and the card into the
+      # container, which isn't the node's default
+      runtimeClassName: nvidia
+      volumes:
+        - name: config
+          configMap:
+            name: models
+        - name: models
+          persistentVolumeClaim:
+            claimName: models
+      containers:
+        - name: llama-swap
+          # llama-swap v278 with llama.cpp build b12855, for CUDA 12: the
+          # same release as Models.yaml's Vulkan image. CUDA 12 rather
+          # than 13 for the older drivers it still runs on. Tag and
+          # digest, so the image can't change under the tag.
+          image: ghcr.io/mostlygeek/llama-swap:v278-cuda-b12855@sha256:e1a441d69bde1208790ed2b068d9ee4aeca5c2e0e13de3cf74a2db1aeccafdb1
+          # The ConfigMap's directory rather than a subPath of it, so an
+          # edit reaches the file, and -watch-config reloads it without
+          # a restart
+          args: ["-config", "/config/config.yaml", "-watch-config", "-listen", ":8080"]
+          env:
+            # Where llama-server keeps what -hf downloads, on the volume
+            - name: LLAMA_CACHE
+              value: /models/llama.cpp
+            - name: HF_HOME
+              value: /models/huggingface
+            # For gated models only; nothing in the model lists needs it
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hf-token-secret
+                  key: token
+                  optional: true
+          ports:
+            - name: http
+              containerPort: 8080
+          # llama-swap answers while models are still loading: a model
+          # being fetched for the first time can take many minutes, and
+          # the endpoint shouldn't go away meanwhile.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          # The processes, and the embedding and reranking models on the
+          # CPU, each under a GB. The weights are read into the card
+          # rather than mapped, so they don't sit in the page cache.
+          resources:
+            limits:
+              cpu: "8"
+              memory: 12G
+              nvidia.com/gpu: "1"
+            requests:
+              cpu: "2"
+              memory: 4G
+              nvidia.com/gpu: "1"
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: models
+              mountPath: /models
