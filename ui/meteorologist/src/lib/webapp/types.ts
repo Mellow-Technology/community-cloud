@@ -123,6 +123,9 @@ export interface VolumeSpec {
   size: string;
   // Fast when left out
   type?: StorageType;
+  // The node it's to be on: where it's made, or, set to another node
+  // than it's on, where Cirrus moves it
+  node?: string;
 }
 
 export interface BucketSpec {
@@ -234,7 +237,33 @@ export interface WebApplicationStatus {
   // Every environment variable it's given, where from, and a plain
   // one's value
   variables?: VariableStatus[];
+  // Its volumes on disk, and the node each was made on, which its pods
+  // can't leave. Missing from a Cirrus before 0.13.
+  volumes?: VolumeStatus[];
 }
+
+export interface VolumeStatus {
+  name: string;
+  claim: string;
+  // Until a pod using it has been scheduled, it isn't on one yet
+  node?: string;
+  // A move to another node, under way or failed
+  moving?: {
+    to: string;
+    fromClaim: string;
+    toClaim: string;
+    phase: "Stopping" | "Copying" | "Failed";
+    message?: string;
+    attempt?: string;
+    started?: string;
+  };
+  // The copy it was moved from, kept
+  previous?: { claim: string; node?: string };
+}
+
+// Changed to anything new, tries a failed move again (Cirrus's
+// moves.rs, ATTEMPT_ANNOTATION)
+export const MOVE_ATTEMPT_ANNOTATION = "cirrus.community-cloud.technology/move-attempt";
 
 export interface VariableStatus {
   name: string;

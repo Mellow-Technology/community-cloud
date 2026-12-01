@@ -296,6 +296,7 @@ export function toForm(app: WebApplication, storedSecrets?: string[]): WebApplic
       mountPath: volume.mountPath,
       size: volume.size,
       type: volume.type ?? "fast",
+      node: volume.node ?? "",
     })),
     rabbitmq: spec.rabbitmq !== undefined,
     serviceConnections: (spec.connections ?? []).map((connection) => ({
@@ -512,6 +513,10 @@ export function fromForm(form: WebApplicationForm, base?: WebApplication): WebAp
       // Fast is Cirrus's default, so it's left out
       if (row.type !== "fast") {
         volume.type = row.type;
+      }
+      // A RAM disk is on whatever node the pod is
+      if (row.node.trim() !== "" && row.type !== "ram") {
+        volume.node = row.node.trim();
       }
       return volume;
     });
@@ -762,6 +767,8 @@ export interface VolumeRow {
   mountPath: string;
   size: string;
   type: StorageType;
+  // The node it's asked to be on; blank for wherever it's made
+  node: string;
 }
 
 // A volume's name: a DNS label, as it's half of its claim's name
@@ -801,6 +808,12 @@ export function volumesProblem(rows: VolumeRow[]): string | undefined {
     if (!QUANTITY.test(row.size.trim()) || !(parseQuantity(row.size.trim()) ?? 0)) {
       return `Give ${name} a size, such as 10Gi.`;
     }
+  }
+  // Its pods run on one node, with every volume on disk
+  const asked = used.filter((row) => row.type !== "ram" && row.node.trim() !== "");
+  const other = asked.find((row) => row.node.trim() !== asked[0]!.node.trim());
+  if (other !== undefined) {
+    return `${asked[0]!.name} is to be on ${asked[0]!.node.trim()} and ${other.name} on ${other.node.trim()}, but its copies run on one node, with all its volumes.`;
   }
   return undefined;
 }

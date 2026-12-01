@@ -123,7 +123,13 @@ know about:
   application's name typed to confirm. Volumes (`spec.volumes`) are
   rows of name, mount path, size and storage type (`fast`, `sata` or
   `hdd`, Community Cloud's StorageClasses, or `ram`, a RAM disk whose size Cirrus adds to the container's memory), checked as Cirrus checks
-  them; the delete dialog says their claims are kept. Connections (`spec.connections`) are picked
+  them; the delete dialog says their claims are kept. A disk volume has
+  a Node: where it's to be, from the nodes Cirrus's capabilities report
+  says have its kind of disk. Choosing another node than the one it's
+  on says that saving moves it, stopping the application while its
+  data is copied, and the application's page shows the move as it goes
+  and, if it failed, why, with **Try again** (`VolumeMoves`). See
+  Cirrus's README, "Moving a volume". Connections (`spec.connections`) are picked
   from the ServiceOfferings the namespace may use, its own and those
   shared with it, each with its title and what it does, and say which
   variables they'll set and whether credentials come too; "Offer it to
@@ -140,7 +146,10 @@ know about:
   page shows its GPU under "Asks for", with how many of the vendor's
   cards are held across the cluster and where they are, and, while
   every AMD card is held and it isn't healthy, that a copy waits until
-  one is free (`src/lib/webapp/gpu.ts`). Its region (`spec.region`) is
+  one is free (`src/lib/webapp/gpu.ts`). Choosing a card while one of
+  its volumes is on a node without that kind warns that Cirrus won't
+  make the change, naming the nodes that have the cards, until the
+  volume's node is set to one of them. Its region (`spec.region`) is
   chosen under "How it runs", from the regions the nodes are in, when
   the namespace has no region or only prefers one
   (`src/lib/webapp/region.ts`). Where the namespace requires its

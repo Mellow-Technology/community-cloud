@@ -50,6 +50,9 @@ pub struct Settings {
     /// ExternalDNS marks its records with, so two clusters writing the
     /// same zone leave each other's records alone.
     pub cluster_domain: String,
+    /// The image a volume's move copies with: rsync, and a shell. Left
+    /// unset, Cirrus's own rsync image for its version.
+    pub rsync_image: Option<String>,
 }
 
 impl Default for Settings {
@@ -79,6 +82,7 @@ impl Default for Settings {
             // credentials for both are kept in one place
             dns_namespace: "external-dns".to_string(),
             cluster_domain: String::new(),
+            rsync_image: None,
         }
     }
 }
@@ -115,12 +119,20 @@ impl Settings {
             cluster_issuer: read("CIRRUS_CLUSTER_ISSUER", defaults.cluster_issuer),
             dns_namespace: read("CIRRUS_DNS_NAMESPACE", defaults.dns_namespace),
             cluster_domain: read("CIRRUS_CLUSTER_DOMAIN", defaults.cluster_domain),
+            rsync_image: env::var("CIRRUS_RSYNC_IMAGE").ok().filter(|v| !v.is_empty()),
         }
     }
 
     pub fn postgres_host(&self, namespace: &str) -> String {
         // CloudNativePG's read-write Service
         format!("{}-rw.{namespace}.svc", self.postgres_cluster)
+    }
+
+    /// The image a volume's move copies with.
+    pub fn rsync_image(&self) -> String {
+        self.rsync_image
+            .clone()
+            .unwrap_or_else(|| format!("ghcr.io/mellow-technology/cirrus-rsync:{}", env!("CARGO_PKG_VERSION")))
     }
 
     pub fn rabbitmq_host(&self) -> String {

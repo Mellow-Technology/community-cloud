@@ -70,6 +70,17 @@ pub fn pull_secrets(app: &WebApplication) -> Option<Vec<LocalObjectReference>> {
     })
 }
 
+/// Where its pods may run: its region, if it has one, and the node its
+/// volumes are asked to be on, if they are, so a volume not made yet is
+/// made there.
+pub fn node_selector(app: &WebApplication) -> Option<BTreeMap<String, String>> {
+    let mut selector = super::region::node_selector(app).unwrap_or_default();
+    if let Ok(Some(node)) = super::volumes::asked_node(app) {
+        selector.insert("kubernetes.io/hostname".to_string(), node);
+    }
+    (!selector.is_empty()).then_some(selector)
+}
+
 /// The Deployment running `image`, listening on `port`: the spec's,
 /// or the one read from that image.
 pub fn deployment(app: &WebApplication, image: &str, port: i32, env_from: &[String], env: &[EnvVar]) -> Deployment {
@@ -117,7 +128,7 @@ pub fn deployment(app: &WebApplication, image: &str, port: i32, env_from: &[Stri
                     image_pull_secrets: pull_secrets(app),
                     runtime_class_name: super::gpu::runtime_class(app),
                     volumes: super::volumes::pod_volumes(app),
-                    node_selector: super::region::node_selector(app),
+                    node_selector: node_selector(app),
                     ..Default::default()
                 }),
             },
@@ -243,5 +254,22 @@ mod tests {
         let container = &built.spec.unwrap().template.spec.unwrap().containers[0];
         let limits = container.resources.as_ref().unwrap().limits.as_ref().unwrap();
         assert_eq!(limits["memory"].0, "256Mi");
+    }
+
+    #[test]
+    fn its_pods_go_to_the_node_its_volumes_are_asked_to_be_on() {
+        let mut app = app();
+        assert_eq!(node_selector(&app), None);
+        app.spec.volumes = vec![crate::crd::VolumeSpec {
+            name: "data".into(),
+            mount_path: "/data".into(),
+            size: "1Gi".into(),
+            node: Some("guandi".into()),
+            ..Default::default()
+        }];
+        app.spec.region = Some("sea".into());
+        let selector = node_selector(&app).unwrap();
+        assert_eq!(selector["kubernetes.io/hostname"], "guandi");
+        assert_eq!(selector.len(), 2);
     }
 }

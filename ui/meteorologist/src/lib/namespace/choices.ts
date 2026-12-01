@@ -22,6 +22,20 @@ import { POSTGRES_CLUSTER } from "../postgres";
 import { readCapabilities } from "../mcp/capabilities";
 
 /**
+ * Each disk type's nodes, from Cirrus's report, or nothing when it
+ * doesn't say (a Cirrus before 0.14).
+ *
+ * @param storage
+ * @returns
+ */
+function diskNodesFrom(
+  storage: Array<{ type: string; nodes?: string[] }> | undefined,
+): Partial<Record<string, string[]>> | undefined {
+  if (storage === undefined || !storage.some((each) => each.nodes !== undefined)) return undefined;
+  return Object.fromEntries(storage.map((each) => [each.type, each.nodes ?? []]));
+}
+
+/**
  * A namespace's pull Secrets and their registries: from Meteorologist's
  * annotation, or, for one made otherwise, from the Secret's own
  * .dockerconfigjson. Only the registry hosts leave the server.
@@ -124,6 +138,7 @@ export async function namespaceChoices(
         dnsProviders: dns.ok ? providersFor(dns.value, name) : undefined,
         sharedEnv: shared[index],
         gpus: capabilities[index]?.ok ? capabilities[index].value?.gpus : undefined,
+        diskNodes: capabilities[index]?.ok ? diskNodesFrom(capabilities[index].value?.storage) : undefined,
       };
     })
     .toSorted((a, b) => a.name.localeCompare(b.name));

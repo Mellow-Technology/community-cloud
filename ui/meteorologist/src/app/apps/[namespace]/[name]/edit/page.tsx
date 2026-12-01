@@ -74,6 +74,7 @@ export default async function EditAppPage({ params }: { params: Promise<{ namesp
         namespaces={choices}
         offerings={offerings}
         regions={regions.ok ? regions.value : []}
+        volumes={found.value.status?.volumes}
       />
     </>
   );

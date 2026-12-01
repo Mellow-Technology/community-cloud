@@ -89,6 +89,8 @@ pub struct Context {
 struct GpuSnapshot {
     nodes: Option<Vec<NodeGpus>>,
     in_use: Vec<(GpuVendor, i64)>,
+    /// Each node's TopoLVM device classes, read with the GPUs
+    disks: Vec<(String, Vec<String>)>,
 }
 
 pub async fn run(client: Client, settings: Settings) {
@@ -222,6 +224,17 @@ async fn read_gpus(client: &Client) -> Result<GpuSnapshot> {
     };
     let mut offered = Vec::new();
     let mut gpu_nodes = Vec::new();
+    let disks = nodes
+        .iter()
+        .map(|node| {
+            let classes = node
+                .labels()
+                .get("storage.community-cloud.technology/classes")
+                .map(|classes| classes.split('.').map(str::to_string).collect())
+                .unwrap_or_default();
+            (node.name_any(), classes)
+        })
+        .collect();
     for node in &nodes {
         let gpus = gpus_on(node);
         if gpus.iter().any(|each| each.cards > 0) {
@@ -243,6 +256,7 @@ async fn read_gpus(client: &Client) -> Result<GpuSnapshot> {
     Ok(GpuSnapshot {
         nodes: Some(offered),
         in_use,
+        disks,
     })
 }
 
@@ -255,6 +269,7 @@ pub fn gpus_on(node: &Node) -> Vec<NodeGpus> {
         .filter_map(|vendor| {
             let cards = allocatable?.get(vendor.resource())?.0.parse::<i64>().ok()?;
             Some(NodeGpus {
+                node: node.name_any(),
                 vendor,
                 cards,
                 region: region.clone(),
@@ -387,6 +402,7 @@ async fn gather(ctx: &Context, namespace: &Namespace) -> Result<Facts> {
             .unwrap_or_default(),
         gpus: gpus.nodes,
         gpus_in_use: gpus.in_use,
+        disk_nodes: gpus.disks,
     })
 }
 

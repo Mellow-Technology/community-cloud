@@ -146,9 +146,15 @@ pub fn assess(pods: &[Pod], replicas: i32, now: Timestamp) -> PodHealth {
 }
 
 /// What a scheduler's message about GPUs means here, if it's about
-/// them: "Insufficient amd.com/gpu" is every card being held.
+/// them: "Insufficient amd.com/gpu" is every card being held. Unless a
+/// volume rules out the nodes with cards as well: then the nodes it
+/// says are short of cards are only those without any, and the cards
+/// may all be free.
 fn gpu_note(why: &str) -> &'static str {
-    if why.contains("Insufficient amd.com/gpu") {
+    let gpus = why.contains("Insufficient amd.com/gpu") || why.contains("Insufficient nvidia.com/gpu");
+    if gpus && why.contains("PersistentVolume's node affinity") {
+        ". Its volume holds it to the node the volume is on, which has no card of the kind it asks for; the Provisioned condition says where the cards are"
+    } else if why.contains("Insufficient amd.com/gpu") {
         ". Every AMD card is in use, and an AMD card is one pod's at a time, so this waits until a pod holding one stops; the namespace's capabilities report says how many there are and how many are held"
     } else if why.contains("Insufficient nvidia.com/gpu") {
         ". Every turn on the NVIDIA cards is taken, so this waits until a pod holding one stops"
@@ -419,6 +425,28 @@ mod tests {
             "{}",
             health.message
         );
+
+        // The cards may all be free: the volume rules out the nodes
+        // that have them
+        let held_by_its_volume = pod(
+            "d",
+            json!({
+                "phase": "Pending",
+                "conditions": [{
+                    "type": "PodScheduled", "status": "False", "reason": "Unschedulable",
+                    "message": "0/5 nodes are available: 2 node(s) didn't match PersistentVolume's node affinity, 3 Insufficient nvidia.com/gpu."
+                }]
+            }),
+        );
+        let health = assess(&[held_by_its_volume], 1, now());
+        assert!(
+            health
+                .message
+                .contains("Its volume holds it to the node the volume is on"),
+            "{}",
+            health.message
+        );
+        assert!(!health.message.contains("is taken"), "{}", health.message);
 
         let health = assess(&[unschedulable], 1, now());
         assert_eq!(health.state, State::Failing);

@@ -11,7 +11,7 @@
  */
 import type { Gpus } from "../mcp/capabilities";
 import { regionName } from "../regions";
-import { GPU_VENDOR_NAMES, type GpuSpec, type GpuVendor } from "./types";
+import { GPU_VENDOR_NAMES, type GpuSpec, type GpuVendor, type VolumeStatus } from "./types";
 
 /**
  * The cluster's cards of one vendor, and how many are held: "1 of 1
@@ -60,4 +60,34 @@ export function gpuSharing(vendor: GpuVendor): string {
 export function describeGpu(gpu: GpuSpec): string {
   const count = gpu.count ?? 1;
   return `${GPU_VENDOR_NAMES[gpu.vendor] ?? gpu.vendor}, ${count} ${count === 1 ? "card" : "cards"} for each copy`;
+}
+
+/**
+ * Why a card of this vendor can't be had where the application's
+ * volumes are, if it can't: a volume is on a node without one, and a
+ * volume holds its pods to its node. Cirrus refuses the same thing, and
+ * leaves what's running alone. Nothing when it isn't known: a Cirrus
+ * that doesn't say where the cards or the volumes are.
+ *
+ * @param vendor the card asked for
+ * @param gpus what Cirrus reports of that vendor's cards
+ * @param volumes where the application's volumes are
+ * @returns
+ */
+export function volumeKeepsFromGpu(
+  vendor: GpuVendor,
+  gpus: Gpus | undefined,
+  volumes: VolumeStatus[] | undefined,
+): string | undefined {
+  if (gpus?.nodes === undefined) return undefined;
+  const withCards = gpus.nodes;
+  const stuck = volumes?.find((volume) => volume.node !== undefined && !withCards.includes(volume.node));
+  if (stuck === undefined) return undefined;
+  const elsewhere =
+    withCards.length === 0
+      ? "and no node has one"
+      : withCards.length === 1
+        ? `and only ${withCards[0]} has one`
+        : `and ${withCards.slice(0, -1).join(", ")} and ${withCards.at(-1)} have them`;
+  return `Its volume ${stuck.name} is on ${stuck.node}, which has no ${GPU_VENDOR_NAMES[vendor]} card, ${elsewhere}. Its copies run where its volume is, so choose one of those as the volume's node, under Volumes, to move it there. Until then Cirrus won't make this change, and what's running keeps running.`;
 }

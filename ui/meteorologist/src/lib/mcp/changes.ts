@@ -217,7 +217,9 @@ export function applyChanges(
 
   for (const volume of changes.volumes ?? []) {
     const existing = form.volumes.find((row) => row.name === volume.name);
-    const row = { ...volume, type: volume.type ?? "fast" };
+    // Which node it's on is a person's to choose: moving one stops the
+    // application while its data is copied
+    const row = { ...volume, type: volume.type ?? "fast", node: existing?.node ?? "" };
     if (existing === undefined) {
       form.volumes.push(row);
     } else if (JSON.stringify(existing) !== JSON.stringify(row)) {

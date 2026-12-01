@@ -96,6 +96,12 @@ pub struct Storage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub storage_class: Option<String>,
     pub available: bool,
+    /// The nodes with these disks, by their
+    /// storage.community-cloud.technology/classes label: where a volume
+    /// of this type can be asked to be (spec.volumes[].node). None for
+    /// RAM, or when the nodes couldn't be read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<String>,
 }
 
 /// What may limit where an application's traffic can go.
@@ -162,6 +168,10 @@ pub struct Gpus {
     /// to another region can be told it won't get one
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub regions: Vec<String>,
+    /// The nodes offering them, so an application whose volume is on
+    /// another node can be told it won't get one there
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<String>,
     pub available: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -170,6 +180,7 @@ pub struct Gpus {
 /// A node's GPUs of one vendor, as its device plugin offers them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodeGpus {
+    pub node: String,
     pub vendor: GpuVendor,
     pub cards: i64,
     pub region: Option<String>,
@@ -219,6 +230,8 @@ pub struct Facts {
     pub gpus: Option<Vec<NodeGpus>>,
     /// How many each vendor's running pods hold, across the cluster
     pub gpus_in_use: Vec<(GpuVendor, i64)>,
+    /// Each node, and the TopoLVM device classes its label says it has
+    pub disk_nodes: Vec<(String, Vec<String>)>,
 }
 
 /// Each vendor's GPUs, from what the nodes offer.
@@ -240,6 +253,8 @@ pub fn decide_gpus(nodes: Option<&[NodeGpus]>, in_use: &[(GpuVendor, i64)]) -> V
             let mut regions: Vec<String> = offering.iter().filter_map(|node| node.region.clone()).collect();
             regions.sort();
             regions.dedup();
+            let mut names: Vec<String> = offering.iter().map(|node| node.node.clone()).collect();
+            names.sort();
             let (available, reason) = match (nodes, cards) {
                 (None, _) => (
                     false,
@@ -262,6 +277,7 @@ pub fn decide_gpus(nodes: Option<&[NodeGpus]>, in_use: &[(GpuVendor, i64)]) -> V
                 cards,
                 in_use: held,
                 regions,
+                nodes: names,
                 available,
                 reason,
             }
@@ -330,6 +346,19 @@ pub fn decide(facts: &Facts) -> Capabilities {
             available: kind
                 .storage_class()
                 .is_none_or(|class| facts.storage_classes.iter().any(|each| each == class)),
+            nodes: kind
+                .device_class()
+                .map(|class| {
+                    let mut nodes: Vec<String> = facts
+                        .disk_nodes
+                        .iter()
+                        .filter(|(_, classes)| classes.iter().any(|each| each == class))
+                        .map(|(node, _)| node.clone())
+                        .collect();
+                    nodes.sort();
+                    nodes
+                })
+                .unwrap_or_default(),
         })
         .collect();
 
@@ -421,19 +450,47 @@ mod tests {
     }
 
     #[test]
+    fn each_disk_type_names_the_nodes_with_it() {
+        let facts = Facts {
+            disk_nodes: vec![
+                ("guandi".into(), vec!["hdd".into(), "ssd".into()]),
+                ("krishna".into(), vec!["hdd".into()]),
+                ("brahma".into(), vec!["ssd".into()]),
+            ],
+            ..everything()
+        };
+        let storage = decide(&facts).storage;
+        let nodes = |kind: &str| {
+            storage
+                .iter()
+                .find(|each| each.storage_type == kind)
+                .unwrap()
+                .nodes
+                .clone()
+        };
+        assert_eq!(nodes("fast"), ["brahma", "guandi"]);
+        assert_eq!(nodes("hdd"), ["guandi", "krishna"]);
+        assert!(nodes("sata").is_empty());
+        assert!(nodes("ram").is_empty());
+    }
+
+    #[test]
     fn gpus_are_counted_by_vendor_with_their_regions() {
         let nodes = vec![
             NodeGpus {
+                node: "node-2".into(),
                 vendor: GpuVendor::Nvidia,
                 cards: 4,
                 region: Some("sea".into()),
             },
             NodeGpus {
+                node: "node-3".into(),
                 vendor: GpuVendor::Nvidia,
                 cards: 4,
                 region: Some("eur".into()),
             },
             NodeGpus {
+                node: "node-4".into(),
                 vendor: GpuVendor::Amd,
                 cards: 0,
                 region: Some("sea".into()),
@@ -445,6 +502,7 @@ mod tests {
         assert_eq!(gpus[0].in_use, 3);
         assert_eq!(gpus[0].reason, None);
         assert_eq!(gpus[0].regions, ["eur", "sea"]);
+        assert_eq!(gpus[0].nodes, ["node-2", "node-3"]);
         assert!(gpus[0].available);
         assert!(!gpus[1].available);
         assert!(gpus[1].reason.as_deref().unwrap().contains("amd bundle"));
@@ -453,6 +511,7 @@ mod tests {
     #[test]
     fn an_amd_card_held_by_a_pod_is_said_to_be() {
         let nodes = vec![NodeGpus {
+            node: "node-5".into(),
             vendor: GpuVendor::Amd,
             cards: 1,
             region: Some("sea".into()),

@@ -16,13 +16,23 @@
 //! Only the Deployment's pods get cards. Migrations run with the new
 //! image while the old one still holds its card, and asking for another
 //! could keep them waiting for one that's never free.
+//!
+//! A volume on a node's disk holds the application to that node, so
+//! cards on any other node are no use to it. Asking for a card when a
+//! volume is on a node without that kind is refused before the rollout
+//! (`volume_problem`): otherwise the old pods, replaced rather than
+//! rolled since there's a volume, would be stopped for new ones that
+//! can never be scheduled.
 
 use std::collections::BTreeMap;
 
-use k8s_openapi::api::core::v1::ResourceRequirements;
+use k8s_openapi::api::core::v1::{Node, ResourceRequirements};
 use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
+use kube::api::{Api, ListParams};
 
-use crate::crd::{GpuVendor, WebApplication};
+use super::Context;
+use crate::crd::{GpuVendor, VolumeStatus, WebApplication};
+use crate::error::Result;
 
 // The device plugin's time-slicing refuses more than one of these, as
 // the installer configures it (NvidiaDevicePlugin.values.yaml)
@@ -41,6 +51,59 @@ pub fn check(app: &WebApplication) -> Option<String> {
         ));
     }
     None
+}
+
+/// Why the cards it asks for can't be given to it where its volumes
+/// are, if they can't: a volume already on a node that has no card of
+/// that kind. Volumes not made yet go wherever its pod is scheduled,
+/// which will be a node with one.
+pub async fn volume_problem(ctx: &Context, app: &WebApplication, placed: &[VolumeStatus]) -> Result<Option<String>> {
+    let Some(gpu) = app.spec.gpu.as_ref() else {
+        return Ok(None);
+    };
+    if placed.iter().all(|volume| volume.node.is_none()) {
+        return Ok(None);
+    }
+    let nodes = Api::<Node>::all(ctx.client.clone())
+        .list(&ListParams::default())
+        .await?;
+    let with_cards: Vec<String> = nodes
+        .items
+        .iter()
+        .filter(|node| has_cards(node, gpu.vendor))
+        .filter_map(|node| node.metadata.name.clone())
+        .collect();
+    Ok(placed.iter().find_map(|volume| {
+        let node = volume.node.as_deref()?;
+        (!with_cards.iter().any(|each| each == node)).then(|| misplaced(gpu.vendor, &volume.name, node, &with_cards))
+    }))
+}
+
+/// Whether a node's device plugin offers cards of this vendor.
+pub fn has_cards(node: &Node, vendor: GpuVendor) -> bool {
+    node.status
+        .as_ref()
+        .and_then(|status| status.allocatable.as_ref())
+        .and_then(|allocatable| allocatable.get(vendor.resource()))
+        .and_then(|quantity| quantity.0.parse::<i64>().ok())
+        .is_some_and(|cards| cards > 0)
+}
+
+/// A volume on a node without the cards asked for, said for a person
+/// to act on.
+pub fn misplaced(vendor: GpuVendor, volume: &str, node: &str, with_cards: &[String]) -> String {
+    let kind = match vendor {
+        GpuVendor::Nvidia => "NVIDIA",
+        GpuVendor::Amd => "AMD",
+    };
+    let elsewhere = match with_cards {
+        [] => "and no node has one".to_string(),
+        [only] => format!("and only {only} has one"),
+        [rest @ .., last] => format!("and {} and {last} have them", rest.join(", ")),
+    };
+    format!(
+        "spec.gpu asks for an {kind} card, but the volume {volume} is on {node}, which has none, {elsewhere}. A volume can't leave its node, so its pods can only run on {node}: move the volume's data to one of those first, or take spec.gpu off. Nothing was changed, so what's running keeps running"
+    )
 }
 
 /// The container's resources with its cards added as limits, which is
@@ -75,6 +138,40 @@ mod tests {
         let mut app = app();
         app.spec.gpu = Some(GpuSpec { vendor, count });
         app
+    }
+
+    #[test]
+    fn a_volume_on_a_node_without_the_cards_is_said_with_where_they_are() {
+        let problem = misplaced(
+            GpuVendor::Nvidia,
+            "data",
+            "cleverswing",
+            &["guandi".to_string(), "mamoru-bkk".to_string()],
+        );
+        assert!(problem.contains("the volume data is on cleverswing, which has none"));
+        assert!(problem.contains("guandi and mamoru-bkk have them"));
+        assert!(misplaced(GpuVendor::Amd, "data", "a", &["b".to_string()]).contains("only b has one"));
+        assert!(misplaced(GpuVendor::Amd, "data", "a", &[]).contains("no node has one"));
+    }
+
+    #[test]
+    fn a_node_has_cards_when_its_plugin_offers_some() {
+        let node = |allocatable: &[(&str, &str)]| Node {
+            status: Some(k8s_openapi::api::core::v1::NodeStatus {
+                allocatable: Some(
+                    allocatable
+                        .iter()
+                        .map(|(key, value)| (key.to_string(), Quantity(value.to_string())))
+                        .collect(),
+                ),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(has_cards(&node(&[("nvidia.com/gpu", "4")]), GpuVendor::Nvidia));
+        assert!(!has_cards(&node(&[("nvidia.com/gpu", "0")]), GpuVendor::Nvidia));
+        assert!(!has_cards(&node(&[("amd.com/gpu", "1")]), GpuVendor::Nvidia));
+        assert!(!has_cards(&Node::default(), GpuVendor::Amd));
     }
 
     #[test]

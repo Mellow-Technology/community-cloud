@@ -79,6 +79,16 @@ pub fn check(app: &WebApplication, namespace: &str, labels: &BTreeMap<String, St
     })
 }
 
+/// The region every pod in a namespace is held to, if it requires one.
+pub fn required(labels: &BTreeMap<String, String>) -> Option<String> {
+    labels
+        .get(NAMESPACE_REGION_LABEL)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .filter(|_| labels.get(NAMESPACE_AFFINITY_LABEL).map(String::as_str) != Some(PREFERRED))
+        .map(str::to_string)
+}
+
 /// The same check, reading the namespace. Nothing is read for an
 /// application without a region.
 pub async fn ensure(ctx: &Context, app: &WebApplication) -> Result<()> {

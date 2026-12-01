@@ -52,7 +52,7 @@ const COMPONENT: &str = "app.kubernetes.io/component";
 const MANAGED_BY: &str = "app.kubernetes.io/managed-by";
 const COMPONENT_NAME: &str = "migrations";
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum JobState {
     Running,
     Succeeded,
