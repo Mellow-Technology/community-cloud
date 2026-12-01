@@ -40,9 +40,9 @@ import {
   type GpuVendor,
   type StorageType,
 } from "../webapp/types";
-import { apisFromArgument } from "../offerings/apis";
+import { apiNameProblem, apisFromArgument } from "../offerings/apis";
 import { PROTOCOLS } from "../offerings/types";
-import { validateForm, type WebApplicationForm } from "../webapp/form";
+import { validateForm, type ConnectionRow, type WebApplicationForm } from "../webapp/form";
 
 /**
  * The fields an agent may set, all optional. In an update, a field
@@ -71,7 +71,7 @@ export interface ApplicationChanges {
   // The namespace's shared values it reads; added to those it reads
   shared?: Array<{ name: string; as?: string }>;
   volumes?: Array<{ name: string; mountPath: string; size: string; type?: StorageType }>;
-  connections?: Array<{ offering: string; namespace?: string; name?: string }>;
+  connections?: Array<{ offering: string; namespace?: string; name?: string; apis?: unknown }>;
   // Its own ServiceOffering, for other applications in the namespace;
   // shareWith, which reaches others, is a person's to set
   offers?:
@@ -226,10 +226,28 @@ export function applyChanges(
   }
 
   for (const connection of changes.connections ?? []) {
-    const row = { offering: connection.offering, namespace: connection.namespace ?? "", name: connection.name ?? "" };
-    if (!form.serviceConnections.some((each) => JSON.stringify(each) === JSON.stringify(row))) {
-      form.serviceConnections.push(row);
+    const row: ConnectionRow = {
+      offering: connection.offering,
+      namespace: connection.namespace ?? "",
+      name: connection.name ?? "",
+    };
+    if (connection.apis !== undefined) {
+      const apis = Array.isArray(connection.apis) ? connection.apis : [connection.apis];
+      const bad = apis.find((api) => typeof api !== "string" || apiNameProblem(api) !== undefined);
+      if (bad !== undefined) {
+        problems.push(
+          `connections.apis: ${String(bad)} isn't an API's name: lower case, dotted, such as openai.chat-completions.`,
+        );
+        continue;
+      }
+      if (apis.length > 0) row.apis = [...new Set(apis as string[])];
     }
+    const existing = form.serviceConnections.find(
+      (each) => each.offering === row.offering && each.namespace === row.namespace && each.name === row.name,
+    );
+    if (existing === undefined) form.serviceConnections.push(row);
+    // The same connection, saying what it's used for
+    else if (row.apis !== undefined) existing.apis = row.apis;
   }
 
   if (changes.offers === null || changes.offers === false) {

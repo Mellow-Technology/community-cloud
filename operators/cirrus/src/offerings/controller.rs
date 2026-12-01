@@ -29,6 +29,7 @@ use super::{
 use crate::conditions::{self, READY};
 use crate::crd::WebApplication;
 use crate::error::{Error, Result};
+use crate::reconcile::labels::connected_offerings;
 use crate::resources;
 
 // How often an offering is looked at again on its own, which is how
@@ -44,19 +45,15 @@ pub async fn run(client: Client) {
     let context = Arc::new(Context { client: client.clone() });
     Controller::new(offerings, watcher::Config::default())
         .owns(Api::<Secret>::all(client.clone()), watcher::Config::default())
-        // An application's connections name the offerings it uses
+        // An application's connections name the offerings it uses, as
+        // do those its image's labels made
         .watches(
             Api::<WebApplication>::all(client.clone()),
             watcher::Config::default(),
             |app| {
-                let namespace = app.namespace().unwrap_or_default();
-                app.spec
-                    .connections
-                    .iter()
-                    .map(|connection| {
-                        ObjectRef::<ServiceOffering>::new(&connection.offering)
-                            .within(connection.namespace.as_deref().unwrap_or(&namespace))
-                    })
+                connected_offerings(&app)
+                    .into_iter()
+                    .map(|(namespace, offering)| ObjectRef::<ServiceOffering>::new(&offering).within(&namespace))
                     .collect::<Vec<_>>()
             },
         )
@@ -150,13 +147,9 @@ pub fn consumers(namespace: &str, name: &str, share_with: &[String], apps: &[Web
         .iter()
         .filter_map(|app| {
             let app_namespace = app.namespace()?;
-            app.spec
-                .connections
+            connected_offerings(app)
                 .iter()
-                .any(|connection| {
-                    connection.offering == name
-                        && connection.namespace.as_deref().unwrap_or(&app_namespace) == namespace
-                })
+                .any(|(offering_namespace, offering)| offering == name && offering_namespace == namespace)
                 .then(|| ConsumerRef {
                     allowed: may_connect(namespace, share_with, &app_namespace),
                     namespace: app_namespace,
@@ -409,6 +402,7 @@ mod tests {
             offering: offering.into(),
             namespace: namespace.map(str::to_string),
             name: None,
+            ..Default::default()
         };
         let apps = vec![
             app("catalogue", "admin", vec![to("search", None)]),

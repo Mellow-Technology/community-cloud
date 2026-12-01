@@ -278,6 +278,30 @@ describe("what the namespace can have", () => {
     await expect(fixtureClient().getWebApplication("team-shop", "files-two")).rejects.toThrow();
   });
 
+  test("a connection says what it's used for, which goes into the image's labels", async () => {
+    const result = await call("update_application", {
+      name: "shop",
+      connections: [{ offering: "models", namespace: "cc-office", name: "llm", apis: ["openai.chat-completions"] }],
+    });
+    expect(result.isError).toBeUndefined();
+    const app = await fixtureClient().getWebApplication("team-shop", "shop");
+    expect(app.spec.connections).toContainEqual({
+      offering: "models",
+      namespace: "cc-office",
+      name: "llm",
+      apis: ["openai.chat-completions"],
+    });
+    expect(result.structuredContent.dockerfileLabels).toContain(
+      'technology.community-cloud.connects="llm=openai.chat-completions"',
+    );
+
+    const refused = await call("update_application", {
+      name: "shop",
+      connections: [{ offering: "models", namespace: "cc-office", name: "llm", apis: ["OpenAI"] }],
+    });
+    expect(refused.content[0]?.text).toContain("OpenAI isn't an API's name");
+  });
+
   test("refuses a connection to an offering that isn't shared here", async () => {
     const result = await call("update_application", {
       name: "shop",

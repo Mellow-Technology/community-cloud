@@ -140,6 +140,7 @@ pub async fn run(client: Client, settings: Settings) {
     // ConfigMap that changed
     let secret_readers = controller.store();
     let config_readers = controller.store();
+    let waiting_for_offerings = controller.store();
     controller
         .owns(Api::<Deployment>::all(client.clone()), watcher::Config::default())
         .owns(Api::<Service>::all(client.clone()), watcher::Config::default())
@@ -155,18 +156,23 @@ pub async fn run(client: Client, settings: Settings) {
             },
         )
         // An offering's consumers are the applications its address and
-        // credentials go to, so they're looked at again when it changes
+        // credentials go to, so they're looked at again when it changes;
+        // and so are those whose image asks for a connection no offering
+        // could be found for, which this one may be (labels.rs)
         .watches(
             Api::<ServiceOffering>::all(client.clone()),
             watcher::Config::default(),
-            |offering| {
-                offering
+            move |offering| {
+                let mut apps: Vec<ObjectRef<WebApplication>> = offering
                     .status
+                    .clone()
                     .map(|status| status.consumers)
                     .unwrap_or_default()
                     .into_iter()
                     .map(|consumer| ObjectRef::<WebApplication>::new(&consumer.name).within(&consumer.namespace))
-                    .collect::<Vec<_>>()
+                    .collect();
+                apps.extend(labels::waiting_for(&waiting_for_offerings.state(), &offering));
+                apps
             },
         )
         // A value it reads changing restarts it (config_hash.rs)
@@ -284,9 +290,24 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
                     .as_ref()
                     .map(|each| each.applied.clone())
                     .unwrap_or_default();
-                let (effective, applied) = labels::fill(original, &desired, &asked, &earlier);
-                let (ok, message) = labels::summary(&asked, &applied);
-                let reason = if ok { "Read" } else { "UnknownLabels" };
+                let offered = if labels::needs_offerings(&asked, &earlier) {
+                    labels::offered(ctx, &namespace).await?
+                } else {
+                    Vec::new()
+                };
+                let labels::Filled {
+                    app: effective,
+                    applied,
+                    unmatched,
+                } = labels::fill(original, &desired, &asked, &earlier, &offered);
+                let (ok, message) = labels::summary(&asked, &applied, &unmatched);
+                let reason = if ok {
+                    "Read"
+                } else if asked.unknown.is_empty() && asked.invalid.is_empty() {
+                    labels::NO_OFFERING
+                } else {
+                    "UnknownLabels"
+                };
                 conditions::set(&mut conditions, LABELS_READ, ok, reason, message, generation);
                 detected = Some(DetectedStatus {
                     image: desired.clone(),
@@ -303,7 +324,12 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
                     .as_ref()
                     .map(|each| each.applied.clone())
                     .unwrap_or_default();
-                labels::fill(original, &desired, &labels::Asked::default(), &earlier).0
+                let offered = if labels::needs_offerings(&labels::Asked::default(), &earlier) {
+                    labels::offered(ctx, &namespace).await?
+                } else {
+                    Vec::new()
+                };
+                labels::fill(original, &desired, &labels::Asked::default(), &earlier, &offered).app
             }
         }
     } else {

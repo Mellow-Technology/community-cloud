@@ -374,6 +374,14 @@ describe("connections and offers", () => {
     ]);
   });
 
+  test("a connection keeps the APIs it says it uses", () => {
+    const app = fromForm(
+      form({ serviceConnections: [{ offering: "models", namespace: "cc-ai", name: "llm", apis: ["s3"] }] }),
+    );
+    expect(app.spec.connections).toEqual([{ offering: "models", namespace: "cc-ai", name: "llm", apis: ["s3"] }]);
+    expect(toForm(app).serviceConnections[0]?.apis).toEqual(["s3"]);
+  });
+
   test("an offer is written with only what was given, and goes when it's turned off", () => {
     const offered = fromForm(
       form({ offers: true, offerDescription: " Orders. ", offerPath: "/api", offerShareWith: "web, admin" }),

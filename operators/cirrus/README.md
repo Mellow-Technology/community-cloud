@@ -145,6 +145,7 @@ LABEL technology.community-cloud.postgres="true" \
 | `technology.community-cloud.bucket="true"` | `bucket: {}` |
 | `technology.community-cloud.migrate` | `migrations.command`: a JSON array, or a string run with `/bin/sh -c` |
 | `technology.community-cloud.health` | `healthCheck.path` |
+| `technology.community-cloud.connects` | `connections`, to offerings found by the APIs they speak (below) |
 
 Cirrus reads them from the image being rolled out, from its config in
 the registry as it reads `EXPOSE`, once per image, before anything is
@@ -166,7 +167,42 @@ hand an agent the same labels to write into a project's Dockerfile.
   a `technology.community-cloud.*` label it doesn't know, such as a
   typo, or one with a value it can't use, and `NotRead` when the
   registry couldn't be read, when what was filled in before stands.
-  Neither stops a rollout.
+  It's False with `NoOffering` when a connection `connects` asks for
+  has no offering to be made to (below). None of these stops a rollout.
+
+**Connections by what they speak.** `connects` lists the connections
+an image needs by the APIs the service has to speak (a
+ServiceOffering's `apis`, under "Connecting to services"), rather than
+by an offering's name, which differs between clusters:
+
+```dockerfile
+LABEL technology.community-cloud.connects="llm=openai.chat-completions+openai.embeddings, files=s3"
+```
+
+Each entry is `name=api`, or `name=api+api` for one service speaking
+both; an API alone is its own name (`s3` gives `S3_URL`). The name is
+the connection's, so the variables are known in advance: here
+`LLM_URL`, `LLM_HOST` and the rest, and `FILES_URL`.
+
+- The offering is one the application may connect to, its own
+  namespace's or one shared with it, and exactly one has to speak
+  every API asked for. When several do, exactly one of them in its own
+  namespace will also do. With none, or several, nothing's connected
+  and `LabelsRead` (`NoOffering`) says which, for a person to connect
+  one in the spec; a new or changed offering has it looked for again.
+- A connection the spec has by that name wins, whichever offering it's
+  to.
+- Once chosen, an offering stays chosen while it's there and speaks
+  the APIs, even when another that does comes along: an application
+  doesn't move between services by itself. Like a service, a
+  connection stays once an image has asked for it.
+- It's in `status.detected.applied` as `connections.<name>`, with the
+  offering as `<namespace>/<name>` and the APIs, and the offering
+  lists the application among its consumers.
+
+A connection in the spec can say the same with `apis`, the APIs the
+application uses through it. Cirrus doesn't act on it; it's what
+Meteorologist writes into the `connects` label.
 
 Reading them means asking the image's registry even when `port` is set,
 with the same pull Secrets. `detect: false` skips that too.
@@ -432,6 +468,7 @@ An application then connects to it:
     - offering: search
       namespace: catalogue   # when it isn't this application's
       name: search           # what the variables start with; the offering's name by default
+      apis: [openapi]        # what it uses it for, of what the offering speaks; a record
 ```
 
 and gets `SEARCH_HOST` (`search.catalogue.svc.cluster.local`),

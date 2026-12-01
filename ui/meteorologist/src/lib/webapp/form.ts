@@ -302,6 +302,7 @@ export function toForm(app: WebApplication, storedSecrets?: string[]): WebApplic
       offering: connection.offering,
       namespace: connection.namespace ?? "",
       name: connection.name ?? "",
+      ...(connection.apis?.length ? { apis: connection.apis } : {}),
     })),
     offers: spec.offers !== undefined,
     offerTitle: spec.offers?.title ?? "",
@@ -525,6 +526,7 @@ export function fromForm(form: WebApplicationForm, base?: WebApplication): WebAp
       if (namespace !== "" && namespace !== form.namespace.trim()) connection.namespace = namespace;
       const name = row.name.trim();
       if (name !== "" && name !== connection.offering) connection.name = name;
+      if (row.apis?.length) connection.apis = row.apis;
       return connection;
     });
   setOrDelete(spec, "connections", connections.length > 0 ? connections : undefined);
@@ -812,6 +814,8 @@ export interface ConnectionRow {
   namespace: string;
   // What its variables start with; blank is the offering's name
   name: string;
+  // The offering's APIs it uses through it, kept as they were
+  apis?: string[];
 }
 
 // A namespace's name: a DNS label

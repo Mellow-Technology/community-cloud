@@ -1,7 +1,9 @@
 /**
  * @file
  * An application's connections to ServiceOfferings, and the offering
- * it makes of itself with who's connected to it, on its page.
+ * it makes of itself with who's connected to it, on its page. Its
+ * connections are its spec's, and those its image's connects label
+ * made, which Cirrus records under status.detected.
  */
 import Link from "next/link";
 import { StatusDot } from "gui-mellow/StatusDot";
@@ -13,7 +15,31 @@ import { settle } from "@/lib/kube/client";
 import type { KubeClient } from "@/lib/kube/client";
 import { envPrefix } from "@/lib/webapp/form";
 import type { ServiceOffering } from "@/lib/offerings/types";
-import type { WebApplication } from "@/lib/webapp/types";
+import type { ConnectionSpec, WebApplication } from "@/lib/webapp/types";
+
+/**
+ * The connections the image's labels made, as connections.
+ *
+ * @param app
+ * @returns
+ */
+export function labelConnections(app: WebApplication): ConnectionSpec[] {
+  const namespace = app.metadata.namespace ?? "";
+  return (app.status?.detected?.applied ?? []).flatMap((detection) => {
+    if (!detection.field.startsWith("connections.")) return [];
+    const [offeringNamespace, offering] = (detection.value ?? "").split("/");
+    if (!offeringNamespace || !offering) return [];
+    const name = detection.field.slice("connections.".length);
+    return [
+      {
+        offering,
+        ...(offeringNamespace !== namespace ? { namespace: offeringNamespace } : {}),
+        ...(name !== offering ? { name } : {}),
+        ...(detection.apis?.length ? { apis: detection.apis } : {}),
+      },
+    ];
+  });
+}
 
 /**
  * @param props
@@ -23,7 +49,8 @@ import type { WebApplication } from "@/lib/webapp/types";
  */
 export async function AppConnections({ app, kube }: { app: WebApplication; kube: KubeClient }) {
   const namespace = app.metadata.namespace ?? "";
-  const connections = app.spec.connections ?? [];
+  const fromLabels = labelConnections(app);
+  const connections = [...(app.spec.connections ?? []), ...fromLabels];
   if (connections.length === 0 && app.spec.offers === undefined) {
     return null;
   }
@@ -56,6 +83,8 @@ export async function AppConnections({ app, kube }: { app: WebApplication; kube:
                   {offering?.spec.title ?? connection.offering}
                   <span className={styles.detail}>
                     {offeringNamespace}/{connection.offering}
+                    {connection.apis?.length ? ` · for ${connection.apis.join(", ")}` : ""}
+                    {fromLabels.includes(connection) ? " · from the image's labels" : ""}
                   </span>
                 </span>,
                 <code key="env">{envPrefix(connection.name || connection.offering)}_*</code>,
