@@ -23,10 +23,24 @@ import { fileURLToPath } from "node:url";
 import databaseFile from "../generated/embedded.sqlite" with { type: "file" };
 import { buildEmbeddedDatabase } from "./embeddedDatabase.ts";
 
-// This file's directory, and from src/util the root of the repository
-// in a checkout
-const HERE = fileURLToPath(new URL(".", import.meta.url));
-const REPO_ROOT = join(HERE, "..", "..", "..");
+/**
+ * This file's directory, in a checkout.
+ *
+ * Worked out when asked for rather than as the module loads. In an
+ * executable, import.meta.url is still the path it was compiled at,
+ * on the Linux machine that built it, and on Windows that's no path at
+ * all: with no drive letter, fileURLToPath throws, and the executable
+ * would stop before doing anything. There it's simply not a checkout.
+ *
+ * @returns the directory, or nothing where this isn't a path here
+ */
+function here(): string | undefined {
+  try {
+    return fileURLToPath(new URL(".", import.meta.url));
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * The database, opened the first time something asks for it.
@@ -52,7 +66,8 @@ let database: Database | undefined = undefined;
  * @returns
  */
 function isCheckout(): boolean {
-  return resolve(databaseFile) === resolve(HERE, "..", "generated", "embedded.sqlite");
+  const directory = here();
+  return directory !== undefined && resolve(databaseFile) === resolve(directory, "..", "generated", "embedded.sqlite");
 }
 
 /**
@@ -61,7 +76,8 @@ function isCheckout(): boolean {
 function getDatabase(): Database {
   if (database === undefined) {
     if (isCheckout()) {
-      const built = buildEmbeddedDatabase(REPO_ROOT);
+      // From src/util, the root of the repository
+      const built = buildEmbeddedDatabase(join(here()!, "..", "..", ".."));
       for (const name of built.unbuilt) {
         console.warn(`The Headlamp plugin ${name} hasn't been built, so it's left out. Run "bun run build:plugins" in installer/.`);
       }
