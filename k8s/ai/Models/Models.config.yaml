@@ -13,10 +13,10 @@
 # says what it takes from the "gpu" pool, in MiB, and any set that fits
 # the pool may be loaded at once. Asking for one that doesn't fit stops
 # whichever loaded ones cost least to bring back (evict_cost). As set
-# out here, the small models and qwen3.6 stay loaded, about 32 GB,
-# with room beside them for inkling-2-mini and gemma-4 together;
-# gpt-oss-120b needs most of the card, so asking for it stops qwen3.6
-# and the others until they're asked for again.
+# out here, the small models and qwen3.8-flash stay loaded, about
+# 60 GB, with room beside them for inkling-2-mini or gemma-4;
+# gpt-oss-120b needs most of the card, so asking for it stops
+# qwen3.8-flash and the others until they're asked for again.
 #
 # The flags and figures are from community measurements on gfx1151 in
 # 2026: none of it has run on cleverswing yet.
@@ -47,29 +47,44 @@ data:
         -ngl 999 -fa on --load-mode none --cache-ram 0 --jinja
 
     models:
-      "qwen3.6":
-        name: Qwen3.6 35B-A3B
+      "qwen3.8-flash":
+        name: Qwen3.8 Flash-Next
         description: >-
           The default, for chat, coding and tool use, and it reads
-          images. A mixture of experts with 3B active, so quick: about
-          60 tokens a second.
+          images. A mixture of experts with 6B active, so quick for
+          its size. The first request after it starts waits while it
+          loads.
+        # Clients set up for the model it replaced still find it
+        aliases:
+          - qwen3.6
+        # 177B in all: 125B of transformer, a 51B n-gram table and 4B
+        # for multi-token prediction. ISTA-DASLab's 3-bit GSQ-RCO
+        # build, which scores about as well as BF16, splits it in two:
+        # the transformer (47 GB) goes on the GPU, and the n-gram
+        # table (28.8 GB) stays on disk, read a few rows a token as
+        # they're needed (-lm mmap -lzm on, after the macro's load
+        # mode none). So the table lives in the page cache, not the
+        # GPU, and what isn't cached is read from the NVMe.
+        #
         # Four conversations at once with 32K each. -hf fetches the
-        # image projector beside it.
+        # second shard and the image projector beside it.
         cmd: |
           ${server}
-          -hf unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M
+          -lm mmap -lzm on
+          -hf ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF:IQ3_XXS
           --ctx-size 131072 --parallel 4
-        # About 22 GB of weights; its hybrid attention keeps the cache
-        # small
+        # 47 GB of weights and the 0.9 GB projector; attention on
+        # only one layer in four keeps the cache small, though it
+        # isn't measured yet, so this is generous
         capacities:
-          gpu: 28000
+          gpu: 56000
         evict_cost: 50
 
       "gpt-oss-120b":
         name: gpt-oss 120B
         description: >-
           The most capable here, for harder reasoning and coding, with
-          tool calls. Loading it stops qwen3.6 for a while, and the
+          tool calls. Loading it stops qwen3.8-flash for a while, and the
           first request waits a minute or more while it loads.
         cmd: |
           ${server}
@@ -84,10 +99,10 @@ data:
         name: Inkling 2 Mini
         description: >-
           Coding and agent work with tools, and it reads images. On
-          trial beside qwen3.6, to see which should be the default.
+          trial beside qwen3.8-flash, to see which should be the default.
         # A looped mixture of experts: 26.4B in all, 3.4B active, with
         # its middle layers run three times, so about 5.4B read per
-        # token and likely slower than qwen3.6 here. Not measured on
+        # token. Not measured on
         # gfx1151 yet. Flash attention is left to llama.cpp (-fa auto,
         # after the macro's -fa on) until Vulkan has the kernel it
         # needs (llama.cpp #32898, open). -hf fetches the image
@@ -159,4 +174,4 @@ data:
         preload:
           - qwen3-embedding
           - bge-reranker
-          - qwen3.6
+          - qwen3.8-flash
