@@ -14,7 +14,6 @@
       "billing": "billing.example.test",
       "billingApi": "billing-api.example.test",
       "signing": "sign.example.test",
-      "plane": "plane.example.test",
       "methods": "methods.example.test",
       "cirrus": "cirrus.example.test",
       "meteorologist": "meteorologist.example.test",

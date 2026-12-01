@@ -110,7 +110,7 @@ cluster in service.
 | `registries` | Credentials for private registries |
 | `helm`, `helm-charts` | Helm, then the configured charts in dependency order |
 | `dns` | ExternalDNS, one per DNS provider account and namespace, publishing routed hostnames |
-| `lago`, `documenso`, `twenty`, `mattermost`, `picoclaw`, `plane`, `methods`, `projectsend` | One application on its own, into a cluster that has the rest |
+| `lago`, `documenso`, `twenty`, `mattermost`, `picoclaw`, `methods`, `projectsend` | One application on its own, into a cluster that has the rest |
 | `monitoring` | Prometheus, Alertmanager and Grafana, signed into through Authentik |
 | `cirrus` | Cirrus, the operator that runs WebApplications |
 | `meteorologist` | Meteorologist, the web interface, signed into through Authentik |
@@ -182,7 +182,6 @@ k8s/
 │   ├── methods/                 # Methods projects, for people and bots, on cc-postgres and SeaweedFS
 │   ├── office/                  # cc-office namespace, cc-postgres, its roles, the shared Redis, RabbitMQ and MariaDB
 │   ├── picoclaw/                # Picoclaw AI agent, behind an Authentik gate
-│   ├── plane/                   # Plane projects, on cc-postgres, Redis, RabbitMQ and SeaweedFS
 │   ├── projectsend/             # ProjectSend file sharing, on cc-mariadb and Redis, signed into through Authentik
 │   ├── twenty/                  # Twenty CRM
 │   └── README.md
@@ -258,23 +257,6 @@ The cluster's API server trusts it too, for Headlamp and kubectl:
 | `Authentik.database.yaml` | CloudNative-PG `Database` CRD |
 | `Authentik.storage.yaml` | Its SeaweedFS bucket (20 Gi quota), user and keys |
 | `Authentik.network.yaml` | ListenerSet on the cluster Gateway, route and HTTPS redirect |
-
-#### Plane (`apps/plane/`)
-
-Projects, issues and docs. The `plane` package or bundle installs it,
-and `cloudnative-pg`, `redis-operator`, `rabbitmq-operator` and
-`seaweedfs` with it. Its free edition has no OpenID Connect, so it
-keeps its own accounts, with sign up off and its first administrator
-made by the install:
-
-| File | Purpose |
-|---|---|
-| `Plane.yaml` | API (migrations and the first administrator in init containers), worker, scheduler (`Recreate`), live server, and the web, space and admin apps |
-| `Plane.database.yaml` | Its role and database in cc-postgres |
-| `Plane.queue.yaml` | Its vhost, user and permission in the shared RabbitMQ |
-| `Plane.bucket.yaml` | Its SeaweedFS bucket, `uploads`, user and keys |
-| `Plane.config.yaml` | Its settings, the live server's, and the script that makes its first administrator |
-| `Plane.network.yaml` | ListenerSet on the cluster Gateway, routes by path, `/uploads` to SeaweedFS and the ReferenceGrant allowing it |
 
 #### Lago (`apps/lago/`)
 
@@ -482,7 +464,7 @@ Enabled under `packages` in the configuration: `cert-manager`,
 `cloudnative-pg`, `topolvm`, `seaweedfs`, `redis-operator`, `headlamp`,
 `rabbitmq-operator`, `mariadb-operator-crds`, `mariadb-operator`,
 `tailscale-operator`, `twenty`, `lago`, `documenso`, `mattermost`,
-`picoclaw`, `plane`, `projectsend`. Authentik comes from a plugin rather than this list. See
+`picoclaw`, `projectsend`. Authentik comes from a plugin rather than this list. See
 [`packages`](../installer/README.md#packages).
 
 ### AI Inference
@@ -552,5 +534,5 @@ In stages:
 | **Networking** | Cilium (CNI, Gateway API, load balancer IPAM), cert-manager, Nebula, Tailscale |
 | **Databases and queues** | CloudNative-PG, MariaDB (its operator), Redis (Opstree), RabbitMQ |
 | **AI** | llama-swap and llama.cpp (AMD GPU), the NVIDIA and AMD device plugins |
-| **Apps** | Authentik, Twenty CRM, Lago, Documenso, Mattermost, Plane, ProjectSend, Headlamp, Picoclaw |
+| **Apps** | Authentik, Twenty CRM, Lago, Documenso, Mattermost, Methods, ProjectSend, Headlamp, Picoclaw |
 | **Dev** | Vagrant (3x Ubuntu 24.04 VMs with 3x 25GB disks) |

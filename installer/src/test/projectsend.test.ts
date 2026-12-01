@@ -296,7 +296,6 @@ describe("ProjectSend's share of the Redis", () => {
       {},
       "embed://apps/twenty/Twenty.yaml",
       "embed://apps/lago/Lago.config.yaml",
-      "embed://apps/plane/Plane.config.yaml",
     );
     const used: string[] = JSON.stringify(others).match(/redis:6379\/(\d+)/g) ?? [];
     for (const each of ours) {

@@ -4,8 +4,8 @@
  *
  * A cluster can span regions, and should stay one cluster across them,
  * but related workloads belong together. An application talking to its
- * database across the world pays the distance on every query: Plane's
- * API on a node in Germany, with cc-postgres in Thailand, took six
+ * database across the world pays the distance on every query: an
+ * application's API on a node in Germany, with cc-postgres in Thailand, took six
  * seconds to answer a simple request. So a configuration can say which
  * region a namespace runs in:
  *

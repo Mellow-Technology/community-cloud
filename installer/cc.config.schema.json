@@ -267,6 +267,10 @@
           "type": "string",
           "deprecated": true,
           "deprecationMessage": "isn't a package, and is ignored. It can be taken out."
+        },
+        "plane": {
+          "deprecated": true,
+          "deprecationMessage": "was taken out of Community Cloud, which has Methods instead, and is ignored. It can be taken out; what it installed stays on the cluster until it's removed by hand."
         }
       },
       "additionalProperties": {
@@ -477,10 +481,6 @@
             "methods": {
               "type": "string",
               "description": "Methods: its web app, API and the MCP endpoint bots connect to, on the one hostname."
-            },
-            "plane": {
-              "type": "string",
-              "description": "Plane, its web app, admin pages and API on the one hostname."
             },
             "cirrus": {
               "type": "string",

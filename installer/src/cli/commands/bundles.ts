@@ -328,12 +328,6 @@ const builtInBundles: BundleDefinition[] = [
     checkedBy: "helm-charts",
   },
   {
-    name: "plane",
-    description: "Install Plane into cc-office",
-    commands: buildSinglePackageBundle("plane"),
-    checkedBy: "helm-charts",
-  },
-  {
     name: "postgres",
     description: "Install the CloudNativePG operator, and the Postgres cc-office shares",
     commands: buildSinglePackageBundle("cloudnative-pg"),

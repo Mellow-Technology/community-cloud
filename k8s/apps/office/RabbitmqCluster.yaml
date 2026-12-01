@@ -5,9 +5,10 @@
 # a user that can only use that vhost, as Vhost, User and Permission
 # resources in its own manifests, which the Messaging Topology
 # Operator carries out; the operator generates the user's credentials
-# into "<user>-user-credentials" beside them. See
-# k8s/apps/plane/Plane.queue.yaml. This cluster's own default user is
-# the operator's, in "rabbitmq-default-user", and nothing else uses it.
+# into "<user>-user-credentials" beside them. Cirrus makes them for
+# the applications it runs (operators/cirrus/src/reconcile/rabbitmq.rs).
+# This cluster's own default user is the operator's, in
+# "rabbitmq-default-user", and nothing else uses it.
 #
 # Reached as "rabbitmq" on 5672.
 apiVersion: rabbitmq.com/v1beta1

@@ -72,7 +72,7 @@ describe("reading a record", () => {
     expect(parseRecord({ metadata: { name: "x" }, data: { [RECORD_KEY]: "{not json" } })).toBeUndefined();
     expect(parseRecord(configMap({ version: 2 }))).toBeUndefined();
     // The label and the record have to agree on whose it is
-    expect(parseRecord(configMap({}, "plane"))).toBeUndefined();
+    expect(parseRecord(configMap({}, "twenty"))).toBeUndefined();
   });
 
   test("never linking anywhere but http or https", () => {
@@ -101,23 +101,23 @@ describe("reading a record", () => {
 describe("the office applications", () => {
   const records: PackageRecord[] = [
     {
-      name: "plane",
+      name: "twenty",
       description: "",
       namespace: "cc-office",
       rollout: [],
-      app: { title: "Plane", url: "https://p/", signIn: "own" },
+      app: { title: "Twenty", url: "https://p/", signIn: "own" },
     },
     { name: "cert-manager", description: "", namespace: "cert-manager", rollout: [] },
     parseRecord(configMap())!,
   ];
 
   test("are the records with an application, by title", () => {
-    expect(officeApps(records).map((each) => each.name)).toEqual(["plane", "projectsend"]);
+    expect(officeApps(records).map((each) => each.name)).toEqual(["projectsend", "twenty"]);
   });
 
   test("give up only the credential their record names", () => {
     expect(findAdminSecret(records, "projectsend")?.name).toBe("projectsend-admin");
-    expect(findAdminSecret(records, "plane")).toBeUndefined();
+    expect(findAdminSecret(records, "twenty")).toBeUndefined();
     expect(findAdminSecret(records, "nothing")).toBeUndefined();
   });
 });

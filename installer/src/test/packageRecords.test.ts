@@ -60,13 +60,13 @@ describe("a package's record", () => {
 
   it("is a ConfigMap in community-cloud that can be found by its label", async () => {
     const config = await loadFixtureConfig();
-    const document = parse(buildPackageRecordManifest(definitionOf("plane"), config));
+    const document = parse(buildPackageRecordManifest(definitionOf("methods"), config));
 
     assert.equal(document.kind, "ConfigMap");
-    assert.equal(document.metadata.name, "cc-package-plane");
+    assert.equal(document.metadata.name, "cc-package-methods");
     assert.equal(document.metadata.namespace, CLUSTER_NAMESPACE);
-    assert.equal(document.metadata.labels[RECORD_LABEL], "plane");
-    assert.equal(JSON.parse(document.data[RECORD_KEY]).name, "plane");
+    assert.equal(document.metadata.labels[RECORD_LABEL], "methods");
+    assert.equal(JSON.parse(document.data[RECORD_KEY]).name, "methods");
   });
 
   it("says where an application is, and who its administrator is", async () => {
@@ -134,7 +134,7 @@ describe("a package's record", () => {
   });
 
   it("is written with shell", () => {
-    const command = buildRecordCommand(definitionOf("plane")) as TerminalCommandSpec;
+    const command = buildRecordCommand(definitionOf("methods")) as TerminalCommandSpec;
     execFileSync("/bin/sh", ["-n", "-c", joinCommand(command.command as string[])]);
     assert.equal(typeof command.stdin, "function");
   });
@@ -142,12 +142,20 @@ describe("a package's record", () => {
 
 describe("the package-records bundle", () => {
   it("writes one record for each package the configuration enables, and does nothing else", async () => {
-    const config = await loadFixtureConfig({ packages: { plane: true } });
+    const config = await loadFixtureConfig({ packages: { methods: true } });
     const names = (await withoutConsole(() => PackageRecordCommands(config))).map((each) => each.name);
 
-    assert.ok(names.includes("record-plane"));
+    assert.ok(names.includes("record-methods"));
     assert.ok(names.includes("record-cloudnative-pg"));
     assert.ok(names.every((each) => each.startsWith("record-")), names.join(", "));
     assert.equal(new Set(names).size, names.length);
+  });
+
+  it("passes over a package Community Cloud no longer has, rather than refusing the configuration", async () => {
+    const config = await loadFixtureConfig({ packages: { plane: true, methods: true } });
+    const names = (await withoutConsole(() => PackageRecordCommands(config))).map((each) => each.name);
+
+    assert.ok(names.includes("record-methods"));
+    assert.ok(!names.includes("record-plane"));
   });
 });

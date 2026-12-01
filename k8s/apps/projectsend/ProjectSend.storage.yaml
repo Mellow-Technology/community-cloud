@@ -16,7 +16,7 @@
 # also why changing the choice later doesn't move the files already
 # there.
 {{ if .Values.projectsend.s3 }}
-# The bucket's identity, its keys, and the bucket, as for Plane. See
+# The bucket's identity, its keys, and the bucket. See
 # k8s/storage/README.md.
 apiVersion: seaweed.seaweedfs.com/v1
 kind: S3Identity

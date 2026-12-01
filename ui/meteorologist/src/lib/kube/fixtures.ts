@@ -492,7 +492,7 @@ function seed(): FixtureStore {
         hostnames: ["shop.example.org"],
         postgres: {},
         connections: [
-          { offering: "plane", namespace: "cc-office", name: "projects" },
+          { offering: "tracker", namespace: "cc-office", name: "projects" },
           { offering: "cache", namespace: "cc-office" },
         ],
         env: [
@@ -551,18 +551,24 @@ function seed(): FixtureStore {
     {
       apiVersion: API_VERSION,
       kind: KIND,
-      metadata: { name: "plane", namespace: "cc-office", generation: 1, creationTimestamp: CREATED, uid: "fixture-2" },
+      metadata: {
+        name: "tracker",
+        namespace: "cc-office",
+        generation: 1,
+        creationTimestamp: CREATED,
+        uid: "fixture-2",
+      },
       spec: {
         // No port: Cirrus reads it from the image
-        image: { repository: "makeplane/plane-backend", tag: "v1.2.0" },
-        hostnames: ["plane.example.org"],
+        image: { repository: "ghcr.io/acme/tracker", tag: "v1.2.0" },
+        hostnames: ["tracker.example.org"],
         postgres: {},
         bucket: { quota: "20Gi" },
         rabbitmq: {},
         migrations: { command: ["./bin/docker-entrypoint-migrator.sh"] },
         offers: {
-          title: "Plane API",
-          description: "Projects, issues and cycles. Token auth: an API key from Plane's settings in X-API-Key.",
+          title: "Tracker API",
+          description: "Issues and milestones. Token auth: an API key from its settings, in X-API-Key.",
           path: "/api/v1",
           shareWith: ["team-shop"],
         },
@@ -571,16 +577,16 @@ function seed(): FixtureStore {
         observedGeneration: 1,
         conditions: [
           condition("Provisioned", true, "Provisioned"),
-          condition("RolledOut", false, "Migrating", "running plane-migrate-7c1d for makeplane/plane-backend:v1.2.0"),
+          condition("RolledOut", false, "Migrating", "running tracker-migrate-7c1d for ghcr.io/acme/tracker:v1.2.0"),
           // The old image's pods, still serving while the migration runs
           condition("Healthy", true, "PodsReady"),
           condition("Ready", false, "NotReady"),
         ],
         port: 8000,
-        imagePorts: [{ image: "makeplane/plane-backend:v1.2.0", port: 8000 }],
-        deployedImage: "makeplane/plane-backend:v1.1.4",
-        migrationJob: "plane-migrate-7c1d",
-        url: "https://plane.example.org",
+        imagePorts: [{ image: "ghcr.io/acme/tracker:v1.2.0", port: 8000 }],
+        deployedImage: "ghcr.io/acme/tracker:v1.1.4",
+        migrationJob: "tracker-migrate-7c1d",
+        url: "https://tracker.example.org",
       },
     },
     {
@@ -723,15 +729,6 @@ function seed(): FixtureStore {
         },
       ],
       [
-        "cc-office/plane-admin",
-        {
-          type: "kubernetes.io/basic-auth",
-          data: { username: "fixture", password: "never shown" },
-          creationTimestamp: CREATED,
-          forbidden: true,
-        },
-      ],
-      [
         "cc-office/picoclaw-launcher",
         {
           type: "kubernetes.io/basic-auth",
@@ -811,13 +808,13 @@ function seed(): FixtureStore {
     certificates: new Map([
       ["team-shop/shop-tls", certificate("team-shop", "shop", { type: "Ready", status: "True", reason: "Ready" })],
       [
-        "cc-office/plane-tls",
-        certificate("cc-office", "plane", {
+        "cc-office/tracker-tls",
+        certificate("cc-office", "tracker", {
           type: "Issuing",
           status: "False",
           reason: "Failed",
           message:
-            'The certificate request has failed to complete and will be retried: Failed to wait for order resource "plane-tls-1-1" to become ready: order is in "invalid" state',
+            'The certificate request has failed to complete and will be retried: Failed to wait for order resource "tracker-tls-1-1" to become ready: order is in "invalid" state',
         }),
       ],
     ]),
@@ -852,22 +849,6 @@ function seed(): FixtureStore {
               login: "admin@example.test",
             },
             note: "The administrator can also sign in through Authentik, with an Authentik account that has the same address.",
-          },
-        }),
-        packageRecord({
-          name: "plane",
-          namespace: "cc-office",
-          rollout: ["deployment/plane-web", "deployment/plane-api"],
-          updated: CREATED,
-          app: {
-            title: "Plane",
-            url: "https://plane.example.test/",
-            signIn: "own",
-            admin: {
-              secret: { namespace: "cc-office", name: "plane-admin", key: "password" },
-              login: "admin@example.test",
-            },
-            note: "The instance's own settings are at /god-mode/, for the same account.",
           },
         }),
         packageRecord({
@@ -940,13 +921,13 @@ function seed(): FixtureStore {
           },
           status: { usage: { sizeBytes: 4975208, objectCount: 230 } },
         }),
-        fixtureBucket("cc-office", "cc-office-plane", {
+        fixtureBucket("cc-office", "cc-office-tracker", {
           ownerReferences: [
-            { apiVersion: "community-cloud.technology/v1alpha1", kind: "WebApplication", name: "plane" },
+            { apiVersion: "community-cloud.technology/v1alpha1", kind: "WebApplication", name: "tracker" },
           ],
           spec: {
-            name: "cc-office-plane",
-            access: [{ user: "cc-office-plane", actions: ["Read", "Write", "List", "Tagging"] }],
+            name: "cc-office-tracker",
+            access: [{ user: "cc-office-tracker", actions: ["Read", "Write", "List", "Tagging"] }],
             quota: { size: "20Gi", enforce: true },
           },
           status: { usage: { sizeBytes: 15.2 * 1024 ** 3, objectCount: 18210 } },
@@ -982,8 +963,10 @@ function seed(): FixtureStore {
     s3Identities: [
       fixtureIdentity("cc-office", "authentik", { labels: { "app.kubernetes.io/managed-by": "community-cloud" } }),
       fixtureIdentity("cc-office", "methods", { labels: { "app.kubernetes.io/managed-by": "community-cloud" } }),
-      fixtureIdentity("cc-office", "cc-office-plane", {
-        ownerReferences: [{ apiVersion: "community-cloud.technology/v1alpha1", kind: "WebApplication", name: "plane" }],
+      fixtureIdentity("cc-office", "cc-office-tracker", {
+        ownerReferences: [
+          { apiVersion: "community-cloud.technology/v1alpha1", kind: "WebApplication", name: "tracker" },
+        ],
       }),
       fixtureIdentity("cc-office", "reporting", {
         spec: { account: { displayName: "Reporting jobs", email: "ops@example.test" } },
@@ -992,13 +975,13 @@ function seed(): FixtureStore {
       fixtureIdentity("seaweedfs", "old-backups", { spec: { disabled: true } }),
     ],
     offerings: [
-      fixtureOffering("cc-office", "plane", {
-        ownerReferences: [{ kind: "WebApplication", name: "plane" }],
+      fixtureOffering("cc-office", "tracker", {
+        ownerReferences: [{ kind: "WebApplication", name: "tracker" }],
         spec: {
-          title: "Plane API",
-          description: "Projects, issues and cycles. Token auth: an API key from Plane's settings in X-API-Key.",
+          title: "Tracker API",
+          description: "Issues and milestones. Token auth: an API key from its settings, in X-API-Key.",
           protocol: "http",
-          service: { name: "plane", port: "http" },
+          service: { name: "tracker", port: "http" },
           path: "/api/v1",
           shareWith: ["team-shop"],
         },
@@ -1045,7 +1028,7 @@ function seed(): FixtureStore {
     s3Credentials: [
       fixtureCredentials("cc-office", "authentik", "authentik", "authentik-s3", "FXAUTHENTIK000000001"),
       fixtureCredentials("cc-office", "methods", "methods", "methods-s3", "FXMETHODS00000000001"),
-      fixtureCredentials("cc-office", "cc-office-plane", "cc-office-plane", "plane-s3", "FXPLANE000000000001"),
+      fixtureCredentials("cc-office", "cc-office-tracker", "cc-office-tracker", "tracker-s3", "FXTRACKER0000000001"),
       {
         ...fixtureCredentials("seaweedfs", "anvadmin", "anvadmin", "seaweedfs-legacy-anvadmin", "FXANVADMIN000000001"),
         secretNamespace: "community-cloud",
@@ -1056,10 +1039,8 @@ function seed(): FixtureStore {
       [
         workload("statefulset", "redis", 1),
         workload("deployment", "projectsend", 1),
-        workload("deployment", "plane-web", 1),
-        workload("deployment", "plane-api", 1, 2),
         workload("deployment", "twenty-server", 1),
-        workload("deployment", "twenty-worker", 1),
+        workload("deployment", "twenty-worker", 1, 2),
         workload("deployment", "picoclaw", 0),
         workload("deployment", "picoclaw-gate", 1),
       ].map((each) => [key(each.namespace, `${each.kind}/${each.name}`), each]),
@@ -1146,7 +1127,7 @@ function capabilitiesFor(
     ingress: { available: true, reason: "A person gives an application its hostnames, in Meteorologist." },
     egress: { restricted: false },
     offerings: [
-      { name: "plane", namespace: "cc-office", title: "Plane API", protocol: "http", ready: true },
+      { name: "tracker", namespace: "cc-office", title: "Tracker API", protocol: "http", ready: true },
       { name: "cache", namespace: "cc-office", title: "Shared Redis", protocol: "redis", ready: true },
       {
         name: "models",

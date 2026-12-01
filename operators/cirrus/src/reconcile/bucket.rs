@@ -2,8 +2,8 @@
 //! A bucket of its own in the cluster's SeaweedFS, and keys to it and
 //! nothing else.
 //!
-//! The same three requests k8s/apps/plane/Plane.bucket.yaml makes by
-//! hand: an S3 user, a key pair for it written into a Secret, and a
+//! The same three requests k8s/apps/projectsend/ProjectSend.storage.yaml
+//! makes by hand: an S3 user, a key pair for it written into a Secret, and a
 //! bucket only that user can reach. Unlike Postgres and RabbitMQ these
 //! may live in the application's own namespace — SeaweedFS's operator
 //! accepts them from any namespace its ResourceReferenceGrant lets in

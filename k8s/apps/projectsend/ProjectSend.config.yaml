@@ -37,7 +37,7 @@ data:
   DB_DATABASE: "projectsend"
 
   # Sessions, the cache and the job queue, in the shared Redis. Two
-  # databases of their own: Twenty has 0, Lago 1 and 2, Plane 3.
+  # databases of their own: Twenty has 0, and Lago 1 and 2.
   REDIS_HOST: "redis"
   REDIS_PORT: "6379"
   REDIS_DB: "4"

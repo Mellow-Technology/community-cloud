@@ -304,8 +304,8 @@ Which region each namespace's pods run in, and how firmly:
 A cluster can span regions and stay one cluster, but workloads that
 talk to each other belong together. An application in one region
 querying its database in another pays the distance on every query —
-Plane's API in Germany, against cc-postgres in Thailand, took six
-seconds for a simple request.
+an application's API in Germany, against cc-postgres in Thailand,
+took six seconds for a simple request.
 
 The `placement` bundle applies a MutatingAdmissionPolicy,
 `community-cloud-placement`, and labels each namespace listed with
@@ -368,7 +368,7 @@ In the catalogue: `cert-manager`, `cloudnative-pg`, `topolvm`,
 `seaweedfs`, `redis-operator`, `rabbitmq-operator`,
 `mariadb-operator-crds`, `mariadb-operator`, `mattermost-operator`,
 `headlamp`, `monitoring`, `tailscale-operator`, `twenty`, `lago`, `documenso`,
-`mattermost`, `picoclaw`, `plane`, `methods`, `projectsend`, `cirrus`,
+`mattermost`, `picoclaw`, `methods`, `projectsend`, `cirrus`,
 `meteorologist`.
 Dependencies
 are worked out and installed first — TopoLVM needs cert-manager, so
@@ -444,19 +444,8 @@ the API server trusts once the package is enabled and the
 [signing in to the cluster](#signing-in-to-the-cluster). See
 [ui/meteorologist](../ui/meteorologist/README.md).
 
-Plane is projects, issues and docs, on `values.domain.plane`, with its
-web app, public pages, admin pages and API all on that hostname. Its
-database is in cc-postgres, its cache in the shared Redis, its job
-queue in a vhost of the shared RabbitMQ, and its files in a SeaweedFS
-bucket that browsers reach through Plane's own hostname, at
-`/uploads`. Its free edition has no OpenID Connect, so it isn't
-signed into through Authentik: sign up is off, and the install makes
-its first administrator with `values.adminEmail` and the password in
-the `plane-admin` Secret, before anyone else can claim its admin
-pages.
-
-`twenty`, `lago`, `documenso`, `mattermost`, `picoclaw`, `plane`,
-`methods` and `projectsend` are applications in `cc-office`, each with a ListenerSet of its own on the
+`twenty`, `lago`, `documenso`, `mattermost`, `picoclaw`, `methods`
+and `projectsend` are applications in `cc-office`, each with a ListenerSet of its own on the
 cluster Gateway. Any of them can be installed on its own, into a
 cluster that already has the rest:
 
@@ -694,7 +683,7 @@ node's `sshHost`.
 
 The manifests currently reference `adminEmail`, `domain.main`,
 `domain.auth`, `domain.agent`, `domain.crm`, `domain.mattermost`,
-`domain.billing`, `domain.billingApi`, `domain.signing`, `domain.plane`,
+`domain.billing`, `domain.billingApi`, `domain.signing`,
 `domain.headlamp`, `domain.storage`, `domain.files`, `clusterAdminGroup`,
 `projectsend.storage` and `authentik.secretKey`. `clusterAdminGroup` is the Authentik group whose
 members are cluster admins through Headlamp or kubectl, `k8s-admins`
@@ -786,8 +775,8 @@ that sends mail gets no Secret even when it's listed. Applications restart for a
 server on their own; for a new password alone, restart them with
 `kubectl rollout restart`.
 
-A namespace without mail keeps it to itself — Twenty, Lago,
-Documenso and Plane send nothing. `community-cloud configure --section mail`
+A namespace without mail keeps it to itself — Twenty, Lago
+and Documenso send nothing. `community-cloud configure --section mail`
 asks for all of this, and the doctor checks each namespace's server
 can be reached from the cluster.
 
@@ -1874,7 +1863,7 @@ fifty-five bits, and a phrase survives being read down a telephone in a
 way a string of punctuation doesn't. `username` is only needed where
 something downstream insists on a particular one; left out, it's
 generated too. CloudNativePG is why it's set on every database role,
-those in `Office.roles.yaml` and the ones Lago, Documenso and Plane
+those in `Office.roles.yaml` and the ones Lago and Documenso
 bring: a
 role's Secret has to carry the role's own Postgres name, underscores
 and all, and the role is refused outright if it doesn't.
