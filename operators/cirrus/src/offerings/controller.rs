@@ -23,7 +23,9 @@ use kube::runtime::watcher;
 use kube::{Client, Resource, ResourceExt};
 use serde_json::json;
 
-use super::{BindingRef, ConsumerRef, RESERVED_ENTRIES, ServiceOffering, binding_name, host, may_connect, uri};
+use super::{
+    BindingRef, ConsumerRef, RESERVED_ENTRIES, ServiceOffering, api_names, binding_name, host, may_connect, uri,
+};
 use crate::conditions::{self, READY};
 use crate::crd::WebApplication;
 use crate::error::{Error, Result};
@@ -135,6 +137,10 @@ pub fn binding_data(
     data.insert("host".to_string(), host.to_string());
     data.insert("port".to_string(), port.to_string());
     data.insert("uri".to_string(), uri.to_string());
+    let apis = api_names(&offering.spec.apis);
+    if !apis.is_empty() {
+        data.insert("apis".to_string(), apis);
+    }
     data
 }
 
@@ -378,6 +384,16 @@ mod tests {
         assert_eq!(data["uri"], "http://h:8080");
         assert_eq!(data["region"], "sea");
         assert_eq!(data["username"], "search");
+        assert!(!data.contains_key("apis"));
+
+        let mut speaks = offering();
+        speaks.spec.apis = vec![super::super::ApiSpec {
+            name: "s3".into(),
+            schema: None,
+        }];
+        let secret = BTreeMap::from([("apis".to_string(), "not-this".to_string())]);
+        let data = binding_data(&speaks, "h", 8333, "http://h:8333", &secret);
+        assert_eq!(data["apis"], "s3");
     }
 
     #[test]

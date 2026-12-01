@@ -20,6 +20,7 @@
  * says what's wrong when it provisions, as it always has.
  */
 import { isForbidden, settle, type KubeClient } from "../kube/client";
+import { apiNames } from "../offerings/apis";
 import type { ApplicationChanges } from "./changes";
 
 export const CAPABILITIES_CONFIG_MAP = "cirrus-capabilities";
@@ -46,6 +47,9 @@ export interface Capabilities {
     title: string;
     description?: string;
     protocol: string;
+    // The well-known APIs it speaks, by name. Missing from a Cirrus
+    // before 0.12, and from an offering that says none.
+    apis?: string[];
     ready: boolean;
   }>;
   // The namespace's shared values: a plain one's value, a secret one's
@@ -119,6 +123,7 @@ export async function readCapabilities(
         title: offering.spec.title,
         ...(offering.spec.description ? { description: offering.spec.description } : {}),
         protocol: offering.spec.protocol ?? "http",
+        ...(offering.spec.apis?.length ? { apis: apiNames(offering.spec.apis) } : {}),
         ready: offering.status?.conditions?.some((each) => each.type === "Ready" && each.status === "True") ?? false,
       })),
     ].sort((a, b) => a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name)),

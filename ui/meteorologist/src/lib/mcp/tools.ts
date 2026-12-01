@@ -26,6 +26,7 @@ import { dockerfileLabels, needsOf } from "../webapp/labels";
 import { sharedName } from "../webapp/names";
 import { givenVariables } from "../webapp/variables";
 import { appHref, requestedServices, specImage } from "../webapp/present";
+import { KNOWN_APIS, speaksAll } from "../offerings/apis";
 import { PROTOCOLS, type ServiceOffering } from "../offerings/types";
 import type { WebApplication } from "../webapp/types";
 import { availableProperties, readCapabilities, unavailable, type Capabilities } from "./capabilities";
@@ -38,6 +39,25 @@ import {
   type OfferingChanges,
 } from "./offerings";
 import { DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS, describeState, waitForRollout, type RolloutOutcome } from "./rollout";
+
+// The APIs an offering speaks, as JSON Schema
+const API_LIST_SCHEMA = {
+  type: "array",
+  description: `The well-known APIs it speaks at its URL, so it can be found by what it does: ${KNOWN_APIS.map((api) => `${api.name} (${api.description})`).join("; ")}. Another of its own is lower case and dotted, such as example.inventory, best with a schema. Replaces the list it had; a schema it had stays when the API's given by name alone.`,
+  items: {
+    anyOf: [
+      { type: "string" },
+      {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          schema: { type: "string", description: "The URL of an OpenAPI document or JSON Schema describing it." },
+        },
+        required: ["name"],
+      },
+    ],
+  },
+};
 
 /**
  * What a tool is run with: a client acting as the agent, its
@@ -316,7 +336,7 @@ const CHANGES_PROPERTIES: Record<string, unknown> = {
   connections: {
     type: "array",
     description:
-      "ServiceOfferings to connect to, added to those it has: services the namespace can use, its own or shared with it, which get_capabilities lists. Each sets <NAME>_HOST, <NAME>_PORT, <NAME>_URL and <NAME>_TYPE, and the offering's own values, where NAME is the connection's name, or the offering's, in upper case with anything but letters and digits as _. See the server's instructions on connections.",
+      "ServiceOfferings to connect to, added to those it has: services the namespace can use, its own or shared with it, which get_capabilities lists, with the APIs each speaks. Each sets <NAME>_HOST, <NAME>_PORT, <NAME>_URL and <NAME>_TYPE, <NAME>_APIS when the offering names the APIs it speaks, and the offering's own values, where NAME is the connection's name, or the offering's, in upper case with anything but letters and digits as _. See the server's instructions on connections.",
     items: {
       type: "object",
       properties: {
@@ -343,6 +363,7 @@ const CHANGES_PROPERTIES: Record<string, unknown> = {
       },
       protocol: { type: "string", enum: [...PROTOCOLS], description: "Decides the URL's scheme; http unless said." },
       path: { type: "string", description: "Added to the URL, such as /api." },
+      apis: API_LIST_SCHEMA,
     },
   },
   gitlab: {
@@ -518,6 +539,7 @@ const OFFERING_PROPERTIES: Record<string, unknown> = {
     required: ["name"],
   },
   path: { type: ["string", "null"], description: "Added to the URL: a path, a database, a vhost. null removes it." },
+  apis: { ...API_LIST_SCHEMA, type: ["array", "null"] },
   values: {
     type: "object",
     description:
@@ -591,11 +613,30 @@ export const TOOLS: Tool[] = [
     name: "get_capabilities",
     title: "What this namespace can have",
     description:
-      "What Cirrus can give applications here, which differs between installs and namespaces: Postgres, RabbitMQ and buckets, each available or not and why; the storage types for volumes; whether applications can have public hostnames; whether network policies limit what they can reach; and the services they can connect to. Read it before creating an application.",
-    inputSchema: { type: "object", properties: {} },
+      "What Cirrus can give applications here, which differs between installs and namespaces: Postgres, RabbitMQ and buckets, each available or not and why; the storage types for volumes; whether applications can have public hostnames; whether network policies limit what they can reach; and the services they can connect to, with the APIs each speaks. Read it before creating an application.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        apis: {
+          type: "array",
+          items: { type: "string" },
+          description: `Only the services that speak every one of these APIs, such as ["openai.chat-completions"] for an application with an OpenAI client. Known: ${KNOWN_APIS.map((api) => api.name).join(", ")}.`,
+        },
+      },
+    },
     annotations: { readOnlyHint: true, openWorldHint: false },
-    run: async (context) => {
-      const capabilities = await readCapabilities(context.kube, context.namespace);
+    run: async (context, args) => {
+      const wanted = Array.isArray(args.apis)
+        ? args.apis.filter((each): each is string => typeof each === "string")
+        : [];
+      const read = await readCapabilities(context.kube, context.namespace);
+      const capabilities =
+        read === undefined || wanted.length === 0
+          ? read
+          : {
+              ...read,
+              offerings: read.offerings.filter((offering) => speaksAll(offering.apis ?? [], wanted)),
+            };
       if (capabilities === undefined) {
         return answer({
           namespace: context.namespace,

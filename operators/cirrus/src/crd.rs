@@ -407,6 +407,9 @@ pub struct OfferSpec {
     /// An HTTP path prefix for its URL, such as /api.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The well-known APIs it speaks, as the ServiceOffering's apis.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apis: Vec<crate::offerings::ApiSpec>,
     /// Other namespaces whose applications may connect.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub share_with: Vec<String>,

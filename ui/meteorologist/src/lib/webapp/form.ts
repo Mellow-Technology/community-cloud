@@ -21,6 +21,7 @@
 import { secretsSet } from "../environment";
 import type { GitLabConnection } from "../gitlab/connections";
 import type { EnvVar, ResourceRequirements } from "../kube/types";
+import { apiProblem, tidyApis, type ApiSpec } from "../offerings/apis";
 import { parseQuantity } from "../quantity";
 import {
   API_VERSION,
@@ -119,6 +120,8 @@ export interface WebApplicationForm {
   offerDescription: string;
   offerProtocol: string;
   offerPath: string;
+  // The well-known APIs it speaks
+  offerApis: ApiSpec[];
   offerShareWith: string;
 
   migrations: boolean;
@@ -184,6 +187,7 @@ export function emptyForm(namespace = ""): WebApplicationForm {
     offerDescription: "",
     offerProtocol: "http",
     offerPath: "",
+    offerApis: [],
     offerShareWith: "",
     migrations: false,
     migrationCommand: "",
@@ -304,6 +308,7 @@ export function toForm(app: WebApplication, storedSecrets?: string[]): WebApplic
     offerDescription: spec.offers?.description ?? "",
     offerProtocol: spec.offers?.protocol ?? "http",
     offerPath: spec.offers?.path ?? "",
+    offerApis: spec.offers?.apis ?? [],
     offerShareWith: (spec.offers?.shareWith ?? []).join(", "),
     migrations: spec.migrations !== undefined,
     migrationCommand: (spec.migrations?.command ?? []).join("\n"),
@@ -530,6 +535,8 @@ export function fromForm(form: WebApplicationForm, base?: WebApplication): WebAp
     setOrDelete(offers, "description", nonEmpty(form.offerDescription));
     setOrDelete(offers, "protocol", form.offerProtocol === "http" ? undefined : nonEmpty(form.offerProtocol));
     setOrDelete(offers, "path", nonEmpty(form.offerPath));
+    const apis = tidyApis(form.offerApis);
+    setOrDelete(offers, "apis", apis.length > 0 ? apis : undefined);
     const shareWith = splitList(form.offerShareWith);
     setOrDelete(offers, "shareWith", shareWith.length > 0 ? shareWith : undefined);
     spec.offers = offers;
@@ -683,6 +690,10 @@ export function validateForm(form: WebApplicationForm): Partial<Record<keyof Web
     const badNamespace = splitList(form.offerShareWith).find((each) => !NAMESPACE_NAME.test(each));
     if (badNamespace !== undefined) {
       errors.offerShareWith = `${badNamespace} isn't a namespace's name.`;
+    }
+    const badApi = tidyApis(form.offerApis).map(apiProblem).find(Boolean);
+    if (badApi !== undefined) {
+      errors.offerApis = badApi;
     }
     if (form.offerPath.trim() !== "" && !form.offerPath.trim().startsWith("/")) {
       errors.offerPath = "A path, starting with /.";

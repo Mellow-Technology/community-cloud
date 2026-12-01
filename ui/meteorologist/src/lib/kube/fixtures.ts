@@ -999,6 +999,18 @@ function seed(): FixtureStore {
         port: 6379,
         consumers: [{ namespace: "team-shop", name: "shop", allowed: true }],
       }),
+      fixtureOffering("cc-office", "models", {
+        spec: {
+          title: "Local models",
+          description: "Language models on the cluster's GPU, behind one OpenAI-compatible API. GET /models lists them.",
+          protocol: "http",
+          service: { name: "models" },
+          path: "/v1",
+          apis: [{ name: "openai.chat-completions" }, { name: "openai.embeddings" }, { name: "rerank" }],
+          shareWith: ["team-shop"],
+        },
+        port: 80,
+      }),
       fixtureOffering("cc-office", "mariadb", {
         spec: {
           title: "Shared MariaDB",
@@ -1116,6 +1128,14 @@ function capabilitiesFor(
     offerings: [
       { name: "plane", namespace: "cc-office", title: "Plane API", protocol: "http", ready: true },
       { name: "cache", namespace: "cc-office", title: "Shared Redis", protocol: "redis", ready: true },
+      {
+        name: "models",
+        namespace: "cc-office",
+        title: "Local models",
+        protocol: "http",
+        apis: ["openai.chat-completions", "openai.embeddings", "rerank"],
+        ready: true,
+      },
     ],
     shared,
     gpus: [

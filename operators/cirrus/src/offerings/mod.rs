@@ -16,9 +16,17 @@
 //! read Secrets in its own, so a connection from elsewhere gets the
 //! address and not the keys to it.
 //!
+//! An offering can also say which well-known APIs it speaks over its
+//! protocol, in `apis`: S3, OpenAI's chat completions, and so on, so
+//! whatever's choosing what to connect to can find one that suits by
+//! what it does rather than by its name. They're names, not checked
+//! against anything: [`KNOWN_APIS`] are the ones Cirrus and Meteorologist
+//! describe, and anything else is taken as given, with a `schema` URL
+//! for one of its own. A connection gets them as <NAME>_APIS.
+//!
 //! Each offering also gets a binding Secret, `<name>-binding`, with
 //! the Service Binding Specification's well-known entries (type,
-//! provider, host, port, uri, and whatever's in `secret`), named in
+//! provider, host, port, uri, apis, and whatever's in `secret`), named in
 //! `status.binding` as the specification's "provisioned service" does.
 //! Cirrus reads credentials from it for its own consumers, and any
 //! implementation of that specification could bind to it too.
@@ -65,6 +73,12 @@ pub struct ServiceOfferingSpec {
     /// The Service in this namespace that serves it.
     pub service: ServiceTarget,
 
+    /// The well-known APIs it speaks, over its protocol and at its URL,
+    /// so it can be chosen by what it does: s3,
+    /// openai.chat-completions, openai.embeddings and so on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apis: Vec<ApiSpec>,
+
     /// Added to the URL: an HTTP path prefix, a Postgres database
     /// ("/shop"), an AMQP vhost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -96,6 +110,59 @@ pub struct ServiceTarget {
     /// the one named http.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<String>,
+}
+
+/// An API an offering speaks.
+#[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiSpec {
+    /// Its name: one of the well-known ones (s3, openai.chat-completions,
+    /// openai.embeddings, openai.responses, rerank, openapi, mcp), or
+    /// one of its own, such as example.inventory. Lower case, with
+    /// dots between the parts.
+    #[schemars(
+        length(min = 1, max = 63),
+        regex(pattern = r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$")
+    )]
+    pub name: String,
+    /// Where it's described, for one that isn't well known: an OpenAPI
+    /// document or a JSON Schema, by URL. Only passed on; Cirrus never
+    /// fetches it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+}
+
+/// The APIs Cirrus and Meteorologist know by name, and what each is.
+/// An offering may name others; these are the ones worth matching on.
+/// Meteorologist's list (ui/meteorologist/src/lib/offerings/apis.ts)
+/// changes with it.
+pub const KNOWN_APIS: [(&str, &str); 7] = [
+    ("s3", "Amazon S3's object storage API, path-style"),
+    (
+        "openai.chat-completions",
+        "OpenAI's chat completions, POST /chat/completions",
+    ),
+    ("openai.responses", "OpenAI's responses, POST /responses"),
+    ("openai.embeddings", "OpenAI's embeddings, POST /embeddings"),
+    (
+        "rerank",
+        "Reranking documents by relevance to a query, POST /rerank, as Jina and Cohere have it",
+    ),
+    ("openapi", "An HTTP API described by an OpenAPI document, at schema"),
+    ("mcp", "A Model Context Protocol server, over streamable HTTP"),
+];
+
+/// The APIs' names, as the binding and <NAME>_APIS have them: comma
+/// separated, in the order given, each once.
+pub fn api_names(apis: &[ApiSpec]) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for api in apis {
+        let name = api.name.trim();
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.join(",")
 }
 
 /// What kind of service an offering is.
@@ -228,7 +295,7 @@ pub fn env_prefix(name: &str) -> String {
 
 // The binding entries Cirrus writes itself, which a key of the same
 // name in `secret` or `values` can't replace
-pub const RESERVED_ENTRIES: [&str; 5] = ["type", "provider", "host", "port", "uri"];
+pub const RESERVED_ENTRIES: [&str; 6] = ["type", "provider", "host", "port", "uri", "apis"];
 
 #[cfg(test)]
 mod tests {
@@ -264,6 +331,35 @@ mod tests {
         assert_eq!(env_prefix("search"), "SEARCH");
         assert_eq!(env_prefix("product-search.v2"), "PRODUCT_SEARCH_V2");
         assert_eq!(env_prefix("3d"), "_3D");
+    }
+
+    #[test]
+    fn api_names_are_comma_separated_once_each() {
+        let api = |name: &str| ApiSpec {
+            name: name.into(),
+            schema: None,
+        };
+        assert_eq!(api_names(&[]), "");
+        assert_eq!(
+            api_names(&[
+                api("openai.chat-completions"),
+                api("rerank"),
+                api("openai.chat-completions")
+            ]),
+            "openai.chat-completions,rerank"
+        );
+    }
+
+    #[test]
+    fn apis_are_read_with_or_without_a_schema() {
+        let spec: ServiceOfferingSpec = serde_json::from_value(serde_json::json!({
+            "title": "Inventory",
+            "service": {"name": "inventory"},
+            "apis": [{"name": "s3"}, {"name": "example.inventory", "schema": "https://example.com/openapi.json"}],
+        }))
+        .unwrap();
+        assert_eq!(spec.apis.len(), 2);
+        assert_eq!(spec.apis[1].schema.as_deref(), Some("https://example.com/openapi.json"));
     }
 
     #[test]

@@ -12,6 +12,7 @@
  * The Kubernetes types it borrows are in ../kube/types.ts.
  */
 import type { Condition, EnvVar, ObjectMeta, ResourceRequirements } from "../kube/types";
+import type { ApiSpec } from "../offerings/apis";
 
 // The API group and version Cirrus serves
 export const GROUP = "community-cloud.technology";
@@ -70,6 +71,8 @@ export interface OfferSpec {
   description?: string;
   protocol?: string;
   path?: string;
+  // The well-known APIs it speaks, as a ServiceOffering's apis
+  apis?: ApiSpec[];
   shareWith?: string[];
 }
 

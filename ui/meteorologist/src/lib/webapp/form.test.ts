@@ -384,7 +384,34 @@ describe("connections and offers", () => {
     expect(fromForm(form({ ...toForm(offered), offers: false }), offered).spec.offers).toBeUndefined();
   });
 
+  test("the APIs it speaks are written by name, keeping any schema they had", () => {
+    const offered = fromForm(
+      form({
+        offers: true,
+        offerApis: [
+          { name: " openapi", schema: "https://shop.example/openapi.json" },
+          { name: "mcp", schema: " " },
+        ],
+      }),
+    );
+    expect(offered.spec.offers).toEqual({
+      apis: [{ name: "openapi", schema: "https://shop.example/openapi.json" }, { name: "mcp" }],
+    });
+    const changed = fromForm(form({ ...toForm(offered), offerApis: toForm(offered).offerApis.slice(0, 1) }), offered);
+    expect(changed.spec.offers?.apis).toEqual([{ name: "openapi", schema: "https://shop.example/openapi.json" }]);
+    expect(fromForm(form({ ...toForm(offered), offerApis: [] }), offered).spec.offers?.apis).toBeUndefined();
+  });
+
   test("are checked", () => {
+    expect(validateForm(form({ offers: true, offerApis: [{ name: "OpenAI" }] })).offerApis).toBeDefined();
+    expect(
+      validateForm(form({ offers: true, offerApis: [{ name: "x", schema: "openapi.json" }] })).offerApis,
+    ).toBeDefined();
+    expect(
+      validateForm(
+        form({ offers: true, offerApis: [{ name: "example.inventory", schema: "https://example.com/s.json" }] }),
+      ).offerApis,
+    ).toBeUndefined();
     expect(validateForm(form({ offers: true, offerShareWith: "Web" })).offerShareWith).toBeDefined();
     expect(validateForm(form({ offers: true, offerPath: "api" })).offerPath).toBeDefined();
     expect(

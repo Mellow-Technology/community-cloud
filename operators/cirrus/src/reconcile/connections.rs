@@ -3,7 +3,8 @@
 //! variables, and the offering an application makes of itself.
 //!
 //! Each connection gives <NAME>_HOST, <NAME>_PORT, <NAME>_URL and
-//! <NAME>_TYPE, then <NAME>_<KEY> for each of the offering's values;
+//! <NAME>_TYPE, <NAME>_APIS when it names the APIs it speaks (comma
+//! separated), then <NAME>_<KEY> for each of the offering's values;
 //! and, from an offering in the same namespace, <NAME>_<KEY> for each
 //! key of its Secret, read from the binding Secret Cirrus keeps beside
 //! it. A pod can't read a Secret in another namespace, so a connection
@@ -24,7 +25,7 @@ use super::{Context, Outcome, Provided};
 use crate::crd::{ConnectionSpec, WebApplication, labels};
 use crate::error::{Error, Result};
 use crate::offerings::{
-    RESERVED_ENTRIES, ServiceOffering, ServiceOfferingSpec, ServiceTarget, env_prefix, may_connect,
+    RESERVED_ENTRIES, ServiceOffering, ServiceOfferingSpec, ServiceTarget, api_names, env_prefix, may_connect,
 };
 use crate::resources;
 
@@ -79,6 +80,10 @@ pub fn env_for(
         plain(format!("{prefix}_URL"), uri),
         plain(format!("{prefix}_TYPE"), offering.spec.protocol.name().to_string()),
     ];
+    let apis = api_names(&offering.spec.apis);
+    if !apis.is_empty() {
+        env.push(plain(format!("{prefix}_APIS"), apis));
+    }
     for (key, value) in &offering.spec.values {
         if !RESERVED_ENTRIES.contains(&key.as_str()) {
             env.push(plain(format!("{prefix}_{}", env_prefix(key)), value.clone()));
@@ -184,6 +189,7 @@ pub fn own_offering(app: &WebApplication) -> Option<ServiceOffering> {
                 port: Some("http".to_string()),
             },
             path: offer.path.clone(),
+            apis: offer.apis.clone(),
             share_with: offer.share_with.clone(),
             ..Default::default()
         },
@@ -300,6 +306,28 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_says_which_apis_the_offering_speaks() {
+        let mut speaks = offering("catalogue", true);
+        speaks.spec.apis = vec![
+            crate::offerings::ApiSpec {
+                name: "openai.chat-completions".into(),
+                schema: None,
+            },
+            crate::offerings::ApiSpec {
+                name: "openai.embeddings".into(),
+                schema: None,
+            },
+        ];
+        let env = env_for("shop", &connection(None), &speaks, &[]).unwrap();
+        let apis = env.iter().find(|var| var.name == "SEARCH_APIS").unwrap();
+        assert_eq!(apis.value.as_deref(), Some("openai.chat-completions,openai.embeddings"));
+
+        // None named, no variable
+        let env = env_for("shop", &connection(None), &offering("catalogue", true), &[]).unwrap();
+        assert!(!names(&env).contains(&"SEARCH_APIS"));
+    }
+
+    #[test]
     fn credentials_go_only_to_the_same_namespace_and_by_reference() {
         let keys = vec!["password".to_string()];
         let elsewhere = env_for("shop", &connection(None), &offering("catalogue", true), &keys).unwrap();
@@ -337,6 +365,10 @@ mod tests {
         app.spec.offers = Some(OfferSpec {
             description: "The shop's API".into(),
             path: Some("/api".into()),
+            apis: vec![crate::offerings::ApiSpec {
+                name: "openapi".into(),
+                schema: Some("https://shop.example/openapi.json".into()),
+            }],
             share_with: vec!["web".into()],
             ..Default::default()
         });
@@ -349,5 +381,6 @@ mod tests {
         assert_eq!(offering.spec.service.port.as_deref(), Some("http"));
         assert_eq!(offering.spec.path.as_deref(), Some("/api"));
         assert_eq!(offering.spec.share_with, vec!["web".to_string()]);
+        assert_eq!(offering.spec.apis[0].name, "openapi");
     }
 }
