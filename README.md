@@ -1,4 +1,4 @@
-![Community Cloud](https://community-cloud.technology/cloud-logo-color.png)
+![Community Cloud](https://community-cloud.technology/banner@2x.png)
 
 # Community Cloud
 
