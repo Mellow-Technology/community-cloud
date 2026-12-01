@@ -17,9 +17,14 @@
 # so they're never in its way and all three stay loaded.
 #
 # The sizes are worked out from the files and the models' shapes, not
-# measured: none of it has run on an 8 GB card yet. llama.cpp's --fit,
-# on by default, shrinks the context rather than fail where they're
-# out.
+# measured: none of it has run on an 8 GB card yet. Each context is
+# set (--ctx-size) and its cache set aside as the model loads, split
+# evenly between its conversations (--parallel); a conversation longer
+# than its share is refused rather than trimmed. Nothing shrinks it to
+# fit: llama.cpp's --fit only adjusts what isn't set, and the context
+# is. Where a model takes more than its capacity below says, it can
+# fail to load for want of memory: correct the figure from the cache
+# size llama-server logs as it loads.
 apiVersion: v1
 kind: ConfigMap
 metadata:
