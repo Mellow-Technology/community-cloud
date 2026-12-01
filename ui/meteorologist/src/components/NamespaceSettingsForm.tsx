@@ -31,6 +31,7 @@ import {
 } from "@/lib/namespace/settings";
 import { POSTGRES_CLUSTER, POSTGRES_STORAGE, postgresStorageProblem } from "@/lib/postgres";
 import { REGIONS, regionName, sortRegions } from "@/lib/regions";
+import { FormFooter } from "@/components/FormFooter";
 import styles from "./WebApplicationForm.module.scss";
 
 export interface NamespaceSettingsFormProps {
@@ -295,28 +296,20 @@ export function NamespaceSettingsForm({ initial, existing, regions }: NamespaceS
     >
       <Steps steps={steps} level={2} />
 
-      <div className={styles.footer}>
-        {attempted && Object.keys(errors).length > 0 && (
-          <Alert tone="danger" title="Some fields need another look" role="alert">
-            {Object.values(errors)[0]}
-          </Alert>
-        )}
-        {result && (
-          <Alert tone={result.ok ? "success" : "danger"} title={result.ok ? undefined : "Not saved"} role="status">
+      <FormFooter
+        problems={errors}
+        attempted={attempted}
+        error={result?.ok === false ? result.message : undefined}
+        submitLabel={creating ? "Create namespace" : "Save settings"}
+        saving={saving}
+        cancelHref={creating ? "/namespaces" : undefined}
+      >
+        {result?.ok && (
+          <Alert tone="success" role="status">
             {result.message}
           </Alert>
         )}
-        <div className={styles.buttons}>
-          <Button type="submit" loading={saving}>
-            {creating ? "Create namespace" : "Save settings"}
-          </Button>
-          {creating && (
-            <Button variant="ghost" href="/namespaces">
-              Cancel
-            </Button>
-          )}
-        </div>
-      </div>
+      </FormFooter>
     </form>
   );
 }

@@ -1,0 +1,70 @@
+"use client";
+
+/**
+ * @file
+ * Tabs that are addresses: each tab is a link of its own, and choosing
+ * one goes there, so a tab can be linked to, survives a reload, and
+ * back and forward step through them like any other page. The page
+ * renders only the tab it's on, as its children. A namespace's page,
+ * Storage and a user's page all have their tabs this way.
+ *
+ * The tab chosen shows as chosen straight away; its content follows
+ * when the page for it arrives.
+ */
+import { useRouter } from "next/navigation";
+import { useState, useTransition, type ReactNode } from "react";
+import { Tabs } from "gui-mellow/Tabs";
+
+import styles from "./RouteTabs.module.scss";
+
+export interface RouteTab<T extends string> {
+  value: T;
+  label: string;
+  href: string;
+}
+
+/**
+ * @param props
+ * @param props.label names the tab list, for assistive technology
+ * @param props.tabs each tab, and where it is
+ * @param props.selected the tab this page is
+ * @param props.children its content
+ * @returns
+ */
+export function RouteTabs<T extends string>({
+  label,
+  tabs,
+  selected,
+  children,
+}: {
+  label: string;
+  tabs: Array<RouteTab<T>>;
+  selected: T;
+  children: ReactNode;
+}) {
+  const router = useRouter();
+  // The tab being gone to, shown as chosen until its page arrives;
+  // otherwise, and after back or forward, the page's own
+  const [going, setGoing] = useState<T>();
+  const [pending, startGoing] = useTransition();
+  const chosen = pending && going !== undefined ? going : selected;
+
+  return (
+    <Tabs<T>
+      label={label}
+      value={chosen}
+      onChange={(tab) => {
+        const to = tabs.find((each) => each.value === tab);
+        if (to === undefined || tab === chosen) return;
+        setGoing(tab);
+        startGoing(() => router.push(to.href, { scroll: false }));
+      }}
+      tabs={tabs.map((tab) => ({
+        value: tab.value,
+        label: tab.label,
+        content:
+          tab.value === selected && tab.value === chosen ? <div className={styles.content}>{children}</div> : null,
+      }))}
+    />
+  );
+}

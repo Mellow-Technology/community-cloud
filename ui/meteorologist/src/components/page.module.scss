@@ -77,6 +77,14 @@
 }
 
 // A sentence after a badge, explaining it
+// A quiet line under a table or list: what's left out, and how to
+// show it
+.note {
+  margin-block-start: var(--gm-space-3);
+  color: var(--gm-color-text-muted);
+  font-size: var(--gm-text-sm);
+}
+
 .detail {
   display: block;
   margin-block-start: var(--gm-space-1);
@@ -87,12 +95,6 @@
 // The cluster's state, above its figures
 .clusterStatus {
   margin: 0 0 var(--gm-space-4);
-}
-
-// An account's name, above what signs it in
-.login {
-  display: block;
-  margin-block-end: var(--gm-space-2);
 }
 
 .live {

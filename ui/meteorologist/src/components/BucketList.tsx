@@ -9,6 +9,7 @@ import { Meter, Stat } from "gui-mellow/Stat";
 import { Table } from "gui-mellow/Table";
 import { TagList } from "gui-mellow/Tag";
 
+import { ManagedBy } from "@/components/ManagedBy";
 import { ErrorNotice } from "@/components/ErrorNotice";
 import { HealthBadge } from "@/components/HealthBadge";
 import styles from "@/components/page.module.scss";
@@ -138,17 +139,7 @@ export async function BucketList({
                 ...(bucket.spec.anonymousRead ? ["anyone, to read"] : []),
               ]}
             />,
-            manager === undefined ? (
-              ""
-            ) : manager.href ? (
-              <Link key="manager" href={manager.href}>
-                {manager.name}
-              </Link>
-            ) : manager.kind === "installer" ? (
-              "The installer"
-            ) : (
-              (manager.name ?? "")
-            ),
+            <ManagedBy key="manager" manager={manager} />,
           ];
         })}
       />

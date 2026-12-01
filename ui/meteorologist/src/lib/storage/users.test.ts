@@ -52,10 +52,10 @@ test("tabs keep the namespace being shown", () => {
 
 describe("a bucket's access options", () => {
   const users = [
-    { user: "team-shop-api", namespace: "team-shop" },
-    { user: "methods", namespace: "cc-office", displayName: "Methods" },
-    { user: "anvAdmin", namespace: "seaweedfs", disabled: true },
-    { user: "authentik", namespace: "cc-office" },
+    { user: "team-shop-api", resource: "team-shop-api", namespace: "team-shop" },
+    { user: "methods", resource: "methods", namespace: "cc-office", displayName: "Methods" },
+    { user: "anvAdmin", resource: "anvadmin", namespace: "seaweedfs", disabled: true },
+    { user: "authentik", resource: "authentik", namespace: "cc-office" },
   ];
 
   test("start with the bucket's own namespace, and say where each user is", () => {

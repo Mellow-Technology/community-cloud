@@ -6,18 +6,22 @@
  * Made from the records the installer leaves of each package it
  * installs (see src/lib/office.ts), so it lists what was installed,
  * not what happens to be running. A password is never part of the
- * page; AdminCredential reads it on request, as whoever asks.
+ * page; AdminCredential reads it on request, as whoever asks. Signing
+ * in as an administrator is set out step by step, under each card's
+ * details, since it's done rarely and has to be got right.
  */
 import type { Metadata } from "next";
 import { Card } from "gui-mellow/Card";
 import { Grid } from "gui-mellow/Grid";
 
 import { AdminCredential } from "@/components/AdminCredential";
+import { CopyableCode } from "@/components/CopyableCode";
 import { DetailList } from "@/components/DetailList";
 import { ErrorNotice } from "@/components/ErrorNotice";
 import { HealthBadge } from "@/components/HealthBadge";
 import { PageHeader } from "@/components/PageHeader";
-import styles from "@/components/page.module.scss";
+import pageStyles from "@/components/page.module.scss";
+import styles from "./office.module.scss";
 import { getKube } from "@/lib/kube";
 import { isForbidden, settle } from "@/lib/kube/client";
 import {
@@ -32,22 +36,47 @@ import {
 export const metadata: Metadata = { title: "Office" };
 
 /**
- * How an administrator gets in.
+ * How an administrator gets in, step by step: where to go, the name to
+ * sign in with, and the password, shown on request. One that's made
+ * some other way, such as the first to sign up, is said in words.
  *
  * @param props
  * @param props.record
  * @returns
  */
 function Administrator({ record }: { record: OfficeRecord }) {
-  const { admin } = record.app;
-  if (admin === undefined || "how" in admin) {
-    return <>{admin?.how}</>;
+  const { admin, url, signIn } = record.app;
+  if (admin === undefined) return null;
+  if ("how" in admin) {
+    return <p className={styles.adminHow}>{admin.how}</p>;
   }
+  const credential = admin.login !== undefined ? "password" : "token";
   return (
-    <>
-      {admin.login !== undefined && <span className={`${styles.mono} ${styles.login}`}>{admin.login}</span>}
-      <AdminCredential packageName={record.name} label={admin.login !== undefined ? "password" : "token"} />
-    </>
+    <ol className={styles.steps}>
+      <li>
+        Open{" "}
+        <a href={url} target="_blank" rel="noreferrer">
+          {url.replace(/^https?:\/\//, "").replace(/\/$/, "")}
+        </a>
+        {signIn === "gate"
+          ? ", getting past the gate in front of it by signing in through Authentik"
+          : signIn === "authentik" && admin.login !== undefined
+            ? ", and choose to sign in with its own account rather than through Authentik"
+            : ""}
+        .
+      </li>
+      {admin.login !== undefined && (
+        <li>
+          Sign in as <CopyableCode text={admin.login} />.
+        </li>
+      )}
+      <li>
+        {admin.login !== undefined ? "With the password:" : "With this token:"}
+        <div className={styles.stepValue}>
+          <AdminCredential packageName={record.name} label={credential} />
+        </div>
+      </li>
+    </ol>
   );
 }
 
@@ -81,20 +110,23 @@ export default async function OfficePage() {
 
       {!records.ok ? (
         isForbidden(records.error) ? (
-          <p className={styles.empty}>
+          <p className={pageStyles.empty}>
             What&apos;s installed is recorded in the {RECORD_NAMESPACE} namespace, which only cluster admins can read.
           </p>
         ) : (
           <ErrorNotice error={records.error} title="Couldn't read what's installed" />
         )
       ) : apps.length === 0 ? (
-        <p className={styles.empty}>
+        <p className={pageStyles.empty}>
           No office applications are on record. Each one&apos;s install records it; for a cluster installed before that,
           run{" "}
-          <code className={styles.mono}>community-cloud run-bundle package-records &lt;server&gt; cc.config.json</code>.
+          <code className={pageStyles.mono}>
+            community-cloud run-bundle package-records &lt;server&gt; cc.config.json
+          </code>
+          .
         </p>
       ) : (
-        <Grid min="320px" gap={4}>
+        <Grid min="400px" gap={4}>
           {apps.map((record) => {
             const health = healthOf(record);
             return (
@@ -111,7 +143,6 @@ export default async function OfficePage() {
                     },
                     { label: "Health", value: health && <HealthBadge health={health} showMessage /> },
                     { label: "Sign in", value: SIGN_IN_LABELS[record.app.signIn] },
-                    { label: "Administrator", value: record.app.admin && <Administrator record={record} /> },
                     { label: "Note", value: record.app.note },
                     { label: "Version", value: record.chartVersion },
                     {
@@ -121,6 +152,12 @@ export default async function OfficePage() {
                     },
                   ]}
                 />
+                {record.app.admin && (
+                  <section className={styles.admin}>
+                    <h3 className={styles.adminHeading}>Signing in as its administrator</h3>
+                    <Administrator record={record} />
+                  </section>
+                )}
               </Card>
             );
           })}

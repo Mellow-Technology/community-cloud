@@ -463,7 +463,11 @@ function seed(): FixtureStore {
       "placement.community-cloud.technology/affinity": "required",
     }),
     namespace("sandbox"),
+    // The cluster's own, which lists leave out
     namespace("kube-system"),
+    namespace("cert-manager"),
+    namespace("cnpg-system"),
+    namespace("seaweedfs"),
   ];
 
   const condition = (type: string, ok: boolean, reason: string, message = "") => ({

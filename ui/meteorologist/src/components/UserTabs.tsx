@@ -1,14 +1,10 @@
-"use client";
-
 /**
  * @file
- * A user's page's tabs. Each is a route of its own, so choosing one
- * goes there; the one shown is the page's own content.
+ * A user's page's tabs, each a route of its own (RouteTabs).
  */
-import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
-import { Tabs } from "gui-mellow/Tabs";
 
+import { RouteTabs } from "@/components/RouteTabs";
 import { USER_TABS, USER_TAB_LABELS, userTabHref, type UserTab } from "@/lib/storage/userTabs";
 
 /**
@@ -30,21 +26,17 @@ export function UserTabs({
   selected: UserTab;
   children: ReactNode;
 }) {
-  const router = useRouter();
   return (
-    <Tabs<UserTab>
+    <RouteTabs
       label="User"
-      value={selected}
-      onChange={(tab) => {
-        if (tab !== selected) {
-          router.push(userTabHref(namespace, name, tab));
-        }
-      }}
+      selected={selected}
       tabs={USER_TABS.map((tab) => ({
         value: tab,
         label: USER_TAB_LABELS[tab],
-        content: tab === selected ? children : null,
+        href: userTabHref(namespace, name, tab),
       }))}
-    />
+    >
+      {children}
+    </RouteTabs>
   );
 }

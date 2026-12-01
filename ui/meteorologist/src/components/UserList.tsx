@@ -9,6 +9,7 @@ import { Stat } from "gui-mellow/Stat";
 import { StatusDot } from "gui-mellow/StatusDot";
 import { Table } from "gui-mellow/Table";
 
+import { ManagedBy } from "@/components/ManagedBy";
 import { ErrorNotice } from "@/components/ErrorNotice";
 import { HealthBadge } from "@/components/HealthBadge";
 import styles from "@/components/page.module.scss";
@@ -24,9 +25,18 @@ import { secretLabel } from "@/lib/storage/types";
  * @param props
  * @param props.namespace only this namespace's users, read in one
  * @param props.namespaces otherwise, every namespace to read across
+ * @param props.canCreate whether to offer adding one when there are none
  * @returns
  */
-export async function UserList({ namespace, namespaces = [] }: { namespace?: string; namespaces?: Namespace[] }) {
+export async function UserList({
+  namespace,
+  namespaces = [],
+  canCreate = false,
+}: {
+  namespace?: string;
+  namespaces?: Namespace[];
+  canCreate?: boolean;
+}) {
   const kube = await getKube();
   const across = <T,>(read: (namespace?: string) => Promise<T[]>) =>
     settle(() => (namespace ? read(namespace) : acrossNamespaces(namespaces, read)));
@@ -42,7 +52,17 @@ export async function UserList({ namespace, namespaces = [] }: { namespace?: str
     return <ErrorNotice error={identities.error} title="Couldn't list users" />;
   }
   if (identities.value.length === 0) {
-    return <p className={styles.empty}>No users {namespace ? `in ${namespace}` : "yet"}.</p>;
+    const newHref = namespace ? `/storage/users/new?namespace=${encodeURIComponent(namespace)}` : "/storage/users/new";
+    return (
+      <p className={styles.empty}>
+        No users {namespace ? `in ${namespace}` : "yet"}.{" "}
+        {canCreate && (
+          <>
+            <Link href={newHref}>Create one</Link>.
+          </>
+        )}
+      </p>
+    );
   }
 
   const users = identities.value.toSorted(
@@ -123,17 +143,7 @@ export async function UserList({ namespace, namespaces = [] }: { namespace?: str
                 ))}
               </span>
             ),
-            manager === undefined ? (
-              ""
-            ) : manager.href ? (
-              <Link key="manager" href={manager.href}>
-                {manager.name}
-              </Link>
-            ) : manager.kind === "installer" ? (
-              "The installer"
-            ) : (
-              (manager.name ?? "")
-            ),
+            <ManagedBy key="manager" manager={manager} />,
           ];
         })}
       />

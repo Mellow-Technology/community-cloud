@@ -4,17 +4,17 @@
  * what it asked for.
  */
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Disclosure } from "gui-mellow/Accordion";
 import { Alert } from "gui-mellow/Alert";
 import { Card } from "gui-mellow/Card";
 import { CodeBlock } from "gui-mellow/CodeBlock";
 import { Grid } from "gui-mellow/Grid";
-import { StatusDot } from "gui-mellow/StatusDot";
-import { Table } from "gui-mellow/Table";
 import { TagList } from "gui-mellow/Tag";
 import { stringify } from "yaml";
 
+import { ConditionsTable } from "@/components/ConditionsTable";
 import { AppActions } from "@/components/AppActions";
 import { AppConnections } from "@/components/AppConnections";
 import { DetailList } from "@/components/DetailList";
@@ -38,6 +38,10 @@ import { readCapabilities } from "@/lib/mcp/capabilities";
 import { appHealth } from "@/lib/webapp/health";
 import { portLabel, requestedServices, specImage } from "@/lib/webapp/present";
 import { GROUP, PLURAL, STORAGE_TYPES, type StorageType } from "@/lib/webapp/types";
+import { when } from "@/lib/format";
+import { bucketHref, bucketName } from "@/lib/storage/present";
+import { userTabHref } from "@/lib/storage/userTabs";
+import { identityName } from "@/lib/storage/users";
 
 interface Params {
   namespace: string;
@@ -52,18 +56,6 @@ interface Params {
 export async function generateMetadata({ params }: { params: Promise<Params> }): Promise<Metadata> {
   const { name } = await params;
   return { title: decodeURIComponent(name) };
-}
-
-/**
- * A timestamp, readably, or nothing.
- *
- * @param iso
- * @returns
- */
-function when(iso: string | undefined): string | undefined {
-  return iso
-    ? new Date(iso).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }) + " UTC"
-    : undefined;
 }
 
 /**
@@ -90,7 +82,7 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
   const kube = await getKube();
   const allowed = (verb: string) =>
     kube.canI({ verb, resource: PLURAL, group: GROUP, namespace: decodeURIComponent(namespace) }).catch(() => false);
-  const [found, certificates, builds, canEdit, canDelete, capabilities] = await Promise.all([
+  const [found, certificates, builds, canEdit, canDelete, capabilities, buckets, identities] = await Promise.all([
     settle(() => kube.getWebApplication(decodeURIComponent(namespace), decodeURIComponent(name))),
     settle(() => kube.listCertificates(decodeURIComponent(namespace))),
     settle(() => kube.getConfigMap(decodeURIComponent(namespace), BUILDS_CONFIG_MAP)),
@@ -98,6 +90,10 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
     allowed("delete"),
     // Cirrus's report, for how many GPUs there are and how many are held
     settle(() => readCapabilities(kube, decodeURIComponent(namespace))),
+    // The bucket and S3 user Cirrus made for it, to link; refused or
+    // missing, they're just not linked
+    settle(() => kube.listBuckets(decodeURIComponent(namespace))),
+    settle(() => kube.listS3Identities(decodeURIComponent(namespace))),
   ]);
 
   if (!found.ok) {
@@ -122,6 +118,12 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
   const buildSettings = builds.ok ? buildSettingsFrom(builds.value) : undefined;
   const appNamespace = app.metadata.namespace ?? decodeURIComponent(namespace);
   const gpu = app.spec.gpu;
+  const ownedByApp = (resource: { metadata: { ownerReferences?: Array<{ kind: string; name: string }> } }) =>
+    resource.metadata.ownerReferences?.some(
+      (owner) => owner.kind === "WebApplication" && owner.name === app.metadata.name,
+    );
+  const bucket = buckets.ok ? buckets.value.find(ownedByApp) : undefined;
+  const s3User = identities.ok ? identities.value.find(ownedByApp) : undefined;
   const gpus =
     gpu && capabilities.ok ? capabilities.value?.gpus?.find((each) => each.vendor === gpu.vendor) : undefined;
 
@@ -216,7 +218,31 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
                     </>
                   ),
               },
-              { label: "Bucket quota", value: app.spec.bucket?.quota },
+              {
+                label: "Bucket",
+                value:
+                  app.spec.bucket === undefined ? undefined : (
+                    <>
+                      {bucket ? (
+                        <Link href={bucketHref(bucket)}>
+                          <code>{bucketName(bucket)}</code>
+                        </Link>
+                      ) : (
+                        "Its own, in SeaweedFS"
+                      )}
+                      {app.spec.bucket.quota && `, up to ${app.spec.bucket.quota}`}
+                      {s3User && (
+                        <span className={styles.detail}>
+                          Used as the S3 user{" "}
+                          <Link href={userTabHref(appNamespace, s3User.metadata.name, "edit")}>
+                            <code>{identityName(s3User)}</code>
+                          </Link>
+                          .
+                        </span>
+                      )}
+                    </>
+                  ),
+              },
               {
                 label: "GPU",
                 value: gpu && (
@@ -317,28 +343,7 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
 
       <AppConnections app={app} kube={kube} />
 
-      <section className={styles.section}>
-        <h2 className={styles.heading}>Conditions</h2>
-        {status?.conditions?.length ? (
-          <Table
-            columns={["Condition", "Status", "Reason", "Message", "Since"]}
-            rows={status.conditions.map((condition) => [
-              condition.type,
-              <StatusDot
-                key="status"
-                tone={condition.status === "True" ? "success" : condition.status === "False" ? "danger" : "neutral"}
-              >
-                {condition.status}
-              </StatusDot>,
-              condition.reason ?? "",
-              condition.message ?? "",
-              when(condition.lastTransitionTime) ?? "",
-            ])}
-          />
-        ) : (
-          <p className={styles.empty}>Cirrus hasn&apos;t reported any conditions yet.</p>
-        )}
-      </section>
+      <ConditionsTable conditions={status?.conditions} reporter="Cirrus" />
 
       <section className={styles.section}>
         <Disclosure title="The resource, as stored">

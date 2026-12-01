@@ -81,7 +81,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             actions={
               <>
                 {viewer && <ViewerMenu viewer={viewer} />}
-                <ThemeToggle />
+                {/* Left to the system's setting on a phone, where the header has no room for it */}
+                <span className={styles.theme}>
+                  <ThemeToggle />
+                </span>
               </>
             }
           />

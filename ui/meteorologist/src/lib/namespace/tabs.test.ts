@@ -10,6 +10,7 @@ describe("namespace tabs", () => {
     expect(namespaceTab("nonsense")).toBe("general");
     // Applications has its own address, not a ?tab=
     expect(namespaceTab("applications")).toBe("general");
+    expect(namespaceTab("storage")).toBe("general");
   });
 
   test("lands links to the old Integration tab on Forges", () => {
@@ -19,6 +20,7 @@ describe("namespace tabs", () => {
   test("knows where each tab is", () => {
     expect(namespaceTabHref("team a", "general")).toBe("/namespaces/team%20a");
     expect(namespaceTabHref("team", "applications")).toBe("/namespaces/team/applications");
+    expect(namespaceTabHref("team", "storage")).toBe("/namespaces/team/storage");
     expect(namespaceTabHref("team", "forges")).toBe("/namespaces/team?tab=forges");
   });
 });

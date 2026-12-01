@@ -6,18 +6,18 @@ import type { Metadata } from "next";
 
 import { ErrorNotice } from "@/components/ErrorNotice";
 import { NewUserForm } from "@/components/NewUserForm";
-import { NoNamespaces } from "@/components/NoNamespaces";
+import { CantMakeHere, NoNamespaces } from "@/components/NoNamespaces";
 import { PageHeader } from "@/components/PageHeader";
-import styles from "@/components/page.module.scss";
 import { getKube } from "@/lib/kube";
 import { settle } from "@/lib/kube/client";
 import { namespacesAllowing, reachableNamespaces } from "@/lib/namespace/access";
+import { tenantNamespaces } from "@/lib/namespace/system";
 import { bucketNamespaceChoices } from "@/lib/storage/choices";
 import { storageTabHref } from "@/lib/storage/tabs";
 import { BUCKET_GROUP } from "@/lib/storage/types";
 import { emptyUserForm } from "@/lib/storage/userForm";
 
-export const metadata: Metadata = { title: "Add user" };
+export const metadata: Metadata = { title: "New user" };
 
 /**
  * @param props
@@ -28,7 +28,8 @@ export default async function NewUserPage({ searchParams }: { searchParams: Prom
   const { namespace } = await searchParams;
   const kube = await getKube();
   const namespaces = await settle(() => reachableNamespaces(kube));
-  const reached = namespaces.ok ? namespaces.value : [];
+  // Not the cluster's own: nothing made here belongs in one
+  const reached = tenantNamespaces(namespaces.ok ? namespaces.value : [], namespace);
   // Only where it could be saved, which seeing a namespace doesn't mean
   const creatable = await namespacesAllowing(
     kube,
@@ -45,7 +46,7 @@ export default async function NewUserPage({ searchParams }: { searchParams: Prom
     <>
       <PageHeader
         eyebrow="SeaweedFS"
-        title="Add user"
+        title="New user"
         description="An S3 user, which buckets can give access to, and a key for it to sign in with."
         back={{ href: storageTabHref("users", namespace), label: "Users" }}
       />
@@ -54,10 +55,7 @@ export default async function NewUserPage({ searchParams }: { searchParams: Prom
         reached.length === 0 ? (
           <NoNamespaces />
         ) : (
-          <p className={styles.empty}>
-            You can see {reached.length === 1 ? "a namespace" : "some namespaces"}, but not add users in them. A cluster
-            admin can change that.
-          </p>
+          <CantMakeHere seen={reached.length} action="add users" />
         )
       ) : (
         <NewUserForm initial={emptyUserForm(namespace ?? only ?? "")} namespaces={choices} />

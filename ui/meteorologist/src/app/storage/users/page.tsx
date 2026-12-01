@@ -41,12 +41,12 @@ export default async function StorageUsersPage({ searchParams }: { searchParams:
           <Button
             href={namespace ? `/storage/users/new?namespace=${encodeURIComponent(namespace)}` : "/storage/users/new"}
           >
-            Add user
+            New user
           </Button>
         ) : undefined
       }
     >
-      <UserList namespace={namespace} namespaces={reached} />
+      <UserList namespace={namespace} namespaces={reached} canCreate={creatable.size > 0} />
     </StorageShell>
   );
 }

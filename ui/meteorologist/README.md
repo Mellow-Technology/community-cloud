@@ -27,18 +27,27 @@ know about:
   They're listed once, in `src/lib/capabilities.ts`. Adding a
   capability means adding one entry there.
 
+  The cluster's own namespaces (`kube-*`, `*-system`, `default`,
+  cert-manager, cilium-secrets and Community Cloud's infrastructure,
+  `src/lib/namespace/system.ts`) are left out of the list, the
+  namespace filters and the "new" pages' pickers, since nothing made
+  here belongs in one; `?system=show` lists them, and the
+  `community-cloud.technology/system` label marks another either way.
+
   A namespace can be created from here, and each one has a page in
-  six tabs: General (capabilities, Postgres, usage against its quota
+  seven tabs: General (capabilities, Postgres, usage against its quota
   and settings), Applications (the applications list, for that
-  namespace alone), Environment (values its applications share; see
+  namespace alone), Storage (its buckets and S3 users), Environment (values its applications share; see
   [Environment and secrets](#environment-and-secrets)), DNS, Forges
   (GitLab connections) and Agents
   (tokens for managing its applications over MCP; see
   [Agents and MCP](#agents-and-mcp)). The tab shown
   is in the address, as `?tab=dns` or `?tab=forges`, except
-  Applications, which is its own route,
-  `/namespaces/<name>/applications`. Links to the old `?tab=integration`
-  still land on Forges. The settings are all
+  Applications and Storage, which are routes of their own,
+  `/namespaces/<name>/applications` and `/namespaces/<name>/storage`.
+  Every tab, here, on Storage and on a user's page, is an address of
+  its own (`RouteTabs`), so back and forward step through them. Links
+  to the old `?tab=integration` still land on Forges. The settings are all
   made the way Kubernetes itself does them, so they hold for
   everything in the namespace, not just what Cirrus makes:
   - **Region**: the `placement.community-cloud.technology/region`
@@ -191,7 +200,7 @@ know about:
   - **Users** (`/storage/users`): SeaweedFS's S3 users, from its
     `S3Identity` resources, with the Secret each one's keys are in (from
     its `S3Credentials`, by name only), every bucket that names it and
-    what it may do there, and what looks after it. **Add user** (`/storage/users/new`) makes an S3Identity, with its first key if asked (on by default, since nothing can use a user without one), and then opens the user's Access Keys tab, where the secret key can be seen. S3Identity, S3Credentials and Bucket are all namespaced, but a user's name in SeaweedFS is one list across every namespace, so it's `<namespace>-<name>` unless another is typed, and can't change later. A user's name opens its page, which shows its keys and the buckets it may use above two tabs. **Edit** (`/storage/users/<namespace>/<name>/edit`) changes what can change on an S3Identity: its display name and email, whether it's disabled, and whether deleting it takes the user out of SeaweedFS (its reclaim policy); its name in SeaweedFS can't change once set. **Access Keys** (`…/keys`) lists its key pairs, its `S3Credentials`, with each access key's ID, the Secret it's in and when it was made. The secret key is read from the Secret only when asked, as the person asking, so only those who can read Secrets there see it. It makes new keys, into a Secret named for the user unless another is given, so a key can be replaced without a gap, and deletes old ones, which takes the key out of SeaweedFS unless its reclaim policy is Retain.
+    what it may do there, and what looks after it. **New user** (`/storage/users/new`) makes an S3Identity, with its first key if asked (on by default, since nothing can use a user without one), and then opens the user's Access Keys tab, where the secret key can be seen. S3Identity, S3Credentials and Bucket are all namespaced, but a user's name in SeaweedFS is one list across every namespace, so it's `<namespace>-<name>` unless another is typed, and can't change later. A user's name opens its page, which shows its keys and the buckets it may use above two tabs. **Edit** (`/storage/users/<namespace>/<name>/edit`) changes what can change on an S3Identity: its display name and email, whether it's disabled, and whether deleting it takes the user out of SeaweedFS (its reclaim policy); its name in SeaweedFS can't change once set. **Access Keys** (`…/keys`) lists its key pairs, its `S3Credentials`, with each access key's ID, the Secret it's in and when it was made. The secret key is read from the Secret only when asked, as the person asking, so only those who can read Secrets there see it. It makes new keys, into a Secret named for the user unless another is given, so a key can be replaced without a gap, and deletes old ones, which takes the key out of SeaweedFS unless its reclaim policy is Retain.
 - **Office**: the office applications the installer put on the
   cluster, such as ProjectSend, Plane and Twenty, each with its
   address, its health, how people sign in, and how an administrator

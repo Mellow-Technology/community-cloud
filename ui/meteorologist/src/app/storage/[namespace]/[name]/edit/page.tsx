@@ -17,7 +17,14 @@ import { bucketNamespaceChoices, visibleUsers } from "@/lib/storage/choices";
 import { toBucketForm } from "@/lib/storage/form";
 import { bucketManager } from "@/lib/storage/present";
 
-export const metadata: Metadata = { title: "Edit bucket" };
+/**
+ * @param props
+ * @param props.params
+ * @returns
+ */
+export async function generateMetadata({ params }: { params: Promise<{ name: string }> }): Promise<Metadata> {
+  return { title: `Edit ${decodeURIComponent((await params).name)}` };
+}
 
 /**
  * @param props

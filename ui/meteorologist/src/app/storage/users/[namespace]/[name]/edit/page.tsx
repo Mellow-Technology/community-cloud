@@ -11,7 +11,14 @@ import { loadUser } from "@/lib/storage/loadUser";
 import { toUserForm } from "@/lib/storage/userForm";
 import { identityName } from "@/lib/storage/users";
 
-export const metadata: Metadata = { title: "Edit user" };
+/**
+ * @param props
+ * @param props.params
+ * @returns
+ */
+export async function generateMetadata({ params }: { params: Promise<{ name: string }> }): Promise<Metadata> {
+  return { title: `Edit ${decodeURIComponent((await params).name)}` };
+}
 
 /**
  * @param props
