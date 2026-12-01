@@ -1,0 +1,112 @@
+# llama-swap's configuration for Models.nvidia.yaml on a card with
+# 8 GB of its own memory, or anything from 7.5 GB to under 15: which
+# models there are, how each one's server is started, and how much of
+# the card it takes. The local-ai bundle chooses it from what nvidia-smi
+# says the card has. Edit it and run the bundle again, and llama-swap
+# reloads it without a restart; the kubelet takes up to a minute or so
+# to update the mounted file.
+#
+# Each model is a llama-server, started on a port llama-swap picks
+# (${PORT}) the first time the model is asked for, and fetched from
+# Hugging Face with -hf on first use into the volume. A model's ID is
+# what clients pass as "model".
+#
+# 8 GB holds one chat model: a 9B at 4 bits, with its image projector
+# and a modest context. The embedding and reranking models run on the
+# CPU instead (-dev none), where models that small are quick enough,
+# so they're never in its way and all three stay loaded.
+#
+# The sizes are worked out from the files and the models' shapes, not
+# measured: none of it has run on an 8 GB card yet. llama.cpp's --fit,
+# on by default, shrinks the context rather than fail where they're
+# out.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: models
+  namespace: cc-ai
+data:
+  config.yaml: |
+    # A model fetched for the first time can take many minutes to
+    # download before its server answers
+    healthCheckTimeout: 3600
+    logToStdout: proxy
+
+    macros:
+      # Every layer on the card (-ngl) and flash attention. The weights
+      # are read into the card rather than mapped (load mode none), so
+      # they don't fill the pod's page cache as well.
+      #
+      # --cache-ram 0 turns off the RAM-backed prompt cache, which can
+      # hand one conversation's text to another under concurrent use
+      # (llama.cpp #27148, open). Only llama-swap talks to it, so on
+      # localhost.
+      "server": >-
+        llama-server --host 127.0.0.1 --port ${PORT}
+        -ngl 999 -fa on --load-mode none --cache-ram 0 --jinja
+      # On the CPU alone: nothing offloaded to the card, not even the
+      # occasional large operation
+      "cpu": >-
+        llama-server --host 127.0.0.1 --port ${PORT}
+        -dev none --no-op-offload --load-mode none --cache-ram 0
+
+    models:
+      "qwen3.5-9b":
+        name: Qwen3.5 9B
+        description: >-
+          The default, for chat, light coding and tool use, and it
+          reads images. Small enough for this card with room for a
+          conversation of 16K.
+        # One conversation at a time: two would halve the context
+        # each. -hf fetches the image projector beside it.
+        cmd: |
+          ${server}
+          -hf unsloth/Qwen3.5-9B-GGUF:IQ4_XS
+          --ctx-size 16384 --parallel 1
+        # 5.2 GB of weights and the 0.9 GB projector; one layer in four
+        # keeps a cache, about half a GB at 16K
+        capacities:
+          gpu: 7000
+        evict_cost: 50
+
+      "qwen3-embedding":
+        name: Qwen3 Embedding 0.6B
+        description: Embeddings, for search and retrieval. POST /v1/embeddings.
+        cmd: |
+          ${cpu}
+          -hf Qwen/Qwen3-Embedding-0.6B-GGUF:Q8_0
+          --embedding --pooling last --ctx-size 8192
+        # On the CPU
+        capacities:
+          gpu: 0
+        evict_cost: 100
+
+      "bge-reranker":
+        name: BGE Reranker v2 M3
+        description: Reranking search results by relevance. POST /v1/rerank.
+        cmd: |
+          ${cpu}
+          -hf gpustack/bge-reranker-v2-m3-GGUF:Q8_0
+          --reranking --ctx-size 8192
+        # On the CPU
+        capacities:
+          gpu: 0
+        evict_cost: 100
+
+    routing:
+      router:
+        use: capacity
+        settings:
+          capacity:
+            pools:
+              # An 8 GB card has 8188 MiB; less the CUDA context, and a
+              # little for anything sharing it
+              gpu: 7400
+
+    hooks:
+      on_startup:
+        # Loaded when llama-swap starts, so nobody's first request waits
+        preload:
+          - qwen3-embedding
+          - bge-reranker
+          - qwen3.5-9b

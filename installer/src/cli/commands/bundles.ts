@@ -17,6 +17,7 @@ import { DevicePluginCommands, NvidiaCommands } from "./Nvidia.ts";
 import { AmdCommands, AmdDevicePluginCommands } from "./Amd.ts";
 import { NodeLabelCommands } from "./NodeLabels.ts";
 import { LvmCommands } from "./LVM.ts";
+import { LocalAiCommands } from "./LocalAi.ts";
 import { NetworkingCommands } from "./Networking.ts";
 import { CiliumCommands } from "./Cilium.ts";
 import { GpuInfoCommands } from "./GpuInfo.ts";
@@ -75,6 +76,16 @@ export interface BundleDefinition {
   // to a question nobody asked. Left out of a
   // check-up of everything, and run as normal when asked for by name.
   checkedBy?: string;
+
+  // Whether this is something only some clusters have, run by name and
+  // never by an install, with nothing in the configuration to say a
+  // cluster has it.
+  //
+  // For the same reason as checkedBy: on a cluster that doesn't have
+  // it, its checks would report as broken something nobody wanted.
+  // Left out of a check-up of everything, and run as normal when asked
+  // for by name.
+  optional?: boolean;
 
   // Whether running this can destroy something that's already there.
   //
@@ -248,6 +259,12 @@ const builtInBundles: BundleDefinition[] = [
     description: "Install Lago billing into cc-office",
     commands: buildSinglePackageBundle("lago"),
     checkedBy: "helm-charts",
+  },
+  {
+    name: "local-ai",
+    description: "Serve language models from a node's AMD or NVIDIA GPU with llama-swap, in cc-ai, for cc-office's applications",
+    commands: [...unlessKnown(GpuInfoCommands, "videoDevices"), ...LocalAiCommands],
+    optional: true,
   },
   {
     name: "lvm",
@@ -463,7 +480,8 @@ export function getBundleNames(): string[] {
 
 /**
  * The bundles that describe a working cluster rather than one being
- * taken apart, and whose checks no other bundle already asks.
+ * taken apart, whose checks no other bundle already asks, and that
+ * every cluster has.
  *
  * What a check-up should ask about, and nothing else.
  *
@@ -471,7 +489,7 @@ export function getBundleNames(): string[] {
  */
 export function getCheckableBundleNames(): string[] {
   return bundles
-    .filter((bundle) => bundle.teardown !== true && bundle.checkedBy === undefined)
+    .filter((bundle) => bundle.teardown !== true && bundle.checkedBy === undefined && bundle.optional !== true)
     .map((bundle) => bundle.name);
 }
 

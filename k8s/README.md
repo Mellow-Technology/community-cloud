@@ -146,11 +146,19 @@ Postgres is easier to back up, upgrade and reason about than four.
 |---|---|
 | `Models/Models.namespace.yaml` | `cc-ai`, for back-end AI services. |
 | `Models/Models.volume.yaml` | Where downloaded weights are kept. |
-| `Models/Models.config.yaml` | llama-swap's configuration: which models there are, how each is started, and how much of the GPU each takes. |
-| `Models/Models.yaml` | llama-swap and llama.cpp on an AMD GPU, its Service, and the `models` ServiceOffering shared with `cc-office`. |
+| `Models/Models.config.yaml` | llama-swap's configuration for an AMD Ryzen AI Max: which models there are, how each is started, and how much of the GPU each takes. |
+| `Models/Models.config.nvidia-16gb.yaml`, `Models/Models.config.nvidia-8gb.yaml` | The same, for an NVIDIA card with 16 GB or 8 GB. |
+| `Models/Models.yaml` | llama-swap and llama.cpp for Vulkan, on an AMD GPU. |
+| `Models/Models.nvidia.yaml` | llama-swap and llama.cpp for CUDA, on an NVIDIA card. |
+| `Models/Models.service.yaml` | The Service in front of either, and the `models` ServiceOffering shared with `cc-office`. |
 
-Applied by hand, in that order, after the `amd` bundle has run. A card
-goes to one pod whole, so every model shares the one pod: llama-swap
+Applied together by the installer's `local-ai` bundle, run against the
+node with the card, after the `amd` or `nvidia` bundle has: it chooses
+the Deployment and model list for that card, and labels the node
+`ai.community-cloud.technology/local-ai`, which the Deployments select
+on. By hand with `run-template`, in the order above with the Service
+last, the node needs that label first. Every model shares the one pod,
+which has the card: llama-swap
 starts a model's server the first time it's asked for, keeps loaded as
 many as fit its capacity pool, and stops the ones in the way. Adding or
 changing a model is an edit to the ConfigMap, which llama-swap reloads

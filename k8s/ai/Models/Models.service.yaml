@@ -1,0 +1,44 @@
+# How the models are reached, whichever card serves them: the Service
+# in front of llama-swap, and the "models" ServiceOffering applications
+# connect through. Shared by Models.yaml (AMD) and Models.nvidia.yaml
+# (NVIDIA), whose Deployments are both called "models".
+apiVersion: v1
+kind: Service
+metadata:
+  name: models
+  namespace: cc-ai
+spec:
+  ports:
+    - name: http
+      port: 80
+      protocol: TCP
+      targetPort: http
+  selector:
+    app: models
+  type: ClusterIP
+---
+# How applications find it: pick "Local models" when connecting, and
+# get MODELS_URL (http://models.cc-ai.svc.cluster.local:80/v1) for any
+# OpenAI client. GET /v1/models lists what's there.
+#
+# Shared with cc-office for its applications to connect to. This is
+# what hands out the address; nothing yet stops other pods reaching it
+# (CC-49).
+apiVersion: community-cloud.technology/v1alpha1
+kind: ServiceOffering
+metadata:
+  name: models
+  namespace: cc-ai
+spec:
+  title: Local models
+  description: >-
+    Language models on the cluster's GPU, behind one OpenAI-compatible
+    API: chat, coding, vision, embeddings and reranking. GET /models
+    lists them; the first request for one that isn't loaded waits while
+    it loads.
+  protocol: http
+  service:
+    name: models
+  path: /v1
+  shareWith:
+    - cc-office
