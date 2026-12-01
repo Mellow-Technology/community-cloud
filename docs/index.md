@@ -104,6 +104,7 @@ cluster in service.
 | `amd` | AMD's device plugin, on nodes whose amdgpu driver works, so pods can ask for a card |
 | `nodeLabels` | Roles, labels, region and zone, and what was detected |
 | `placement` | Each namespace in `placement` kept to its region |
+| `local-ai` | Language models on a node's AMD or NVIDIA GPU, chosen for its memory and served by llama-swap in `cc-ai`; run by name, not by an install |
 | `cluster-online` | Whether the cluster is up, before joining a node to it |
 | `node-joined` | Whether a node has joined the cluster and gone Ready |
 | `registries` | Credentials for private registries |
@@ -126,6 +127,10 @@ them out — otherwise a cluster without Lago would be reported as
 having a broken one. `doctor --bundle lago` still asks.
 A package installed with `run-bundle` alone should be enabled under
 `packages` too, so the doctor knows to ask about it.
+
+`local-ai` is left out of a check-up of everything for the same
+reason: nothing in the configuration says a cluster has it, and most
+don't. `doctor --bundle local-ai -n <gpu-node>` asks about it.
 
 The bundles below take a cluster apart rather than building one. Their
 checks assert the opposite of a working cluster — "K3s isn't running
@@ -482,15 +487,22 @@ Enabled under `packages` in the configuration: `cert-manager`,
 
 ### AI Inference
 
-- **Local models** on an AMD Ryzen AI Max, gfx1151 (`k8s/ai/Models/`), in `cc-ai`
-- llama-swap in front of llama.cpp servers (Vulkan), one OpenAI-compatible
-  endpoint for every model, loading and unloading them to fit the GPU
-- The model list is a ConfigMap (`Models.config.yaml`); weights are kept
-  on its volume (`Models.volume.yaml`)
-- Its card as `amd.com/gpu`, from the device plugin the `amd` bundle
-  installs; not privileged, and not on the host's network or IPC
+- **Local models** on a node's GPU (`k8s/ai/Models/`), in `cc-ai`: an AMD
+  Ryzen AI Max (gfx1151), or an NVIDIA card with 8 GB or 16 GB
+- llama-swap in front of llama.cpp servers (Vulkan on AMD, CUDA on
+  NVIDIA), one OpenAI-compatible endpoint for every model, loading and
+  unloading them to fit the GPU
+- A model list for each card's memory, as a ConfigMap
+  (`Models.config.yaml`, `Models.config.nvidia-8gb.yaml`,
+  `Models.config.nvidia-16gb.yaml`); weights are kept on its volume
+  (`Models.volume.yaml`)
+- Its card as `amd.com/gpu` or `nvidia.com/gpu`, from the device plugin
+  the `amd` or `nvidia` bundle installs; not privileged, and not on the
+  host's network or IPC
 - Offered to `cc-office` as the `models` ServiceOffering, at `/v1`
-- No package installs it; apply it by hand
+  (`Models.service.yaml`)
+- Applied by the `local-ai` bundle, run by name against the node with
+  the card, which chooses the model list: `run-bundle local-ai`
 
 ---
 

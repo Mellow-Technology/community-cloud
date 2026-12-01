@@ -1,7 +1,9 @@
 # Language models on an AMD GPU, served from one pod by llama-swap.
-# Applied by hand with run-template, after Models.namespace.yaml,
-# Models.volume.yaml and Models.config.yaml. It needs the amd bundle to
-# have run, so the cluster has "amd.com/gpu" to give it.
+# Applied by the installer's local-ai bundle, after Models.namespace.yaml,
+# Models.volume.yaml and Models.config.yaml, and before
+# Models.service.yaml. It needs the amd bundle to have run, so the
+# cluster has "amd.com/gpu" to give it. Models.nvidia.yaml is the same
+# for an NVIDIA card.
 #
 # A card goes to one pod whole, so every model shares this one.
 # llama-swap is a single OpenAI-compatible endpoint in front of them:
@@ -40,6 +42,10 @@ spec:
       labels:
         app: models
     spec:
+      # The node the local-ai bundle was run against, which it labels:
+      # the one whose card the model list was chosen for
+      nodeSelector:
+        ai.community-cloud.technology/local-ai: "true"
       volumes:
         - name: config
           configMap:
@@ -57,7 +63,7 @@ spec:
           # tag. It runs
           # as root: the card's device nodes keep the host's render
           # group, whose number differs from host to host.
-          image: ghcr.io/mostlygeek/llama-swap:v278-vulkan-b12855@sha256:fd5529fe894e8c81e022cc7caf1b7dfc1198bb04225c3d7be1df6b2565f1b61c
+          image: ghcr.io/mostlygeek/llama-swap:v278-vulkan-b12855@sha256:5fd486eb18934df4ba23167290e99158148f2e0f11e5198f4220d75c6841d4d3
           # The ConfigMap's directory rather than a subPath of it, so an
           # edit reaches the file, and -watch-config reloads it without
           # a restart. Models already running aren't stopped by a reload
@@ -116,44 +122,3 @@ spec:
               readOnly: true
             - name: models
               mountPath: /models
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: models
-  namespace: cc-ai
-spec:
-  ports:
-    - name: http
-      port: 80
-      protocol: TCP
-      targetPort: http
-  selector:
-    app: models
-  type: ClusterIP
----
-# How applications find it: pick "Local models" when connecting, and
-# get MODELS_URL (http://models.cc-ai.svc.cluster.local:80/v1) for any
-# OpenAI client. GET /v1/models lists what's there.
-#
-# Shared with cc-office for its applications to connect to. This is
-# what hands out the address; nothing yet stops other pods reaching it
-# (CC-49).
-apiVersion: community-cloud.technology/v1alpha1
-kind: ServiceOffering
-metadata:
-  name: models
-  namespace: cc-ai
-spec:
-  title: Local models
-  description: >-
-    Language models on the cluster's GPU, behind one OpenAI-compatible
-    API: chat, coding, vision, embeddings and reranking. GET /models
-    lists them; the first request for one that isn't loaded waits while
-    it loads.
-  protocol: http
-  service:
-    name: models
-  path: /v1
-  shareWith:
-    - cc-office

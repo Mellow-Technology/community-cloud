@@ -389,6 +389,7 @@ describe("the models manifests", async () => {
     "Models.volume.yaml",
     "Models.config.yaml",
     "Models.yaml",
+    "Models.service.yaml",
   ]
     .flatMap((file) =>
       parseAllDocuments(
