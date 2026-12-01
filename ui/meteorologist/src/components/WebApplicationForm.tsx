@@ -31,7 +31,6 @@ import { Alert } from "gui-mellow/Alert";
 import { Badge } from "gui-mellow/Badge";
 import { Button } from "gui-mellow/Button";
 import { SelectField, TextField } from "gui-mellow/Field";
-import { SegmentedControl } from "gui-mellow/SegmentedControl";
 import { Steps } from "gui-mellow/Steps";
 import { Switch } from "gui-mellow/Switch";
 
@@ -62,6 +61,8 @@ import {
   type GpuVendor,
   type StorageType,
 } from "@/lib/webapp/types";
+import { ChoiceField } from "@/components/ChoiceField";
+import { FormFooter } from "@/components/FormFooter";
 import { GitLabImagePicker } from "./GitLabImagePicker";
 import { ServiceConnections } from "./ServiceConnections";
 import type { OfferingChoice } from "@/lib/offerings/present";
@@ -270,7 +271,7 @@ export function WebApplicationForm({
       title: "What it runs",
       body: (
         <div className={styles.fields}>
-          <SegmentedControl<ImageSource>
+          <ChoiceField<ImageSource>
             label="Where the image comes from"
             value={form.imageSource}
             onChange={(value) => set("imageSource", value)}
@@ -787,34 +788,20 @@ export function WebApplicationForm({
     >
       <Steps steps={steps} level={2} />
 
-      <div className={styles.footer}>
-        {attempted && Object.keys(errors).length > 0 && (
-          <Alert tone="danger" title="Some fields need another look" role="alert">
-            {Object.values(errors)[0]}
-          </Alert>
-        )}
-        {saveError && (
-          <Alert tone="danger" title="Not saved" role="alert">
-            {saveError}
-          </Alert>
-        )}
+      <FormFooter
+        problems={errors}
+        attempted={attempted}
+        error={saveError}
+        submitLabel={editing ? "Save changes" : "Create application"}
+        saving={saving}
+        cancelHref={editing ? `/apps/${encodeURIComponent(form.namespace)}/${encodeURIComponent(form.name)}` : "/apps"}
+      >
         {(warnings.length > 0 || misplaced !== undefined) && (
           <Alert tone="warning" title="It can be saved, but won't fully work yet">
             {[...warnings.map((warning) => warning.message), ...(misplaced !== undefined ? [misplaced] : [])].join(" ")}
           </Alert>
         )}
-        <div className={styles.buttons}>
-          <Button type="submit" loading={saving}>
-            {editing ? "Save changes" : "Create application"}
-          </Button>
-          <Button
-            variant="ghost"
-            href={editing ? `/apps/${encodeURIComponent(form.namespace)}/${encodeURIComponent(form.name)}` : "/apps"}
-          >
-            Cancel
-          </Button>
-        </div>
-      </div>
+      </FormFooter>
     </form>
   );
 }

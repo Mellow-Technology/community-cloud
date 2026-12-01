@@ -48,12 +48,12 @@ export function parseQuantity(text: string | undefined): number | undefined {
  * @returns
  */
 export function formatBytes(bytes: number): string {
-  const units = ["", "Ki", "Mi", "Gi", "Ti", "Pi"];
+  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
   let value = bytes;
   let unit = 0;
   while (Math.abs(value) >= 1024 && unit < units.length - 1) {
     value /= 1024;
     unit += 1;
   }
-  return `${Number(value.toFixed(1))}${units[unit]}`;
+  return `${Number(value.toFixed(1))} ${units[unit]}`;
 }

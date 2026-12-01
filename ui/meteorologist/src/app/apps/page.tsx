@@ -4,13 +4,12 @@
  */
 import type { Metadata } from "next";
 import { Button } from "gui-mellow/Button";
-import { SelectField } from "gui-mellow/Field";
 
 import { ApplicationList } from "@/components/ApplicationList";
 import { ErrorNotice } from "@/components/ErrorNotice";
+import { NamespaceFilter } from "@/components/NamespaceFilter";
 import { NoNamespaces } from "@/components/NoNamespaces";
 import { PageHeader } from "@/components/PageHeader";
-import styles from "@/components/page.module.scss";
 import { getKube } from "@/lib/kube";
 import { settle } from "@/lib/kube/client";
 import { namespacesAllowing, reachableNamespaces } from "@/lib/namespace/access";
@@ -49,22 +48,7 @@ export default async function AppsPage({ searchParams }: { searchParams: Promise
         }
       />
 
-      {reached.length > 0 && (
-        <form method="get" className={styles.filters}>
-          <SelectField
-            label="Namespace"
-            name="namespace"
-            defaultValue={namespace ?? ""}
-            options={[
-              { value: "", label: "All namespaces" },
-              ...reached.map((ns) => ({ value: ns.metadata.name, label: ns.metadata.name })),
-            ]}
-          />
-          <Button type="submit" variant="secondary">
-            Show
-          </Button>
-        </form>
-      )}
+      <NamespaceFilter namespaces={reached} selected={namespace} />
 
       {!namespaces.ok && <ErrorNotice error={namespaces.error} title="Couldn't list namespaces" />}
 

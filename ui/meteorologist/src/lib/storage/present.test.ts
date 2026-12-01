@@ -49,10 +49,10 @@ describe("usage", () => {
       quotaBytes: 20 * 1024 ** 3,
       objects: 12,
       fraction: 0.25,
-      text: "5Gi of 20Gi",
+      text: "5 GiB of 20 GiB",
     });
     expect(bucketUsage(bucket({ spec: { clusterRef: { name: "s" }, quota: { size: "1Gi" } } })).text).toBe(
-      "Nothing counted yet, of 1Gi",
+      "Nothing counted yet, of 1 GiB",
     );
     expect(bucketUsage(bucket()).text).toBe("Nothing counted yet");
   });

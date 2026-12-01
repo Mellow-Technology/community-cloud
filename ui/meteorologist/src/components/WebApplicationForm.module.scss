@@ -83,6 +83,17 @@
   color: var(--gm-color-text-muted);
 }
 
+// A ChoiceField: its label, the options, and a hint, close together
+.choice {
+  display: grid;
+  gap: var(--gm-space-2);
+  justify-items: start;
+
+  .legend {
+    margin: 0;
+  }
+}
+
 .listRow {
   display: flex;
   flex-wrap: wrap;
@@ -114,6 +125,14 @@
   padding-block: var(--gm-space-4);
   background: var(--gm-color-bg);
   border-block-start: var(--gm-border-width) solid var(--gm-color-border-subtle);
+}
+
+// Toggles for a few things at once, such as what a user may do with a
+// bucket: compact, and wrapping evenly
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gm-space-2);
 }
 
 .buttons {

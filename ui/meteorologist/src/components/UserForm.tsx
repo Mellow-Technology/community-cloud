@@ -7,16 +7,15 @@
  */
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { Alert } from "gui-mellow/Alert";
-import { Button } from "gui-mellow/Button";
 import { TextField } from "gui-mellow/Field";
-import { SegmentedControl } from "gui-mellow/SegmentedControl";
+import { Steps } from "gui-mellow/Steps";
 import { Switch } from "gui-mellow/Switch";
 
 import { saveS3Identity } from "@/lib/actions";
 import { storageTabHref } from "@/lib/storage/tabs";
 import { validateUserForm, type UserForm as Form } from "@/lib/storage/userForm";
-import pageStyles from "./page.module.scss";
+import { ChoiceField } from "@/components/ChoiceField";
+import { FormFooter } from "@/components/FormFooter";
 import styles from "./WebApplicationForm.module.scss";
 
 /**
@@ -70,79 +69,80 @@ export function UserForm({
       }}
       noValidate
     >
-      <section>
-        <h2 className={pageStyles.heading}>Who it&apos;s for</h2>
-        <div className={styles.fields}>
-          <div className={styles.row}>
-            <TextField
-              label="Display name"
-              placeholder="None"
-              error={shown.displayName}
-              value={form.displayName}
-              onChange={(event) => set({ displayName: event.target.value })}
-            />
-            <TextField
-              label="Email"
-              type="email"
-              placeholder="None"
-              error={shown.email}
-              value={form.email}
-              onChange={(event) => set({ email: event.target.value })}
-            />
-          </div>
-          <p className={styles.note}>For people to tell users apart; SeaweedFS doesn&apos;t send anything to it.</p>
-        </div>
-      </section>
+      <Steps
+        level={2}
+        steps={[
+          {
+            title: <>Who it&apos;s for</>,
+            body: (
+              <>
+                <div className={styles.fields}>
+                  <div className={styles.row}>
+                    <TextField
+                      label="Display name"
+                      placeholder="None"
+                      error={shown.displayName}
+                      value={form.displayName}
+                      onChange={(event) => set({ displayName: event.target.value })}
+                    />
+                    <TextField
+                      label="Email"
+                      type="email"
+                      placeholder="None"
+                      error={shown.email}
+                      value={form.email}
+                      onChange={(event) => set({ email: event.target.value })}
+                    />
+                  </div>
+                  <p className={styles.note}>
+                    For people to tell users apart; SeaweedFS doesn&apos;t send anything to it.
+                  </p>
+                </div>
+              </>
+            ),
+          },
+          {
+            title: "Access",
+            body: (
+              <>
+                <div className={styles.fields}>
+                  <Switch
+                    label="Disabled"
+                    description={`Refuses every request made with ${userName}'s keys, without taking away its keys or its access to buckets, so turning it back on restores both.`}
+                    checked={form.disabled}
+                    onChange={(event) => set({ disabled: event.target.checked })}
+                  />
+                </div>
+              </>
+            ),
+          },
+          {
+            title: <>When it&apos;s deleted</>,
+            body: (
+              <>
+                <div className={styles.fields}>
+                  <ChoiceField
+                    label="The user, in SeaweedFS"
+                    options={[
+                      { value: "Delete", label: "Delete the user" },
+                      { value: "Retain", label: "Keep the user" },
+                    ]}
+                    value={form.reclaimPolicy}
+                    onChange={(reclaimPolicy) => set({ reclaimPolicy })}
+                  />
+                  <p className={styles.note}>
+                    {form.reclaimPolicy === "Delete"
+                      ? `Deleting the S3Identity takes ${userName} out of SeaweedFS, and its keys stop working.`
+                      : `Deleting the S3Identity leaves ${userName} in SeaweedFS, with keys that still work, until someone removes it there.`}
+                  </p>
+                </div>
+              </>
+            ),
+          },
+        ]}
+      />
 
-      <section>
-        <h2 className={pageStyles.heading}>Access</h2>
-        <div className={styles.fields}>
-          <Switch
-            label="Disabled"
-            description={`Refuses every request made with ${userName}'s keys, without taking away its keys or its access to buckets, so turning it back on restores both.`}
-            checked={form.disabled}
-            onChange={(event) => set({ disabled: event.target.checked })}
-          />
-        </div>
-      </section>
-
-      <section>
-        <h2 className={pageStyles.heading}>When it&apos;s deleted</h2>
-        <div className={styles.fields}>
-          <SegmentedControl
-            label="Reclaim policy"
-            options={[
-              { value: "Delete", label: "Delete the user" },
-              { value: "Retain", label: "Keep the user" },
-            ]}
-            value={form.reclaimPolicy}
-            onChange={(reclaimPolicy) => set({ reclaimPolicy })}
-          />
-          <p className={styles.note}>
-            {form.reclaimPolicy === "Delete"
-              ? `Deleting the S3Identity takes ${userName} out of SeaweedFS, and its keys stop working.`
-              : `Deleting the S3Identity leaves ${userName} in SeaweedFS, with keys that still work, until someone removes it there.`}
-          </p>
-        </div>
-      </section>
-
-      <div className={styles.footer}>
-        {attempted && Object.keys(errors).length > 0 && (
-          <Alert tone="danger" title="Some fields need another look" role="alert">
-            {Object.values(errors)[0]}
-          </Alert>
-        )}
-        {error && (
-          <Alert tone="danger" title="Couldn't save it" role="alert">
-            {error}
-          </Alert>
-        )}
-        <div className={styles.buttons}>
-          <Button type="submit" loading={saving}>
-            Save changes
-          </Button>
-        </div>
-      </div>
+      <FormFooter problems={errors} attempted={attempted} error={error} submitLabel="Save changes" saving={saving} />
     </form>
   );
 }

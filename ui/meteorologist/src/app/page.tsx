@@ -26,6 +26,7 @@ import { isForbidden, settle } from "@/lib/kube/client";
 import { worldPaths } from "@/lib/map/geography";
 import { getNetworkMap } from "@/lib/map/network";
 import { acrossNamespaces, namespacesAllowing, reachableNamespaces } from "@/lib/namespace/access";
+import { tenantNamespaces } from "@/lib/namespace/system";
 import { HEALTH_ORDER, appHealth, countHealth, presentHealth } from "@/lib/webapp/health";
 import { GROUP, PLURAL } from "@/lib/webapp/types";
 import { appHref } from "@/lib/webapp/present";
@@ -97,7 +98,7 @@ export default async function OverviewPage() {
             label="Need attention"
             value={counts && total !== undefined ? total - counts.healthy - counts.deleting : "—"}
           />
-          <Stat label="Namespaces" value={namespaces.ok ? namespaces.value.length : "—"} />
+          <Stat label="Namespaces" value={namespaces.ok ? tenantNamespaces(namespaces.value).length : "—"} />
         </Grid>
       </section>
 

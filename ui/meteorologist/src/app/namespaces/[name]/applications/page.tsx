@@ -60,18 +60,12 @@ export default async function NamespaceApplicationsPage({ params }: { params: Pr
   return (
     <>
       <NamespaceHeader name={name} canDeploy={deploying.size > 0} />
-      <NamespaceTabs
-        namespace={name}
-        selected="applications"
-        panels={{
-          // The header and tabs first, then the list once it's read
-          applications: (
-            <Suspense fallback={<ApplicationListPlaceholder showNamespace={false} />}>
-              <ApplicationList namespace={name} canCreate={deploying.size > 0} showNamespace={false} />
-            </Suspense>
-          ),
-        }}
-      />
+      <NamespaceTabs namespace={name} selected="applications">
+        {/* The header and tabs first, then the list once it's read */}
+        <Suspense fallback={<ApplicationListPlaceholder showNamespace={false} />}>
+          <ApplicationList namespace={name} canCreate={deploying.size > 0} showNamespace={false} />
+        </Suspense>
+      </NamespaceTabs>
     </>
   );
 }

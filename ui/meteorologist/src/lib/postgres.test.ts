@@ -10,14 +10,14 @@ test("quantities", () => {
   expect(parseQuantity("1G")).toBe(1e9);
   expect(parseQuantity("lots")).toBeUndefined();
   expect(parseQuantity("5Xi")).toBeUndefined();
-  expect(formatBytes(15 * 2 ** 30)).toBe("15Gi");
+  expect(formatBytes(15 * 2 ** 30)).toBe("15 GiB");
 });
 
 test("a storage quota too small for the namespace's Postgres", () => {
   expect(postgresStorageProblem(undefined, undefined)).toBeUndefined();
   expect(postgresStorageProblem("100Gi", "50Gi")).toBeUndefined();
-  expect(postgresStorageProblem("10Gi", "0")).toContain("10Gi left");
-  expect(postgresStorageProblem("30Gi", "15Gi")).toContain("15Gi left");
+  expect(postgresStorageProblem("10Gi", "0")).toContain("10 GiB left");
+  expect(postgresStorageProblem("30Gi", "15Gi")).toContain("15 GiB left");
 });
 
 test("what asking for a database means", () => {

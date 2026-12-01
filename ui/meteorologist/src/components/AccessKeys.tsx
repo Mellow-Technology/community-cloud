@@ -11,36 +11,22 @@
  * someone allowed to read the Secret ever sees it.
  */
 import { useRouter } from "next/navigation";
-import { useId, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { Alert } from "gui-mellow/Alert";
 import { Button } from "gui-mellow/Button";
-import { CopyButton } from "gui-mellow/CodeBlock";
-import { Dialog } from "gui-mellow/Dialog";
 import { TextField } from "gui-mellow/Field";
-import { SegmentedControl } from "gui-mellow/SegmentedControl";
 import { StatusDot } from "gui-mellow/StatusDot";
 import { Table } from "gui-mellow/Table";
 
 import { createAccessKey, deleteAccessKey, revealSecretKey } from "@/lib/actions";
 import { keyDeletion, secretNameProblem } from "@/lib/storage/keys";
 import { secretLabel, type ReclaimPolicy, type S3CredentialsSummary } from "@/lib/storage/types";
-import { confirmsDeletion } from "@/lib/webapp/deletion";
-import actionStyles from "./AppActions.module.scss";
-import credentialStyles from "./AdminCredential.module.scss";
+import { when } from "@/lib/format";
+import { ChoiceField } from "@/components/ChoiceField";
+import { ConfirmDelete } from "./ConfirmDelete";
 import pageStyles from "./page.module.scss";
+import { RevealSecret } from "./RevealSecret";
 import styles from "./WebApplicationForm.module.scss";
-
-/**
- * A timestamp, readably, or nothing.
- *
- * @param iso
- * @returns
- */
-function when(iso: string | undefined): string {
-  return iso
-    ? new Date(iso).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }) + " UTC"
-    : "";
-}
 
 /**
  * A key's secret half, shown on request.
@@ -51,48 +37,7 @@ function when(iso: string | undefined): string {
  * @returns
  */
 function SecretKey({ namespace, name }: { namespace: string; name: string }) {
-  const [value, setValue] = useState<string>();
-  const [error, setError] = useState<string>();
-  const [loading, startLoading] = useTransition();
-
-  if (value !== undefined) {
-    return (
-      <span className={credentialStyles.shown}>
-        <code className={credentialStyles.value}>{value}</code>
-        <CopyButton text={value} />
-        <Button variant="ghost" size="sm" onClick={() => setValue(undefined)}>
-          Hide
-        </Button>
-      </span>
-    );
-  }
-  return (
-    <span className={credentialStyles.hidden}>
-      <Button
-        variant="secondary"
-        size="sm"
-        loading={loading}
-        onClick={() =>
-          startLoading(async () => {
-            setError(undefined);
-            const result = await revealSecretKey(namespace, name);
-            if (result.ok) {
-              setValue(result.value);
-            } else {
-              setError(result.error);
-            }
-          })
-        }
-      >
-        Show secret key
-      </Button>
-      {error !== undefined && (
-        <Alert tone="warning" role="status">
-          {error}
-        </Alert>
-      )}
-    </span>
-  );
+  return <RevealSecret label="secret key" reveal={() => revealSecretKey(namespace, name)} />;
 }
 
 /**
@@ -119,15 +64,11 @@ export function AccessKeys({
   suggestedSecret: string;
 }) {
   const router = useRouter();
-  const formId = useId();
   const [secretName, setSecretName] = useState("");
   const [reclaimPolicy, setReclaimPolicy] = useState<ReclaimPolicy>("Delete");
   const [creating, startCreating] = useTransition();
   const [result, setResult] = useState<{ ok: boolean; message: string }>();
   const [deleting, setDeleting] = useState<S3CredentialsSummary>();
-  const [typed, setTyped] = useState("");
-  const [deleteError, setDeleteError] = useState<string>();
-  const [removing, startRemoving] = useTransition();
   const problem = secretNameProblem(secretName);
 
   const create = () =>
@@ -145,28 +86,6 @@ export function AccessKeys({
         setResult({ ok: false, message: created.error });
       }
     });
-
-  const close = () => {
-    setDeleting(undefined);
-    setTyped("");
-    setDeleteError(undefined);
-  };
-
-  const remove = () => {
-    if (deleting === undefined || !confirmsDeletion(typed, deleting.name)) {
-      return;
-    }
-    startRemoving(async () => {
-      setDeleteError(undefined);
-      const removed = await deleteAccessKey(namespace, deleting.name, typed);
-      if (removed.ok) {
-        close();
-        router.refresh();
-      } else {
-        setDeleteError(removed.error);
-      }
-    });
-  };
 
   return (
     <>
@@ -187,7 +106,7 @@ export function AccessKeys({
               >
                 {each.phase ?? "Pending"}
               </StatusDot>,
-              when(each.createdAt),
+              when(each.createdAt) ?? "",
               each.phase === "Ready" ? <SecretKey key="reveal" namespace={namespace} name={each.name} /> : "",
               <Button key="delete" variant="ghost" size="sm" onClick={() => setDeleting(each)}>
                 Delete
@@ -216,9 +135,8 @@ export function AccessKeys({
               spellCheck={false}
             />
           </div>
-          <p className={styles.note}>When the key is deleted:</p>
-          <SegmentedControl
-            label="When it's deleted"
+          <ChoiceField
+            label="When the key is deleted"
             options={[
               { value: "Delete", label: "Take the key out of SeaweedFS" },
               { value: "Retain", label: "Leave it working" },
@@ -239,60 +157,18 @@ export function AccessKeys({
         </div>
       </section>
 
-      <Dialog
+      <ConfirmDelete
         open={deleting !== undefined}
-        onClose={removing ? () => {} : close}
-        title={`Delete ${deleting?.name ?? "this key"}?`}
+        name={deleting?.name ?? ""}
         description={deleting ? keyDeletion(deleting) : ""}
-        role="alertdialog"
-        actions={
-          <>
-            <Button variant="secondary" onClick={close} disabled={removing}>
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              type="submit"
-              form={formId}
-              disabled={deleting === undefined || !confirmsDeletion(typed, deleting.name)}
-              loading={removing}
-            >
-              Delete it
-            </Button>
-          </>
-        }
-      >
-        <div className={actionStyles.body}>
-          <form
-            id={formId}
-            onSubmit={(event) => {
-              event.preventDefault();
-              remove();
-            }}
-          >
-            <TextField
-              label={
-                <>
-                  Type <code>{deleting?.name}</code> to confirm
-                </>
-              }
-              value={typed}
-              onChange={(event) => setTyped(event.target.value)}
-              disabled={removing}
-              autoComplete="off"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              autoFocus
-            />
-          </form>
-          {deleteError && (
-            <Alert tone="danger" title="Couldn't delete it">
-              {deleteError}
-            </Alert>
-          )}
-        </div>
-      </Dialog>
+        confirmLabel="Delete it"
+        onClose={() => setDeleting(undefined)}
+        onDelete={(typed) => deleteAccessKey(namespace, deleting?.name ?? "", typed)}
+        onDeleted={() => {
+          setDeleting(undefined);
+          router.refresh();
+        }}
+      />
     </>
   );
 }

@@ -16,7 +16,14 @@ import { offeringChoices } from "@/lib/offerings/choices";
 import { appSecretName } from "@/lib/environment";
 import { toForm } from "@/lib/webapp/form";
 
-export const metadata: Metadata = { title: "Edit application" };
+/**
+ * @param props
+ * @param props.params
+ * @returns
+ */
+export async function generateMetadata({ params }: { params: Promise<{ name: string }> }): Promise<Metadata> {
+  return { title: `Edit ${decodeURIComponent((await params).name)}` };
+}
 
 /**
  * @param props

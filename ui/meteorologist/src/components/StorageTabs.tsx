@@ -1,14 +1,10 @@
-"use client";
-
 /**
  * @file
- * The Storage page's tabs. Each is a route of its own, so choosing one
- * goes there; the one shown is the page's own content.
+ * The Storage page's tabs, each a route of its own (RouteTabs).
  */
-import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
-import { Tabs } from "gui-mellow/Tabs";
 
+import { RouteTabs } from "@/components/RouteTabs";
 import { STORAGE_TABS, STORAGE_TAB_LABELS, storageTabHref, type StorageTab } from "@/lib/storage/tabs";
 
 /**
@@ -27,21 +23,17 @@ export function StorageTabs({
   namespace?: string;
   children: ReactNode;
 }) {
-  const router = useRouter();
   return (
-    <Tabs<StorageTab>
+    <RouteTabs
       label="Storage"
-      value={selected}
-      onChange={(tab) => {
-        if (tab !== selected) {
-          router.push(storageTabHref(tab, namespace));
-        }
-      }}
+      selected={selected}
       tabs={STORAGE_TABS.map((tab) => ({
         value: tab,
         label: STORAGE_TAB_LABELS[tab],
-        content: tab === selected ? children : null,
+        href: storageTabHref(tab, namespace),
       }))}
-    />
+    >
+      {children}
+    </RouteTabs>
   );
 }

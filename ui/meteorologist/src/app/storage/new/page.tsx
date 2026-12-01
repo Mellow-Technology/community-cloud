@@ -6,12 +6,12 @@ import type { Metadata } from "next";
 
 import { BucketForm } from "@/components/BucketForm";
 import { ErrorNotice } from "@/components/ErrorNotice";
-import { NoNamespaces } from "@/components/NoNamespaces";
+import { CantMakeHere, NoNamespaces } from "@/components/NoNamespaces";
 import { PageHeader } from "@/components/PageHeader";
-import styles from "@/components/page.module.scss";
 import { getKube } from "@/lib/kube";
 import { settle } from "@/lib/kube/client";
 import { namespacesAllowing, reachableNamespaces } from "@/lib/namespace/access";
+import { tenantNamespaces } from "@/lib/namespace/system";
 import { bucketNamespaceChoices, visibleUsers } from "@/lib/storage/choices";
 import { emptyBucketForm } from "@/lib/storage/form";
 import { BUCKET_GROUP, BUCKET_PLURAL } from "@/lib/storage/types";
@@ -27,7 +27,8 @@ export default async function NewBucketPage({ searchParams }: { searchParams: Pr
   const { namespace } = await searchParams;
   const kube = await getKube();
   const namespaces = await settle(() => reachableNamespaces(kube));
-  const reached = namespaces.ok ? namespaces.value : [];
+  // Not the cluster's own: nothing made here belongs in one
+  const reached = tenantNamespaces(namespaces.ok ? namespaces.value : [], namespace);
   // Only where it could be saved, which seeing a namespace doesn't mean
   const creatable = await namespacesAllowing(
     kube,
@@ -54,10 +55,7 @@ export default async function NewBucketPage({ searchParams }: { searchParams: Pr
         reached.length === 0 ? (
           <NoNamespaces />
         ) : (
-          <p className={styles.empty}>
-            You can see {reached.length === 1 ? "a namespace" : "some namespaces"}, but not make buckets in them. A
-            cluster admin can change that.
-          </p>
+          <CantMakeHere seen={reached.length} action="make buckets" />
         )
       ) : (
         <BucketForm initial={emptyBucketForm(namespace ?? only ?? "")} namespaces={choices} users={users} />

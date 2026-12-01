@@ -5,6 +5,10 @@
  * The capabilities are labels other manifests select on, so this page
  * explains each before listing them: someone toggling one should know
  * what it lets in, and what turning it off takes away.
+ *
+ * The cluster's own namespaces (kube-system, cert-manager and so on,
+ * lib/namespace/system.ts) are left out unless asked for with
+ * ?system=show: they're the cluster's machinery, not anyone's to use.
  */
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -22,16 +26,20 @@ import { CAPABILITIES, hasCapability } from "@/lib/capabilities";
 import { getKube } from "@/lib/kube";
 import { settle } from "@/lib/kube/client";
 import { acrossNamespaces, namespacesAllowing, reachableNamespaces } from "@/lib/namespace/access";
+import { tenantNamespaces } from "@/lib/namespace/system";
 
 export const metadata: Metadata = { title: "Namespaces" };
 
 /**
  * @returns
  */
-export default async function NamespacesPage() {
+export default async function NamespacesPage({ searchParams }: { searchParams: Promise<{ system?: string }> }) {
+  const showSystem = (await searchParams).system === "show";
   const kube = await getKube();
   const namespaces = await settle(() => reachableNamespaces(kube));
-  const reached = namespaces.ok ? namespaces.value : [];
+  const everything = namespaces.ok ? namespaces.value : [];
+  const reached = showSystem ? everything : tenantNamespaces(everything);
+  const hidden = everything.length - tenantNamespaces(everything).length;
   const [apps, changeable, canCreate] = await Promise.all([
     settle(() => acrossNamespaces(reached, (namespace) => kube.listWebApplications(namespace))),
     namespacesAllowing(
@@ -73,7 +81,7 @@ export default async function NamespacesPage() {
       </Grid>
 
       <section className={styles.section}>
-        {namespaces.ok && reached.length === 0 ? (
+        {namespaces.ok && everything.length === 0 ? (
           <NoNamespaces />
         ) : namespaces.ok ? (
           <Table
@@ -83,7 +91,7 @@ export default async function NamespacesPage() {
               ...CAPABILITIES.map((capability) => capability.title),
               { label: "Applications", numeric: true },
             ]}
-            rows={namespaces.value
+            rows={reached
               .toSorted((a, b) => a.metadata.name.localeCompare(b.metadata.name))
               .map((ns) => {
                 const name = ns.metadata.name;
@@ -122,6 +130,21 @@ export default async function NamespacesPage() {
           />
         ) : (
           <ErrorNotice error={namespaces.error} title="Couldn't list namespaces" />
+        )}
+        {hidden > 0 && (
+          <p className={styles.note}>
+            {showSystem ? (
+              <>
+                Showing the cluster&apos;s own namespaces too. <Link href="/namespaces">Hide them</Link>
+              </>
+            ) : (
+              <>
+                {hidden === 1 ? "One namespace is" : `${hidden} namespaces are`} the cluster&apos;s own, such as
+                kube-system and cert-manager, and not shown.{" "}
+                <Link href="/namespaces?system=show">Show {hidden === 1 ? "it" : "them"}</Link>
+              </>
+            )}
+          </p>
         )}
       </section>
     </>

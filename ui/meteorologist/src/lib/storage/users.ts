@@ -75,8 +75,11 @@ export function userEditHref(identity: S3Identity): string {
  * A user as a bucket's access can offer it.
  */
 export interface UserChoice {
+  // Its name in SeaweedFS
   user: string;
   namespace: string;
+  // The S3Identity's own name, for its page
+  resource: string;
   displayName?: string;
   disabled?: boolean;
 }
@@ -91,6 +94,7 @@ export function userChoices(identities: S3Identity[]): UserChoice[] {
   return identities.map((identity) => ({
     user: identityName(identity),
     namespace: identity.metadata.namespace ?? "",
+    resource: identity.metadata.name,
     displayName: identity.spec.account?.displayName,
     disabled: identity.spec.disabled,
   }));

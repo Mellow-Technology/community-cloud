@@ -12,10 +12,11 @@ import { Card } from "gui-mellow/Card";
 import { CodeBlock } from "gui-mellow/CodeBlock";
 import { Grid } from "gui-mellow/Grid";
 import { Stat } from "gui-mellow/Stat";
-import { StatusDot } from "gui-mellow/StatusDot";
 import { Table } from "gui-mellow/Table";
 import { stringify } from "yaml";
 
+import { ConditionsTable } from "@/components/ConditionsTable";
+import { ManagedBy } from "@/components/ManagedBy";
 import { BucketActions } from "@/components/BucketActions";
 import { DetailList } from "@/components/DetailList";
 import { ErrorNotice } from "@/components/ErrorNotice";
@@ -27,6 +28,10 @@ import { isNotFound, settle } from "@/lib/kube/client";
 import { formatBytes } from "@/lib/quantity";
 import { bucketDeletion, bucketHealth, bucketManager, bucketName, bucketUsage } from "@/lib/storage/present";
 import { BUCKET_GROUP, BUCKET_PLURAL } from "@/lib/storage/types";
+import { when } from "@/lib/format";
+import { reachableNamespaces } from "@/lib/namespace/access";
+import { visibleUsers } from "@/lib/storage/choices";
+import { userTabHref } from "@/lib/storage/userTabs";
 
 interface Params {
   namespace: string;
@@ -44,18 +49,6 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
 }
 
 /**
- * A timestamp, readably, or nothing.
- *
- * @param iso
- * @returns
- */
-function when(iso: string | undefined): string | undefined {
-  return iso
-    ? new Date(iso).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }) + " UTC"
-    : undefined;
-}
-
-/**
  * @param props
  * @param props.params
  * @returns
@@ -67,10 +60,13 @@ export default async function BucketPage({ params }: { params: Promise<Params> }
   const kube = await getKube();
   const allowed = (verb: string) =>
     kube.canI({ verb, resource: BUCKET_PLURAL, group: BUCKET_GROUP, namespace }).catch(() => false);
-  const [found, canEdit, canDelete] = await Promise.all([
+  const [found, canEdit, canDelete, users] = await Promise.all([
     settle(() => kube.getBucket(namespace, name)),
     allowed("update"),
     allowed("delete"),
+    // The users the person can see, to link those the bucket gives
+    // access to: its access names SeaweedFS users, not their namespaces
+    settle(() => reachableNamespaces(kube)).then((reached) => (reached.ok ? visibleUsers(kube, reached.value) : [])),
   ]);
   const back = { href: "/storage", label: "Storage" };
 
@@ -159,16 +155,7 @@ export default async function BucketPage({ params }: { params: Promise<Params> }
               },
               {
                 label: "Looked after by",
-                value:
-                  manager === undefined ? undefined : manager.href ? (
-                    <>
-                      <Link href={manager.href}>{manager.name}</Link>, through Cirrus
-                    </>
-                  ) : manager.kind === "installer" ? (
-                    "The installer"
-                  ) : (
-                    manager.name
-                  ),
+                value: manager && <ManagedBy manager={manager} detailed />,
               },
               { label: "Owner", value: status?.ownerIdentity ?? spec.owner },
               { label: "Counted", value: when(status?.usage?.lastUpdated) },
@@ -204,35 +191,26 @@ export default async function BucketPage({ params }: { params: Promise<Params> }
         {spec.access?.length ? (
           <Table
             columns={["User", "May"]}
-            rows={spec.access.map((each) => [<code key="user">{each.user}</code>, each.actions.join(", ")])}
+            rows={spec.access.map((each) => {
+              const user = users.find((candidate) => candidate.user === each.user);
+              return [
+                user ? (
+                  <Link key="user" href={userTabHref(user.namespace, user.resource, "edit")}>
+                    <code>{each.user}</code>
+                  </Link>
+                ) : (
+                  <code key="user">{each.user}</code>
+                ),
+                each.actions.join(", "),
+              ];
+            })}
           />
         ) : (
           <p className={styles.empty}>No users are given access, beyond SeaweedFS&apos;s admins.</p>
         )}
       </section>
 
-      <section className={styles.section}>
-        <h2 className={styles.heading}>Conditions</h2>
-        {status?.conditions?.length ? (
-          <Table
-            columns={["Condition", "Status", "Reason", "Message", "Since"]}
-            rows={status.conditions.map((condition) => [
-              condition.type,
-              <StatusDot
-                key="status"
-                tone={condition.status === "True" ? "success" : condition.status === "False" ? "danger" : "neutral"}
-              >
-                {condition.status}
-              </StatusDot>,
-              condition.reason ?? "",
-              condition.message ?? "",
-              when(condition.lastTransitionTime) ?? "",
-            ])}
-          />
-        ) : (
-          <p className={styles.empty}>SeaweedFS&apos;s operator hasn&apos;t reported any conditions yet.</p>
-        )}
-      </section>
+      <ConditionsTable conditions={status?.conditions} reporter="SeaweedFS's operator" />
 
       <section className={styles.section}>
         <Disclosure title="The resource, as stored">

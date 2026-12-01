@@ -1,3 +1,5 @@
+@use "gui-mellow/styles/mixins" as gm;
+
 // The frame around every page
 
 // What the clouds fill, behind everything else in it
@@ -20,4 +22,14 @@
 
 .main {
   padding-block: var(--gm-space-7) var(--gm-space-9);
+}
+
+// The theme toggle, which a phone's header has no room for beside the
+// menu: there, the system's light or dark setting is used
+.theme {
+  display: contents;
+
+  @include gm.below(sm) {
+    display: none;
+  }
 }

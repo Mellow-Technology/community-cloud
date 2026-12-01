@@ -44,7 +44,7 @@ import {
   toNamespaceForm,
 } from "@/lib/namespace/settings";
 import { namespacesAllowing } from "@/lib/namespace/access";
-import { namespaceTab } from "@/lib/namespace/tabs";
+import { namespaceTab, type NamespaceTab } from "@/lib/namespace/tabs";
 import { quotaFigures } from "@/lib/namespace/usage";
 import { POSTGRES_CLUSTER, POSTGRES_STORAGE, postgresDatabase } from "@/lib/postgres";
 import { GROUP, PLURAL } from "@/lib/webapp/types";
@@ -83,6 +83,7 @@ export default async function NamespacePage({
 }) {
   const name = decodeURIComponent((await params).name);
   const { tab } = await searchParams;
+  const selected = namespaceTab(tab);
   const kube = await getKube();
   const found = await settle(() => kube.getNamespace(name));
 
@@ -178,204 +179,204 @@ export default async function NamespacePage({
     <>
       <NamespaceHeader name={name} canDeploy={deploying.size > 0} />
 
-      <NamespaceTabs
-        namespace={name}
-        selected={namespaceTab(tab)}
-        panels={{
-          general: (
-            <>
-              <Grid min="300px" gap={5}>
-                <Card title="Capabilities" level={2}>
-                  <DetailList
-                    items={CAPABILITIES.map((capability) => ({
-                      label: capability.title,
-                      value: (
-                        <CapabilitySwitch
-                          namespace={name}
-                          capability={capability.id}
-                          enabled={hasCapability(namespace.metadata.labels, capability)}
-                          readOnly={!canLabel}
-                        />
-                      ),
-                    }))}
-                  />
-                  <DetailList items={[{ label: "Region", value: describePlacement(namespace.metadata) }]} />
-                </Card>
-
-                <Card title="Postgres server" level={2}>
-                  {!clusters.ok ? (
-                    <ErrorNotice error={clusters.error} title="Couldn't look for it" />
-                  ) : postgres ? (
+      <NamespaceTabs namespace={name} selected={selected}>
+        {
+          {
+            general: (
+              <>
+                <Grid min="300px" gap={5}>
+                  <Card title="Capabilities" level={2}>
                     <DetailList
-                      items={[
-                        {
-                          label: "State",
-                          value: (
-                            <StatusDot tone={postgresTone(postgres)}>
-                              {postgres.status?.phase ?? "Not started yet"}
-                            </StatusDot>
-                          ),
-                        },
-                        {
-                          label: "Instances",
-                          value: `${postgres.status?.readyInstances ?? 0} of ${postgres.spec?.instances ?? 1} ready`,
-                        },
-                        { label: "Volume", value: postgres.spec?.storage?.size },
-                        { label: "Host", value: <code>{`${POSTGRES_CLUSTER}-rw.${name}.svc`}</code> },
-                        {
-                          label: "Databases",
-                          value: usingPostgres.length
-                            ? usingPostgres
-                                .map((app) => `${postgresDatabase(app.metadata.name)}, for ${app.metadata.name}`)
-                                .join("; ")
-                            : "None yet",
-                        },
-                      ]}
+                      items={CAPABILITIES.map((capability) => ({
+                        label: capability.title,
+                        value: (
+                          <CapabilitySwitch
+                            namespace={name}
+                            capability={capability.id}
+                            enabled={hasCapability(namespace.metadata.labels, capability)}
+                            readOnly={!canLabel}
+                          />
+                        ),
+                      }))}
+                    />
+                    <DetailList items={[{ label: "Region", value: describePlacement(namespace.metadata) }]} />
+                  </Card>
+
+                  <Card title="Postgres server" level={2}>
+                    {!clusters.ok ? (
+                      <ErrorNotice error={clusters.error} title="Couldn't look for it" />
+                    ) : postgres ? (
+                      <DetailList
+                        items={[
+                          {
+                            label: "State",
+                            value: (
+                              <StatusDot tone={postgresTone(postgres)}>
+                                {postgres.status?.phase ?? "Not started yet"}
+                              </StatusDot>
+                            ),
+                          },
+                          {
+                            label: "Instances",
+                            value: `${postgres.status?.readyInstances ?? 0} of ${postgres.spec?.instances ?? 1} ready`,
+                          },
+                          { label: "Volume", value: postgres.spec?.storage?.size },
+                          { label: "Host", value: <code>{`${POSTGRES_CLUSTER}-rw.${name}.svc`}</code> },
+                          {
+                            label: "Databases",
+                            value: usingPostgres.length
+                              ? usingPostgres
+                                  .map((app) => `${postgresDatabase(app.metadata.name)}, for ${app.metadata.name}`)
+                                  .join("; ")
+                              : "None yet",
+                          },
+                        ]}
+                      />
+                    ) : (
+                      <p className={styles.empty}>
+                        None yet. Cirrus starts <code>{POSTGRES_CLUSTER}</code>, with a {POSTGRES_STORAGE} volume, when
+                        the first application here asks for a database, and every later one gets a database of its own
+                        on it. It stays when the applications go.
+                      </p>
+                    )}
+                  </Card>
+                </Grid>
+
+                {usage.length > 0 && (
+                  <section className={styles.section}>
+                    <h2 className={styles.heading}>Usage</h2>
+                    <Grid min="180px" gap={4}>
+                      {usage.map((each) => (
+                        <Stat
+                          key={each.key}
+                          label={each.label}
+                          value={each.used}
+                          total={each.limit}
+                          unit={each.unit}
+                          meter={each.comparable}
+                        />
+                      ))}
+                    </Grid>
+                  </section>
+                )}
+
+                {quotas.ok && quotas.value.some((quota) => quota.metadata.name !== SETTINGS_NAME) && (
+                  <section className={styles.section}>
+                    <h2 className={styles.heading}>Other quotas</h2>
+                    <p className={styles.empty}>Made outside Meteorologist, and left as they are. They apply too.</p>
+                    <Table
+                      columns={["Quota", "Limits"]}
+                      rows={quotas.value
+                        .filter((quota) => quota.metadata.name !== SETTINGS_NAME)
+                        .map((quota) => [
+                          quota.metadata.name,
+                          Object.entries(quota.spec?.hard ?? {})
+                            .map(([key, value]) => `${key}=${value}`)
+                            .join(", "),
+                        ])}
+                    />
+                  </section>
+                )}
+
+                <section className={styles.section}>
+                  <h2 className={styles.heading}>Settings</h2>
+                  {!canChangeSettings ? (
+                    <p className={styles.empty}>
+                      The region, limits and default registries here are set by a cluster admin.
+                    </p>
+                  ) : settingsReadable ? (
+                    <NamespaceSettingsForm
+                      initial={toNamespaceForm(name, namespace.metadata, ours, limitRange.value, serviceAccount.value)}
+                      existing={{
+                        pullSecrets: secrets.ok
+                          ? secrets.value
+                              .filter((secret) => secret.type === PULL_SECRET_TYPE)
+                              .map((secret) => secret.name)
+                          : [],
+                        hasPostgres: postgres !== undefined,
+                        storageUsed: ours?.status?.used?.["requests.storage"],
+                      }}
+                      regions={regions.ok ? regions.value : []}
                     />
                   ) : (
-                    <p className={styles.empty}>
-                      None yet. Cirrus starts <code>{POSTGRES_CLUSTER}</code>, with a {POSTGRES_STORAGE} volume, when
-                      the first application here asks for a database, and every later one gets a database of its own on
-                      it. It stays when the applications go.
-                    </p>
+                    <ErrorNotice
+                      error={[quotas, limitRange, serviceAccount].find((read) => !read.ok)?.error}
+                      title="Couldn't read this namespace's settings"
+                    />
                   )}
-                </Card>
-              </Grid>
-
-              {usage.length > 0 && (
-                <section className={styles.section}>
-                  <h2 className={styles.heading}>Usage</h2>
-                  <Grid min="180px" gap={4}>
-                    {usage.map((each) => (
-                      <Stat
-                        key={each.key}
-                        label={each.label}
-                        value={each.used}
-                        total={each.limit}
-                        unit={each.unit}
-                        meter={each.comparable}
-                      />
-                    ))}
-                  </Grid>
                 </section>
-              )}
-
-              {quotas.ok && quotas.value.some((quota) => quota.metadata.name !== SETTINGS_NAME) && (
-                <section className={styles.section}>
-                  <h2 className={styles.heading}>Other quotas</h2>
-                  <p className={styles.empty}>Made outside Meteorologist, and left as they are. They apply too.</p>
-                  <Table
-                    columns={["Quota", "Limits"]}
-                    rows={quotas.value
-                      .filter((quota) => quota.metadata.name !== SETTINGS_NAME)
-                      .map((quota) => [
-                        quota.metadata.name,
-                        Object.entries(quota.spec?.hard ?? {})
-                          .map(([key, value]) => `${key}=${value}`)
-                          .join(", "),
-                      ])}
-                  />
-                </section>
-              )}
-
+              </>
+            ),
+            dns: (
               <section className={styles.section}>
-                <h2 className={styles.heading}>Settings</h2>
-                {!canChangeSettings ? (
+                <h2 className={styles.heading}>DNS</h2>
+                {dns.ok ? (
+                  <NamespaceDns namespace={name} providers={dns.value} />
+                ) : isForbidden(dns.error) ? (
                   <p className={styles.empty}>
-                    The region, limits and default registries here are set by a cluster admin.
+                    DNS providers belong to the whole cluster, so only cluster admins see and change them.
                   </p>
-                ) : settingsReadable ? (
-                  <NamespaceSettingsForm
-                    initial={toNamespaceForm(name, namespace.metadata, ours, limitRange.value, serviceAccount.value)}
-                    existing={{
-                      pullSecrets: secrets.ok
-                        ? secrets.value
-                            .filter((secret) => secret.type === PULL_SECRET_TYPE)
-                            .map((secret) => secret.name)
-                        : [],
-                      hasPostgres: postgres !== undefined,
-                      storageUsed: ours?.status?.used?.["requests.storage"],
-                    }}
-                    regions={regions.ok ? regions.value : []}
-                  />
                 ) : (
-                  <ErrorNotice
-                    error={[quotas, limitRange, serviceAccount].find((read) => !read.ok)?.error}
-                    title="Couldn't read this namespace's settings"
-                  />
+                  <ErrorNotice error={dns.error} title="Couldn't list DNS providers" />
                 )}
               </section>
-            </>
-          ),
-          dns: (
-            <section className={styles.section}>
-              <h2 className={styles.heading}>DNS</h2>
-              {dns.ok ? (
-                <NamespaceDns namespace={name} providers={dns.value} />
-              ) : isForbidden(dns.error) ? (
-                <p className={styles.empty}>
-                  DNS providers belong to the whole cluster, so only cluster admins see and change them.
-                </p>
-              ) : (
-                <ErrorNotice error={dns.error} title="Couldn't list DNS providers" />
-              )}
-            </section>
-          ),
-          forges: (
-            <>
-              {secrets.ok ? (
-                <GitLabConnections namespace={name} connections={connections} usedBy={usedBy} />
-              ) : isForbidden(secrets.error) ? (
-                <p className={styles.empty}>
-                  GitLab connections are kept in Secrets, and you don&apos;t have access to the Secrets in this
-                  namespace.
-                </p>
-              ) : (
-                <ErrorNotice error={secrets.error} title="Couldn't list this namespace's Secrets" />
-              )}
-              {builds.ok ? (
-                <GitLabBuilds
-                  namespace={name}
-                  configured={buildSettings !== undefined}
-                  build={buildSettings?.build ?? {}}
-                  projects={Object.entries(buildSettings?.projects ?? {}).map(([project, build]) => ({
-                    project,
-                    build,
-                  }))}
-                  exampleUrls={
-                    buildSettings && {
-                      dockerfile: includeUrl(getPublicUrl(), "dockerfile", name, buildSettings.key, "group/project"),
-                      bake: includeUrl(getPublicUrl(), "bake", name, buildSettings.key, "group/project"),
-                    }
-                  }
-                />
-              ) : (
-                <ErrorNotice error={builds.error} title="Couldn't read this namespace's GitLab build settings" />
-              )}
-            </>
-          ),
-          environment:
-            sharedConfig.ok || sharedSecretKeys.ok ? (
-              <SharedEnvironment namespace={name} values={sharedValues} canEdit={changingConfig.size > 0} />
-            ) : (
-              <ErrorNotice error={sharedConfig.error} title="Couldn't read this namespace's shared environment" />
             ),
-          agents: agents.ok ? (
-            <AgentTokens
-              namespace={name}
-              agents={agents.value}
-              canManage={binding.size > 0}
-              publicUrl={getPublicUrl()}
-            />
-          ) : isForbidden(agents.error) ? (
-            <p className={styles.empty}>
-              Agents are ServiceAccounts, and you don&apos;t have access to the ServiceAccounts in this namespace.
-            </p>
-          ) : (
-            <ErrorNotice error={agents.error} title="Couldn't list this namespace's agents" />
-          ),
-        }}
-      />
+            forges: (
+              <>
+                {secrets.ok ? (
+                  <GitLabConnections namespace={name} connections={connections} usedBy={usedBy} />
+                ) : isForbidden(secrets.error) ? (
+                  <p className={styles.empty}>
+                    GitLab connections are kept in Secrets, and you don&apos;t have access to the Secrets in this
+                    namespace.
+                  </p>
+                ) : (
+                  <ErrorNotice error={secrets.error} title="Couldn't list this namespace's Secrets" />
+                )}
+                {builds.ok ? (
+                  <GitLabBuilds
+                    namespace={name}
+                    configured={buildSettings !== undefined}
+                    build={buildSettings?.build ?? {}}
+                    projects={Object.entries(buildSettings?.projects ?? {}).map(([project, build]) => ({
+                      project,
+                      build,
+                    }))}
+                    exampleUrls={
+                      buildSettings && {
+                        dockerfile: includeUrl(getPublicUrl(), "dockerfile", name, buildSettings.key, "group/project"),
+                        bake: includeUrl(getPublicUrl(), "bake", name, buildSettings.key, "group/project"),
+                      }
+                    }
+                  />
+                ) : (
+                  <ErrorNotice error={builds.error} title="Couldn't read this namespace's GitLab build settings" />
+                )}
+              </>
+            ),
+            environment:
+              sharedConfig.ok || sharedSecretKeys.ok ? (
+                <SharedEnvironment namespace={name} values={sharedValues} canEdit={changingConfig.size > 0} />
+              ) : (
+                <ErrorNotice error={sharedConfig.error} title="Couldn't read this namespace's shared environment" />
+              ),
+            agents: agents.ok ? (
+              <AgentTokens
+                namespace={name}
+                agents={agents.value}
+                canManage={binding.size > 0}
+                publicUrl={getPublicUrl()}
+              />
+            ) : isForbidden(agents.error) ? (
+              <p className={styles.empty}>
+                Agents are ServiceAccounts, and you don&apos;t have access to the ServiceAccounts in this namespace.
+              </p>
+            ) : (
+              <ErrorNotice error={agents.error} title="Couldn't list this namespace's agents" />
+            ),
+          }[selected as Exclude<NamespaceTab, "applications" | "storage">]
+        }
+      </NamespaceTabs>
     </>
   );
 }

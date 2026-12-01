@@ -14,7 +14,14 @@ import { loadUser } from "@/lib/storage/loadUser";
 import { newKeyNames } from "@/lib/storage/keys";
 import { identityName } from "@/lib/storage/users";
 
-export const metadata: Metadata = { title: "Access keys" };
+/**
+ * @param props
+ * @param props.params
+ * @returns
+ */
+export async function generateMetadata({ params }: { params: Promise<{ name: string }> }): Promise<Metadata> {
+  return { title: `Access keys for ${decodeURIComponent((await params).name)}` };
+}
 
 /**
  * @param props
@@ -27,7 +34,7 @@ export default async function UserKeysPage({
   searchParams,
 }: {
   params: Promise<{ namespace: string; name: string }>;
-  // Set by the Add user form when the user was made and its key wasn't
+  // Set by the new user form when the user was made and its key wasn't
   searchParams: Promise<{ keyError?: string }>;
 }) {
   const { namespace, name } = await params;
