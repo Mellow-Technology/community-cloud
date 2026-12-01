@@ -8,9 +8,28 @@
   margin-block-start: var(--gm-space-8);
 }
 
+// A section first on the page, right under its header
+.lead {
+  margin-block-end: var(--gm-space-7);
+}
+
 .heading {
   margin: 0 0 var(--gm-space-4);
   font-size: var(--gm-text-xl);
+}
+
+// A section's heading with a link to more of it on the right
+.headingRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--gm-space-2) var(--gm-space-4);
+  margin-block-end: var(--gm-space-4);
+
+  .heading {
+    margin: 0;
+  }
 }
 
 .healthRow {

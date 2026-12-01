@@ -26,6 +26,9 @@
  * as broken. Choosing a site shows its nodes and the traffic between
  * them (./SiteDiagram.tsx), too close together to see at this scale.
  *
+ * On the overview page it's the map alone: no tables of flows, and
+ * choosing a site opens it on the map's own page.
+ *
  * It asks for fresh data every ten seconds, and stops while the tab
  * isn't being looked at.
  */
@@ -104,12 +107,26 @@ function siteTone(site: Site): "success" | "warning" | "danger" {
  * @param props.initial the map as the page was drawn
  * @param props.land the land, as an SVG path
  * @param props.sphere the Earth's outline, as an SVG path
+ * @param props.site the site chosen to begin with, by its id
+ * @param props.overview the map alone, its sites links to the map's page
  * @returns
  */
-export function NetworkMap({ initial, land, sphere }: { initial: MapData; land: string; sphere: string }) {
+export function NetworkMap({
+  initial,
+  land,
+  sphere,
+  site: initialSite,
+  overview = false,
+}: {
+  initial: MapData;
+  land: string;
+  sphere: string;
+  site?: string;
+  overview?: boolean;
+}) {
   const [data, setData] = useState(initial);
   const [problem, setProblem] = useState<string>();
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState(initialSite);
 
   useEffect(() => {
     let stopped = false;
@@ -254,20 +271,9 @@ export function NetworkMap({ initial, land, sphere }: { initial: MapData; land: 
             const between = within.get(each.id);
             const out = leaving.get(each.id)?.total ?? 0;
             const into = entering.get(each.id)?.total ?? 0;
-            return (
-              <g
-                key={each.id}
-                className={styles.site}
-                data-tone={siteTone(each)}
-                data-selected={each.id === selected || undefined}
-                onClick={() => setSelected(each.id === selected ? undefined : each.id)}
-                role="button"
-                tabIndex={0}
-                aria-label={`${each.name}, ${each.nodes.length} nodes${gateway ? ", with a gateway" : ""}`}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") setSelected(each.id);
-                }}
-              >
+            const label = `${each.name}, ${each.nodes.length} nodes${gateway ? ", with a gateway" : ""}`;
+            const marks = (
+              <>
                 {between !== undefined && between.total > 0 && (
                   <Ring
                     at={[x, y]}
@@ -287,11 +293,39 @@ export function NetworkMap({ initial, land, sphere }: { initial: MapData; land: 
                   {each.name}
                 </text>
                 <title>{`${each.name}: ${each.nodes.filter((node) => node.ready).length} of ${each.nodes.length} nodes ready${gateway ? ", with a gateway" : ""}${each.approximate ? ", placed by its country" : ""}${out > 0 || into > 0 ? `; ${rate(out)} flows/s out of the cluster, ${rate(into)} in` : ""}`}</title>
+              </>
+            );
+            // On the overview, a link to the site on the map's page
+            return overview ? (
+              <a
+                key={each.id}
+                href={`/map?site=${encodeURIComponent(each.id)}`}
+                className={styles.site}
+                data-tone={siteTone(each)}
+                aria-label={label}
+              >
+                {marks}
+              </a>
+            ) : (
+              <g
+                key={each.id}
+                className={styles.site}
+                data-tone={siteTone(each)}
+                data-selected={each.id === selected || undefined}
+                onClick={() => setSelected(each.id === selected ? undefined : each.id)}
+                role="button"
+                tabIndex={0}
+                aria-label={label}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") setSelected(each.id);
+                }}
+              >
+                {marks}
               </g>
             );
           })}
         </svg>
-        <Legend seconds={data.traffic.seconds} />
+        <Legend seconds={data.traffic.seconds} overview={overview} />
       </figure>
 
       {unplaced.length > 0 && (
@@ -300,61 +334,63 @@ export function NetworkMap({ initial, land, sphere }: { initial: MapData; land: 
         </p>
       )}
 
-      <div className={styles.panels}>
-        {site !== undefined && (
-          <Card title={site.name} level={2}>
-            <SiteDiagram site={site} links={data.nodeLinks} />
-            <p className={styles.note}>
-              Lines are flows between its nodes, and a ring round a node is flows between pods on it; paced against the
-              busiest in the site.
-            </p>
-            <Table
-              columns={["Node", "State", "Roles"]}
-              rows={site.nodes.map((node) => [
-                node.name,
-                <Badge key="state" tone={node.ready ? "success" : "danger"}>
-                  {node.ready ? "Ready" : "Not ready"}
-                </Badge>,
-                node.roles.join(", ") || "—",
-              ])}
-            />
-            <h3 className={styles.subheading}>Traffic from its nodes, and into the cluster through them</h3>
-            <Table
-              columns={["From", "To", "Flows/s", "Dropped/s"]}
-              rows={data.nodeLinks
-                .filter((link) => (link.from === undefined ? siteNodes.has(link.to ?? "") : siteNodes.has(link.from)))
-                .slice(0, 15)
-                .map((link) => [
-                  link.from ?? "Outside the cluster",
+      {!overview && (
+        <div className={styles.panels}>
+          {site !== undefined && (
+            <Card title={site.name} level={2}>
+              <SiteDiagram site={site} links={data.nodeLinks} />
+              <p className={styles.note}>
+                Lines are flows between its nodes, and a ring round a node is flows between pods on it; paced against
+                the busiest in the site.
+              </p>
+              <Table
+                columns={["Node", "State", "Roles"]}
+                rows={site.nodes.map((node) => [
+                  node.name,
+                  <Badge key="state" tone={node.ready ? "success" : "danger"}>
+                    {node.ready ? "Ready" : "Not ready"}
+                  </Badge>,
+                  node.roles.join(", ") || "—",
+                ])}
+              />
+              <h3 className={styles.subheading}>Traffic from its nodes, and into the cluster through them</h3>
+              <Table
+                columns={["From", "To", "Flows/s", "Dropped/s"]}
+                rows={data.nodeLinks
+                  .filter((link) => (link.from === undefined ? siteNodes.has(link.to ?? "") : siteNodes.has(link.from)))
+                  .slice(0, 15)
+                  .map((link) => [
+                    link.from ?? "Outside the cluster",
+                    link.to === undefined
+                      ? "Outside the cluster"
+                      : `${link.to}${nodeSite.get(link.to) === site.id ? "" : ` (${byId.get(nodeSite.get(link.to) ?? "")?.name ?? "elsewhere"})`}`,
+                    rate(link.forwarded),
+                    link.dropped > 0 ? rate(link.dropped) : "—",
+                  ])}
+              />
+            </Card>
+          )}
+          <Card title="Busiest links" level={2}>
+            {shownLinks.length === 0 ? (
+              <p className={styles.note}>No traffic to show yet.</p>
+            ) : (
+              <Table
+                columns={["From", "To", "Flows/s", "Dropped/s"]}
+                rows={shownLinks.map((link) => [
+                  link.from === undefined ? "Outside the cluster" : (byId.get(link.from)?.name ?? link.from),
                   link.to === undefined
                     ? "Outside the cluster"
-                    : `${link.to}${nodeSite.get(link.to) === site.id ? "" : ` (${byId.get(nodeSite.get(link.to) ?? "")?.name ?? "elsewhere"})`}`,
+                    : link.to === link.from
+                      ? "Within the site"
+                      : (byId.get(link.to)?.name ?? link.to),
                   rate(link.forwarded),
                   link.dropped > 0 ? rate(link.dropped) : "—",
                 ])}
-            />
+              />
+            )}
           </Card>
-        )}
-        <Card title="Busiest links" level={2}>
-          {shownLinks.length === 0 ? (
-            <p className={styles.note}>No traffic to show yet.</p>
-          ) : (
-            <Table
-              columns={["From", "To", "Flows/s", "Dropped/s"]}
-              rows={shownLinks.map((link) => [
-                link.from === undefined ? "Outside the cluster" : (byId.get(link.from)?.name ?? link.from),
-                link.to === undefined
-                  ? "Outside the cluster"
-                  : link.to === link.from
-                    ? "Within the site"
-                    : (byId.get(link.to)?.name ?? link.to),
-                rate(link.forwarded),
-                link.dropped > 0 ? rate(link.dropped) : "—",
-              ])}
-            />
-          )}
-        </Card>
-      </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -391,9 +427,10 @@ function LegendItem({ label, wide, children }: { label: string; wide?: boolean; 
  *
  * @param props
  * @param props.seconds what the rates are over
+ * @param props.overview its sites open the map's page
  * @returns
  */
-function Legend({ seconds }: { seconds: number }) {
+function Legend({ seconds, overview }: { seconds: number; overview: boolean }) {
   return (
     <figcaption className={styles.legend}>
       <p className={styles.trafficTitle}>
@@ -444,7 +481,7 @@ function Legend({ seconds }: { seconds: number }) {
         <LegendItem label="Placed by its country">
           <circle cx={14} cy={8} r={5.5} className={`${styles.marker} ${styles.approximate}`} data-tone="success" />
         </LegendItem>
-        <li>Choose a site for its nodes.</li>
+        <li>{overview ? "Choose a site to open it on the map." : "Choose a site for its nodes."}</li>
       </ul>
     </figcaption>
   );

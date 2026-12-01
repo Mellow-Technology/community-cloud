@@ -21,9 +21,13 @@ export const metadata: Metadata = { title: "Network map" };
 export const dynamic = "force-dynamic";
 
 /**
+ * @param props
+ * @param props.searchParams a site to open, by its id, as the overview's
+ *   map links to
  * @returns
  */
-export default async function MapPage() {
+export default async function MapPage({ searchParams }: { searchParams: Promise<{ site?: string }> }) {
+  const { site } = await searchParams;
   const map = await settle(async () => getNetworkMap(await getKube()));
   const world = worldPaths();
 
@@ -35,7 +39,7 @@ export default async function MapPage() {
         description="Where the cluster's nodes are, and how busy the links between them have been over the last minute."
       />
       {map.ok ? (
-        <NetworkMap initial={map.value} land={world.land} sphere={world.sphere} />
+        <NetworkMap initial={map.value} land={world.land} sphere={world.sphere} site={site} />
       ) : isForbidden(map.error) ? (
         <p className={styles.empty}>The network map is for cluster admins: it needs nodes to be listable.</p>
       ) : (
