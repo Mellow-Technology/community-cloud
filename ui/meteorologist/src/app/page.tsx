@@ -1,7 +1,8 @@
 /**
  * @file
  * The landing page: how the cluster and the applications are doing, each of them
- * worst first, and the way to everything else.
+ * worst first, under the network map for those who may see it, and the
+ * way to everything else.
  */
 import Link from "next/link";
 import { Badge } from "gui-mellow/Badge";
@@ -12,6 +13,7 @@ import { Stat } from "gui-mellow/Stat";
 import { Table } from "gui-mellow/Table";
 
 import { ErrorNotice } from "@/components/ErrorNotice";
+import { NetworkMap } from "@/components/NetworkMap";
 import { certificateCell } from "@/components/CertificateBadge";
 import { ClusterPanel } from "@/components/ClusterPanel";
 import { HealthBadge } from "@/components/HealthBadge";
@@ -20,7 +22,9 @@ import { NoNamespaces } from "@/components/NoNamespaces";
 import { PageHeader } from "@/components/PageHeader";
 import { CAPABILITIES, hasCapability } from "@/lib/capabilities";
 import { getKube } from "@/lib/kube";
-import { settle } from "@/lib/kube/client";
+import { isForbidden, settle } from "@/lib/kube/client";
+import { worldPaths } from "@/lib/map/geography";
+import { getNetworkMap } from "@/lib/map/network";
 import { acrossNamespaces, namespacesAllowing, reachableNamespaces } from "@/lib/namespace/access";
 import { HEALTH_ORDER, appHealth, countHealth, presentHealth } from "@/lib/webapp/health";
 import { GROUP, PLURAL } from "@/lib/webapp/types";
@@ -34,7 +38,7 @@ export default async function OverviewPage() {
   const kube = await getKube();
   const namespaces = await settle(() => reachableNamespaces(kube));
   const reached = namespaces.ok ? namespaces.value : [];
-  const [apps, certificates, usage, deployable] = await Promise.all([
+  const [apps, certificates, usage, deployable, map] = await Promise.all([
     settle(() => acrossNamespaces(reached, (namespace) => kube.listWebApplications(namespace))),
     settle(() => acrossNamespaces(reached, (namespace) => kube.listCertificates(namespace))),
     settle(() => kube.getClusterUsage()),
@@ -43,6 +47,7 @@ export default async function OverviewPage() {
       { verb: "create", resource: PLURAL, group: GROUP },
       reached.map((ns) => ns.metadata.name),
     ),
+    settle(() => getNetworkMap(kube)),
   ]);
 
   const counts = apps.ok ? countHealth(apps.value) : undefined;
@@ -67,15 +72,34 @@ export default async function OverviewPage() {
 
       {namespaces.ok && reached.length === 0 && <NoNamespaces />}
 
-      <Grid min="180px" gap={4} className={styles.stats}>
-        <Stat label="Applications" value={total ?? "—"} />
-        <Stat label="Healthy" value={counts?.healthy ?? "—"} total={total} separator="of" />
-        <Stat
-          label="Need attention"
-          value={counts && total !== undefined ? total - counts.healthy - counts.deleting : "—"}
-        />
-        <Stat label="Namespaces" value={namespaces.ok ? namespaces.value.length : "—"} />
-      </Grid>
+      {/* Only for those who can list nodes: for anyone else it isn't there */}
+      {map.ok ? (
+        <section className={styles.lead}>
+          <div className={styles.headingRow}>
+            <h2 className={styles.heading}>Network map</h2>
+            <Link href="/map">Open the map →</Link>
+          </div>
+          <NetworkMap initial={map.value} {...worldPaths()} overview />
+        </section>
+      ) : (
+        !isForbidden(map.error) && <ErrorNotice error={map.error} title="Couldn't draw the network map" />
+      )}
+
+      <section className={styles.stats}>
+        <div className={styles.headingRow}>
+          <h2 className={styles.heading}>Applications</h2>
+          <Link href="/apps">All applications →</Link>
+        </div>
+        <Grid min="180px" gap={4}>
+          <Stat label="Applications" value={total ?? "—"} />
+          <Stat label="Healthy" value={counts?.healthy ?? "—"} total={total} separator="of" />
+          <Stat
+            label="Need attention"
+            value={counts && total !== undefined ? total - counts.healthy - counts.deleting : "—"}
+          />
+          <Stat label="Namespaces" value={namespaces.ok ? namespaces.value.length : "—"} />
+        </Grid>
+      </section>
 
       {!apps.ok && <ErrorNotice error={apps.error} title="Couldn't list applications" />}
 

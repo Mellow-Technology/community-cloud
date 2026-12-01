@@ -12,7 +12,9 @@ know about:
   pipeline) is shown apart, as its forge status, so a running
   application with a broken webhook isn't called degraded. This, the
   applications list and each application's page update by themselves
-  (see [Live status](#live-status)).
+  (see [Live status](#live-status)). For people who can list nodes it
+  also shows the network map, without its tables, and choosing a site
+  opens it on the map's own page.
 - **Namespaces**: which Community Cloud capabilities each namespace has,
   with a switch to turn each one on or off. A capability is a label
   that the cluster's shared services select on:
@@ -166,7 +168,7 @@ know about:
   Only L3/L4 flows are counted, as a request through the Gateway also
   comes as an L7 flow. Choosing a site draws its nodes and the traffic
   between them, a ring round a node for traffic between pods on it, and
-  lists their traffic.
+  lists their traffic; `/map?site=` opens with that site chosen.
 
 - **Storage**, in two tabs, each with its own address and the
   namespace filter carried between them:
