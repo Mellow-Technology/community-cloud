@@ -46,6 +46,15 @@ export interface ForgeReport {
   connection: string;
   ready: boolean;
   problem?: string;
+  // Its builder, once the rest is ready (operators/cirrus/src/forge/builder.rs)
+  builds?: {
+    ready: boolean;
+    // build-node: on nodes kept for builds; shared: alongside everything else
+    placement: string;
+    // cc-buildkit, or unconfined where that profile isn't loaded
+    apparmor: string;
+    problem?: string;
+  };
 }
 
 export interface Capabilities {

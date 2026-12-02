@@ -44,6 +44,28 @@ export interface ForgejoApi {
    * @returns names under the owner, e.g. ["shop", "shop/web"]
    */
   listImages(owner: string, repository: string): Promise<string[]>;
+
+  /**
+   * Whether a file is on a branch.
+   *
+   * @param repository owner/name
+   * @param path
+   * @param branch
+   * @returns
+   */
+  hasFile(repository: string, path: string, branch: string): Promise<boolean>;
+
+  /**
+   * Commit a new file to a branch.
+   *
+   * @param repository owner/name
+   * @param path
+   * @param content
+   * @param branch
+   * @param message
+   * @returns the commit
+   */
+  addFile(repository: string, path: string, content: string, branch: string, message: string): Promise<string>;
 }
 
 // Long enough for a slow Forgejo, short enough that a form waiting on
@@ -90,22 +112,30 @@ interface RawRepository {
  * @returns
  */
 function realForgejo(url: string, token: string): ForgejoApi {
-  const get = async <T>(path: string): Promise<T> => {
-    let response: Response;
+  const call = async (path: string, init: RequestInit = {}): Promise<Response> => {
     try {
-      response = await fetch(`${url}/api/v1${path}`, {
-        headers: { Authorization: `token ${token}`, Accept: "application/json" },
+      return await fetch(`${url}/api/v1${path}`, {
+        ...init,
+        headers: {
+          Authorization: `token ${token}`,
+          Accept: "application/json",
+          ...(init.body ? { "Content-Type": "application/json" } : {}),
+        },
         signal: AbortSignal.timeout(TIMEOUT_MS),
         cache: "no-store",
       });
     } catch (error) {
       throw new Error(`${url} couldn't be reached: ${error instanceof Error ? error.message : String(error)}`);
     }
+  };
+  const get = async <T>(path: string): Promise<T> => {
+    const response = await call(path);
     if (!response.ok) {
       throw new Error(describe(response.status, await response.text()));
     }
     return (await response.json()) as T;
   };
+  const repo = (repository: string) => repository.split("/").map(encodeURIComponent).join("/");
 
   return {
     whoAmI: async () => (await get<{ login: string }>("/user")).login,
@@ -134,6 +164,27 @@ function realForgejo(url: string, token: string): ForgejoApi {
         .filter((name) => name.toLowerCase() === lower || name.toLowerCase().startsWith(`${lower}/`))
         .toSorted();
     },
+    hasFile: async (repository, path, branch) => {
+      const response = await call(
+        `/repos/${repo(repository)}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(branch)}`,
+      );
+      if (response.status === 404) return false;
+      if (!response.ok) throw new Error(describe(response.status, await response.text()));
+      return true;
+    },
+    addFile: async (repository, path, content, branch, message) => {
+      const response = await call(`/repos/${repo(repository)}/contents`, {
+        method: "POST",
+        body: JSON.stringify({
+          branch,
+          message,
+          files: [{ operation: "create", path, content: Buffer.from(content).toString("base64") }],
+        }),
+      });
+      if (!response.ok) throw new Error(describe(response.status, await response.text()));
+      const made = (await response.json()) as { commit?: { sha?: string } };
+      return made.commit?.sha ?? "";
+    },
   };
 }
 
@@ -158,7 +209,15 @@ const FIXTURE_REPOSITORIES: ForgejoRepository[] = [
   },
 ];
 
+// What fixtures' pretend Forgejo has committed, by repository and path
+const fixtureFiles = new Set<string>(["team-shop/checkout:.forgejo/workflows/cirrus-build.yaml"]);
+
 const fixtureForgejo: ForgejoApi = {
+  hasFile: async (repository, path) => fixtureFiles.has(`${repository}:${path}`),
+  addFile: async (repository, path) => {
+    fixtureFiles.add(`${repository}:${path}`);
+    return "0123456789abcdef0123456789abcdef01234567";
+  },
   whoAmI: async () => "cirrus-team-shop",
   searchRepositories: async (search) =>
     FIXTURE_REPOSITORIES.filter(

@@ -1246,6 +1246,7 @@ function fixtureForgeReport(namespace: string): ForgeReport {
     registry: FIXTURE_FORGEJO.registry,
     connection: FORGEJO_BUILTIN_CONNECTION,
     ready: true,
+    builds: { ready: true, placement: "shared", apparmor: "unconfined" },
   };
 }
 

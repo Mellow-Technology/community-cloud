@@ -20,8 +20,10 @@ import { unstable_rethrow } from "next/navigation";
 import { TOKEN_LIFETIMES, agentNameProblem, type AgentToken } from "./agents/tokens";
 import { CAPABILITIES, capabilityLabelPatch, type CapabilityId } from "./capabilities";
 import { forgejoFor } from "./forgejo/api";
+import { WORKFLOW_PATH, buildWorkflow } from "./forgejo/workflow";
 import { findBuiltinForgejo } from "./forgejo/builtin";
 import {
+  BUILTIN_CONNECTION as FORGEJO_BUILTIN_CONNECTION,
   CONNECTION_KEY as FORGEJO_CONNECTION_KEY,
   CONNECTION_LABEL as FORGEJO_CONNECTION_LABEL,
   FORGE_ANNOTATION,
@@ -793,6 +795,60 @@ export async function findForgejoImages(
     const suggested = forgejoImageFor(found.connection, repository);
     return { images: images.length > 0 ? images : [suggested], suggested };
   });
+}
+
+/**
+ * Whether a repository on the cluster's own Forgejo has the build
+ * workflow on a branch.
+ *
+ * @param namespace
+ * @param repository owner/name
+ * @param branch
+ * @returns
+ */
+export async function hasForgejoBuild(
+  namespace: string,
+  repository: string,
+  branch: string,
+): Promise<ActionResult<boolean>> {
+  return run(async () => {
+    const { token, apiUrl } = await forgejoConnectionWithToken(await getKube(), namespace, FORGEJO_BUILTIN_CONNECTION);
+    return forgejoFor(apiUrl, token).hasFile(repository, WORKFLOW_PATH, branch);
+  });
+}
+
+/**
+ * Commits the build workflow to a repository on the cluster's own
+ * Forgejo, so each push to the branch builds its image on the
+ * namespace's builder, for Cirrus to roll out.
+ *
+ * @param namespace
+ * @param repository owner/name
+ * @param branch
+ * @returns the commit
+ */
+export async function addForgejoBuild(
+  namespace: string,
+  repository: string,
+  branch: string,
+): Promise<ActionResult<{ commit: string }>> {
+  const result = await run(async () => {
+    const { token, apiUrl } = await forgejoConnectionWithToken(await getKube(), namespace, FORGEJO_BUILTIN_CONNECTION);
+    const forgejo = forgejoFor(apiUrl, token);
+    if (await forgejo.hasFile(repository, WORKFLOW_PATH, branch)) {
+      throw new Error(`${repository} already has ${WORKFLOW_PATH} on ${branch}.`);
+    }
+    const commit = await forgejo.addFile(
+      repository,
+      WORKFLOW_PATH,
+      buildWorkflow(branch),
+      branch,
+      "Build the image on each push, for Cirrus to roll out",
+    );
+    return { commit };
+  });
+  revalidatePath("/", "layout");
+  return result;
 }
 
 /**

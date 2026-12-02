@@ -123,6 +123,16 @@ export function ForgejoConnections({
                 </code>{" "}
                 are rolled out. Cirrus keeps the token in <code>{report.connection}</code>
                 {(usedBy[own.name] ?? []).length > 0 ? `, used by ${(usedBy[own.name] ?? []).join(", ")}` : ""}.
+                <br />
+                {report.builds === undefined
+                  ? "Its builder isn't set up yet."
+                  : report.builds.problem
+                    ? `Its builder isn't set up: ${report.builds.problem}`
+                    : `Builds run on ${namespace}'s builder${report.builds.ready ? "" : " (starting)"}, ${
+                        report.builds.placement === "build-node"
+                          ? `on the cluster's build node${report.builds.apparmor === "cc-buildkit" ? ", under its cc-buildkit AppArmor profile" : ", with AppArmor off until the build-node bundle loads its profile"}`
+                          : "sharing nodes with everything else, with AppArmor off (see docs/builds.md)"
+                      }.`}
               </Alert>
             ) : report?.problem ? (
               <Alert tone="danger" title="Cirrus couldn't set it up yet">

@@ -370,6 +370,13 @@ it. The spec names only the repository: Cirrus finds the Forgejo and
 the token itself. Meteorologist reaches the cluster's own Forgejo's
 API inside the cluster, at the address its record gives.
 
+**Builds.** An application from a repository on the cluster's own
+Forgejo has a "Building on Forgejo" section. **Add the build workflow**
+commits `.forgejo/workflows/cirrus-build.yaml` (`src/lib/forgejo/workflow.ts`),
+which runs `cc-build` on the namespace's builder for each push. The
+section and the Forges tab say where builds run: on a build node, or
+sharing nodes with AppArmor off. See `docs/builds.md`.
+
 **Any other Forgejo.** A connection is added on the Forges tab from
 an address and a token, checked with Forgejo first. It's an Opaque
 Secret labelled `community-cloud.technology/forge-connection=true`,
