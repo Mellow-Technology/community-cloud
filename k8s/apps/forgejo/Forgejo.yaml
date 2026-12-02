@@ -71,7 +71,14 @@ spec:
         # Migrates the database, and makes the administrator and the
         # sign in through Authentik. See Forgejo.provision.yaml.
         - name: provision
-          image: codeberg.org/forgejo/forgejo:15.0.12-rootless
+          # From Forgejo's own registry rather than Codeberg's: the same
+          # image, by tag and digest, served far faster to the cluster's
+          # nodes (2026-12-02: about 2.4 MB/s against 150 KB/s, slow
+          # enough that a pull on Codeberg stalled and never finished).
+          # 17 is a stable release rather than an LTS one, so it's
+          # supported for months, not years: move with Forgejo's
+          # releases. Both containers name the same image.
+          image: code.forgejo.org/forgejo/forgejo:17.0.2-rootless
           imagePullPolicy: IfNotPresent
           command: ["/usr/local/bin/docker-entrypoint.sh"]
           args: ["bash", "/opt/community-cloud/provision.sh"]
@@ -156,7 +163,7 @@ spec:
               readOnly: true
       containers:
         - name: forgejo
-          image: codeberg.org/forgejo/forgejo:15.0.12-rootless
+          image: code.forgejo.org/forgejo/forgejo:17.0.2-rootless
           imagePullPolicy: IfNotPresent
           envFrom: *envFrom
           # Only what Forgejo itself reads; the administrator's
