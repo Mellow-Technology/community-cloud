@@ -31,6 +31,23 @@ community-cloud doctor cc.config.json        # ask the cluster how it's doing
 
 For how the pieces fit together, see the [documentation index](../docs/index.md).
 
+## What you need
+
+Memory, by what a node does:
+
+| Node | Minimum | Recommended | What it carries |
+|---|---|---|---|
+| **Server** (control plane) | 8 GB | 12–16 GB | K3s, and the platform's services (networking, storage, sign in, monitoring, Postgres, Meteorologist, Cirrus), plus applications |
+| **Agent** | 4 GB | 8 GB | K3s's agent and the per-node parts of networking and storage, plus applications |
+
+- **The minimums.** A single server at the minimum runs the platform with little room for anything else: enough to try Community Cloud out. An agent at the minimum takes a few small applications.
+- **The recommended figures** leave room for applications, the page cache that Postgres and object storage live on, and spikes. Take the top of the server's range (16 GB) if you're installing office applications beyond the defaults, such as Twenty, Mattermost or Documenso. They take about 1 GB each.
+- **Local models** (the `local-ai` bundle and the models service) need their own memory, on top of a node's tier: as much as the models they load. The service sets aside about 8 GB today.
+- **A build node** (the `build` role; see [Builds](../docs/builds.md)) runs only builds. Size it as an agent, by how big your builds are: 8 GB is a comfortable start.
+- **Several servers** each carry their share of the platform, so each still wants the server tier.
+
+These are estimates from a running cluster, not yet measured on a fresh install (CC-99). Postgres and object storage grow with what's kept in them.
+
 ## Configuration
 
 Everything the installer does comes from one JSON file, conventionally

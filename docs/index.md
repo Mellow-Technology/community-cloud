@@ -14,6 +14,7 @@ clusters. It ships as a single executable with every manifest under
 from — no Bun, no Node, no checkout.
 
 Full configuration reference: [installer/README.md](../installer/README.md#configuration).
+How much memory each node needs: [What you need](../installer/README.md#what-you-need).
 
 ### Commands
 
