@@ -444,6 +444,12 @@ export const CiliumCommands: CommandSpec[] = [
         '[ -z "$unready" ] || { echo "Not every node is Ready: $unready" >&2; exit 1; }',
       ];
 
+      // Envoy at debug or trace logs request headers, keys and all
+      checks.push(
+        'envoyLog=$(cilium config view | awk \'$1 == "envoy-default-log-level" {print $2}\')',
+        'case "$envoyLog" in debug|trace) echo "Cilium\'s Envoy logs at $envoyLog, which writes request headers, credentials included, to its log" >&2; exit 1 ;; esac',
+      );
+
       if (getCiliumConfig(config).kubeProxyReplacement !== false) {
         checks.push(
           'replacement=$(cilium config view | awk \'$1 == "kube-proxy-replacement" {print $2}\')',

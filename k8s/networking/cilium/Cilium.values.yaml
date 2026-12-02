@@ -90,6 +90,11 @@ l2announcements:
 envoy:
   enabled: true
   useOriginalSourceAddress: false
+  # Debug logs every request's headers, Authorization included, so any
+  # key passing through an L7 policy would end up in the logs. It's
+  # also about 15,000 lines per node every two minutes.
+  log:
+    defaultLevel: info
   # Nothing scrapes it, and it's on by default, on 9964 on every
   # interface of every node, with no setting for the address
   prometheus:
