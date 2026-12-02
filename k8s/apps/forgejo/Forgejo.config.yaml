@@ -1,0 +1,143 @@
+# Forgejo's configuration.
+#
+# Forgejo reads an app.ini, and its image writes one on first start
+# and then sets whatever the environment says in it on every start: a
+# variable FORGEJO__<section>__<KEY> is KEY in [section], with a "."
+# in a section's name spelled _0X2E_. So this is app.ini, written as
+# environment variables. Everything here is safe to read. The secrets
+# — the database password, the keys to its bucket, the mail password —
+# come from their own Secrets in Forgejo.yaml, and the key it encrypts
+# with is read from a file there.
+#
+# The app.ini is on Forgejo's volume, and a setting taken out of here
+# stays in it, since nothing removes it. Change a setting rather than
+# deleting it, or take it out of the file on the volume as well.
+#
+# Forgejo generates a few secrets of its own on first start — the
+# token its own commands call it with, and the keys it signs OAuth and
+# LFS tokens with — and saves them in the same app.ini, which is why
+# the file is kept rather than made afresh.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: forgejo
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+data:
+  FORGEJO__DEFAULT__APP_NAME: "Forgejo"
+
+  # Where people reach it, which is also the address it puts in clone
+  # links and in the links it sends
+  FORGEJO__server__DOMAIN: {{ .Values.domain.git | quote }}
+  FORGEJO__server__ROOT_URL: {{ printf "https://%s/" .Values.domain.git | quote }}
+  FORGEJO__server__PROTOCOL: "http"
+  FORGEJO__server__HTTP_PORT: "3000"
+  FORGEJO__server__LFS_START_SERVER: "true"
+
+  # Git over SSH too, from Forgejo's own SSH server, on 2222 in the pod.
+  # People reach it on port 1337 of the cluster's addresses, through a
+  # TCP listener on the cluster Gateway (Forgejo.network.yaml): SSH has
+  # no hostname to route on, so it can't share 443, and 22 there is the
+  # gateway nodes' own sshd. SSH_PORT is what Forgejo puts in clone
+  # links, ssh://git@<domain.git>:1337/owner/repository.git. Its host
+  # keys are kept on its volume, under /var/lib/gitea.
+  FORGEJO__server__DISABLE_SSH: "false"
+  FORGEJO__server__START_SSH_SERVER: "true"
+  FORGEJO__server__SSH_DOMAIN: {{ .Values.domain.git | quote }}
+  FORGEJO__server__SSH_PORT: "1337"
+  FORGEJO__server__SSH_LISTEN_PORT: "2222"
+
+  # Nothing fetched from anywhere else: no avatars from Gravatar, no
+  # scripts or fonts from a CDN, and no asking Forgejo's own servers
+  # whether there's a newer release. Community Cloud aims for privacy
+  # by default.
+  FORGEJO__server__OFFLINE_MODE: "true"
+  FORGEJO__picture__DISABLE_GRAVATAR: "true"
+  FORGEJO__picture__ENABLE_FEDERATED_AVATAR: "false"
+  FORGEJO__cron_0X2E_update_checker__ENABLED: "false"
+
+  # Its database in cc-postgres, from Forgejo.database.yaml. TLS is
+  # always on in CloudNativePG; "require" uses it without asking
+  # Forgejo to trust the cluster's own certificate authority.
+  FORGEJO__database__DB_TYPE: "postgres"
+  FORGEJO__database__HOST: "cc-postgres-rw:5432"
+  FORGEJO__database__NAME: "forgejo"
+  FORGEJO__database__SSL_MODE: "require"
+
+  # Set up from here rather than from its install page, which would
+  # otherwise be the first thing anyone reaching it saw — and would let
+  # them choose the database and the administrator
+  FORGEJO__security__INSTALL_LOCK: "true"
+  FORGEJO__security__SECRET_KEY_URI: "file:/etc/forgejo/secret-key/password"
+
+  # Accounts come from Authentik: one is made the first time someone
+  # signs in through it, and there's no other way to make one apart
+  # from an administrator's. So who may use Forgejo is whoever
+  # Authentik lets through. The administrator made by the install,
+  # and accounts an administrator makes, sign in with a password.
+  FORGEJO__service__DISABLE_REGISTRATION: "false"
+  FORGEJO__service__ALLOW_ONLY_EXTERNAL_REGISTRATION: "true"
+  FORGEJO__service__SHOW_REGISTRATION_BUTTON: "false"
+  FORGEJO__openid__ENABLE_OPENID_SIGNIN: "false"
+  FORGEJO__openid__ENABLE_OPENID_SIGNUP: "false"
+
+  # A new account is named after its Authentik username. Someone whose
+  # name or address is already an account's is asked to sign in to
+  # that account to link the two, rather than being given it.
+  FORGEJO__oauth2_client__ENABLE_AUTO_REGISTRATION: "true"
+  FORGEJO__oauth2_client__USERNAME: "nickname"
+  FORGEJO__oauth2_client__ACCOUNT_LINKING: "login"
+  FORGEJO__oauth2_client__UPDATE_AVATAR: "false"
+
+  # Public repositories can still be read without an account, but the
+  # form for a new repository starts at private, and nobody's address
+  # is shown unless they choose to show it. The API makes a repository
+  # public unless it's asked for a private one, whatever this says.
+  FORGEJO__service__REQUIRE_SIGNIN_VIEW: "false"
+  FORGEJO__service__DEFAULT_KEEP_EMAIL_PRIVATE: "true"
+  FORGEJO__repository__DEFAULT_PRIVATE: "private"
+
+  # Everything that isn't a repository goes in its bucket, from
+  # Forgejo.storage.yaml — LFS, attachments, avatars and packages,
+  # each under its own prefix — in the cluster's SeaweedFS, addressed
+  # by path and over plain HTTP inside the cluster. Forgejo fetches
+  # and sends on what's asked for, rather than redirecting browsers to
+  # a bucket they can't reach.
+  FORGEJO__storage__STORAGE_TYPE: "minio"
+  FORGEJO__storage__MINIO_ENDPOINT: {{ .Values.objectStorage.host | quote }}
+  FORGEJO__storage__MINIO_LOCATION: {{ .Values.objectStorage.region | quote }}
+  FORGEJO__storage__MINIO_BUCKET: "forgejo"
+  FORGEJO__storage__MINIO_USE_SSL: "false"
+  FORGEJO__storage__SERVE_DIRECT: "false"
+
+  # Webhooks go to addresses on the internet, and to Cirrus inside the
+  # cluster by its Service's name, which is how it hears that an image
+  # was pushed. Anything else private stays out of reach. The name has
+  # to be the one Cirrus gives Forgejo, exactly: Forgejo matches it
+  # before resolving it.
+  FORGEJO__webhook__ALLOWED_HOST_LIST: "external,cirrus.community-cloud.svc.cluster.local"
+
+  # Forgejo Actions, for builds. Runners are Cirrus's: one per namespace
+  # with the Forgejo capability, registered to its organization
+  # (operators/cirrus/src/forge/builder.rs). A workflow's "uses:" is
+  # looked up here rather than on code.forgejo.org, so nothing is fetched
+  # from outside; Meteorologist's build workflow uses none.
+  FORGEJO__actions__ENABLED: "true"
+  FORGEJO__actions__DEFAULT_ACTIONS_URL: "self"
+
+  # Mail through the namespace's mail server, from "smtp" in the
+  # configuration, with the username and password from the cc-smtp
+  # Secret in Forgejo.yaml. "enabled" is always written, since a
+  # setting left out stays as it was.
+{{ if .Values.mail.enabled }}
+  FORGEJO__mailer__ENABLED: "true"
+  FORGEJO__mailer__PROTOCOL: {{ .Values.mail.protocol | quote }}
+  FORGEJO__mailer__SMTP_ADDR: {{ .Values.mail.host | quote }}
+  FORGEJO__mailer__SMTP_PORT: {{ .Values.mail.port | quote }}
+  FORGEJO__mailer__FROM: {{ printf "Forgejo <forgejo@%s>" .Values.mail.fromDomain | quote }}
+  FORGEJO__service__ENABLE_NOTIFY_MAIL: "true"
+{{ else }}
+  FORGEJO__mailer__ENABLED: "false"
+  FORGEJO__service__ENABLE_NOTIFY_MAIL: "false"
+{{ end }}

@@ -20,8 +20,23 @@
  */
 import type { Agent } from "../agents/tokens";
 import { ENV_LABEL, SHARED_ENV } from "../environment";
-import { getCapability } from "../capabilities";
-import { CAPABILITIES_CONFIG_MAP, CAPABILITIES_KEY, SERVICES, type Capabilities } from "../mcp/capabilities";
+import { getCapability, hasCapability, type CapabilityId } from "../capabilities";
+import {
+  CAPABILITIES_CONFIG_MAP,
+  CAPABILITIES_KEY,
+  SERVICES,
+  type Capabilities,
+  type ForgeReport,
+} from "../mcp/capabilities";
+import {
+  BUILTIN_ANNOTATION as FORGEJO_BUILTIN_ANNOTATION,
+  BUILTIN_CONNECTION as FORGEJO_BUILTIN_CONNECTION,
+  CONNECTION_LABEL as FORGEJO_CONNECTION_LABEL,
+  FORGE_ANNOTATION,
+  ORG_ANNOTATION as FORGEJO_ORG_ANNOTATION,
+  REGISTRY_ANNOTATION as FORGEJO_REGISTRY_ANNOTATION,
+  URL_ANNOTATION as FORGEJO_URL_ANNOTATION,
+} from "../forgejo/connections";
 import type { NodeUsage } from "../cluster";
 import type { MapNode } from "../map/sites";
 import { DNS_API_VERSION, DNS_KIND, DNS_NAMESPACE, type DnsProvider } from "../dns/types";
@@ -223,7 +238,7 @@ function fixtureNode(name: string, cores: number, memory: number, usedCores: num
  * @param ids
  * @returns
  */
-function capabilityLabels(...ids: Array<"gateway" | "buckets">): Record<string, string> {
+function capabilityLabels(...ids: CapabilityId[]): Record<string, string> {
   return Object.fromEntries(ids.map((id) => [getCapability(id).label, getCapability(id).value]));
 }
 
@@ -458,7 +473,7 @@ function seed(): FixtureStore {
       "app.kubernetes.io/managed-by": "community-cloud",
     }),
     namespace("team-shop", {
-      ...capabilityLabels("gateway"),
+      ...capabilityLabels("gateway", "forgejo"),
       "placement.community-cloud.technology/region": "sea",
       "placement.community-cloud.technology/affinity": "required",
     }),
@@ -759,6 +774,7 @@ function seed(): FixtureStore {
           creationTimestamp: CREATED,
         },
       ],
+      fixtureForgejoConnection("team-shop"),
       [
         "team-shop/pull-registry-gitlab-com",
         {
@@ -930,6 +946,23 @@ function seed(): FixtureStore {
             admin: { secret: { namespace: "cc-office", name: "picoclaw-launcher", key: "password" } },
           },
         }),
+        withForge(
+          packageRecord({
+            name: "forgejo",
+            namespace: "cc-office",
+            rollout: ["deployment/forgejo"],
+            updated: CREATED,
+            app: {
+              title: "Forgejo",
+              url: `${FIXTURE_FORGEJO.url}/`,
+              signIn: "authentik",
+              admin: {
+                secret: { namespace: "cc-office", name: "forgejo-admin", key: "password" },
+                login: "admin@example.test",
+              },
+            },
+          }),
+        ),
         // Not an application, so not on the Office page
         packageRecord({ name: "cert-manager", namespace: "cert-manager", chartVersion: "v1.19.1", rollout: [] }),
       ].map((each): [string, ConfigMap] => [key(RECORD_NAMESPACE, each.metadata.name), each]),
@@ -947,6 +980,7 @@ function seed(): FixtureStore {
             { name: "SMTP_PORT", kind: "plain", value: "587" },
             { name: "SENDGRID_API_KEY", kind: "secret" },
           ],
+          fixtureForgeReport("team-shop"),
         ),
         capabilitiesFor("cc-office", {}),
         {
@@ -1147,6 +1181,75 @@ function inNamespace<T extends { metadata: { namespace?: string } }>(map: Map<st
   return [...map.values()].filter((item) => namespace === undefined || item.metadata.namespace === namespace);
 }
 
+// The cluster's own Forgejo, as fixtures has it
+const FIXTURE_FORGEJO = {
+  url: "https://git.example.org",
+  apiUrl: "http://forgejo.cc-office.svc.cluster.local:3000",
+  registry: "git.example.org",
+};
+
+/**
+ * A package record with the forge block the installer gives Forgejo's.
+ *
+ * @param record
+ * @returns
+ */
+function withForge(record: ConfigMap): ConfigMap {
+  const text = record.data?.[RECORD_KEY] ?? "{}";
+  const forge = {
+    kind: "forgejo",
+    url: `${FIXTURE_FORGEJO.url}/`,
+    apiUrl: `${FIXTURE_FORGEJO.apiUrl}/`,
+    registry: FIXTURE_FORGEJO.registry,
+    admin: { secret: { namespace: "cc-office", name: "forgejo-admin", key: "password" }, username: "forgejo-admin" },
+  };
+  return { ...record, data: { [RECORD_KEY]: JSON.stringify({ ...JSON.parse(text), forge }) } };
+}
+
+/**
+ * The connection Cirrus makes for a namespace with the Forgejo
+ * capability.
+ *
+ * @param namespace
+ * @returns
+ */
+function fixtureForgejoConnection(namespace: string): [string, FixtureSecret] {
+  return [
+    key(namespace, FORGEJO_BUILTIN_CONNECTION),
+    {
+      type: "Opaque",
+      data: { token: "forgejo-fixture-token", username: `cirrus-${namespace}` },
+      labels: { [FORGEJO_CONNECTION_LABEL]: "true", "app.kubernetes.io/managed-by": "cirrus" },
+      annotations: {
+        [FORGE_ANNOTATION]: "forgejo",
+        [FORGEJO_URL_ANNOTATION]: FIXTURE_FORGEJO.url,
+        [FORGEJO_BUILTIN_ANNOTATION]: "true",
+        [FORGEJO_ORG_ANNOTATION]: namespace,
+        [FORGEJO_REGISTRY_ANNOTATION]: FIXTURE_FORGEJO.registry,
+      },
+      creationTimestamp: CREATED,
+    },
+  ];
+}
+
+/**
+ * What Cirrus reports once it's set a namespace up on Forgejo.
+ *
+ * @param namespace
+ * @returns
+ */
+function fixtureForgeReport(namespace: string): ForgeReport {
+  return {
+    kind: "forgejo",
+    url: FIXTURE_FORGEJO.url,
+    organization: namespace,
+    registry: FIXTURE_FORGEJO.registry,
+    connection: FORGEJO_BUILTIN_CONNECTION,
+    ready: true,
+    builds: { ready: true, placement: "shared", apparmor: "unconfined" },
+  };
+}
+
 /**
  * A cirrus-capabilities ConfigMap, as Cirrus writes it, with
  * everything available but the services given, which aren't for the
@@ -1160,6 +1263,7 @@ function capabilitiesFor(
   namespace: string,
   missing: Partial<Record<(typeof SERVICES)[number], string>>,
   shared: NonNullable<Capabilities["shared"]> = [],
+  forge?: ForgeReport,
 ): ConfigMap {
   const availability = (service: (typeof SERVICES)[number]) =>
     missing[service] === undefined ? { available: true } : { available: false, reason: missing[service] };
@@ -1197,6 +1301,7 @@ function capabilitiesFor(
       },
     ],
     shared,
+    ...(forge !== undefined ? { forge } : {}),
     gpus: [
       {
         vendor: "nvidia",
@@ -1476,6 +1581,24 @@ export function fixtureClient(): KubeClient {
     patchNamespaceLabels: async (name, patch) => {
       const ns = requireNamespace(name);
       ns.metadata.labels = merged(ns.metadata.labels, patch);
+      // Cirrus isn't here, so its part of the Forgejo capability is
+      // done straight away: the connection, and the report saying so
+      if (hasCapability(ns.metadata.labels, getCapability("forgejo"))) {
+        const [secretKey, secret] = fixtureForgejoConnection(name);
+        if (!store().secrets.has(secretKey)) store().secrets.set(secretKey, secret);
+        const reportKey = key(name, CAPABILITIES_CONFIG_MAP);
+        const existing = store().configMaps.get(reportKey);
+        const report = existing?.data?.[CAPABILITIES_KEY];
+        if (existing !== undefined && report !== undefined) {
+          const parsed = JSON.parse(report) as Capabilities;
+          existing.data = {
+            [CAPABILITIES_KEY]: JSON.stringify({ ...parsed, forge: fixtureForgeReport(name) }, null, 2),
+          };
+        } else {
+          store().configMaps.set(reportKey, capabilitiesFor(name, {}, [], fixtureForgeReport(name)));
+        }
+        store().version += 1;
+      }
       return copy(ns);
     },
 

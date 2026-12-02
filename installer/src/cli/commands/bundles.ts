@@ -16,6 +16,7 @@ import { BasePackageCommands } from "./BasePackages.ts";
 import { DevicePluginCommands, NvidiaCommands } from "./Nvidia.ts";
 import { AmdCommands, AmdDevicePluginCommands } from "./Amd.ts";
 import { NodeLabelCommands } from "./NodeLabels.ts";
+import { BuildNodeCommands } from "./BuildNode.ts";
 import { LvmCommands } from "./LVM.ts";
 import { LocalAiCommands } from "./LocalAi.ts";
 import { NetworkingCommands } from "./Networking.ts";
@@ -218,6 +219,12 @@ const builtInBundles: BundleDefinition[] = [
     teardown: true,
   },
   {
+    name: "forgejo",
+    description: "Install Forgejo into cc-office, signing in through Authentik",
+    commands: buildSinglePackageBundle("forgejo"),
+    checkedBy: "helm-charts",
+  },
+  {
     name: "gateway",
     description: "Give the cluster a way in from outside, from the control plane",
     commands: GatewayCommands,
@@ -381,6 +388,11 @@ const builtInBundles: BundleDefinition[] = [
     description: "Remove a node from the cluster, and check the cluster agrees",
     commands: NodeRemovedCommands,
     teardown: true,
+  },
+  {
+    name: "build-node",
+    description: "Keep build nodes for builds: the cc-buildkit AppArmor profile, and a label saying it's there",
+    commands: BuildNodeCommands,
   },
   {
     name: "nvidia",

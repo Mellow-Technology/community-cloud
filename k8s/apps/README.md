@@ -181,6 +181,70 @@ in its bucket itself, so SeaweedFS stays inside the cluster. The route
 has no request time limit, since each browser holds its live updates
 open as one long request.
 
+## Forgejo (`forgejo/`)
+
+[Forgejo](https://forgejo.org) is source control: git repositories,
+with issues, pull requests, and package registries, container images
+among them. Install it with the `forgejo` package; it's reached at
+`values.domain.git`.
+
+| File | What it is |
+|---|---|
+| `Forgejo.yaml` | The application: its web interface, API and git over HTTPS, on one port. |
+| `Forgejo.database.yaml` | Its role and database in cc-postgres. |
+| `Forgejo.storage.yaml` | Its volume, for the repositories, and its bucket in SeaweedFS, for everything else, with keys to only that. |
+| `Forgejo.config.yaml` | Its configuration: app.ini, as environment variables. |
+| `Forgejo.provision.yaml` | The script its first container runs: migrations, the first administrator, and the sign in through Authentik. |
+| `Forgejo.network.yaml` | Its listeners on the cluster Gateway, and its routes. |
+| `Forgejo.blueprint.yaml` | Its client in Authentik — a blueprint, not a manifest. |
+
+Git wants its repositories on a local disk, so they're on a TopoLVM
+volume of `storage.allocations.forgejoGb`, which keeps the pod on the
+node the volume was first made on. What grows without anyone noticing
+— LFS objects, attachments, avatars, packages — is in its bucket, which
+Forgejo serves itself, so SeaweedFS stays inside the cluster.
+
+It signs in through Authentik with OpenID Connect, and makes an
+account for whoever Authentik lets through, named after their
+Authentik username. Someone whose name or address is already an
+account's is asked to sign in to that account to link the two. Sign up
+is otherwise off. The first administrator, `forgejo-admin`, is made
+with `values.adminEmail` and the password in the `forgejo-admin`
+Secret. Both of those live in Forgejo's database rather than its
+app.ini, so a first container makes them before Forgejo starts: the
+administrator only while there's none, and the sign in kept in step
+with the `forgejo-oidc` client every time.
+
+Git goes over HTTPS, with an access token (Settings → Applications)
+for a password, or over SSH on **port 1337** of the cluster's
+addresses, with a key added in Settings → SSH Keys. SSH goes through a
+TCP listener on the cluster Gateway and a `TCPRoute` to Forgejo's own
+SSH server on 2222. It can't share 443, since SSH has no hostname to
+route on, and 22 on those addresses is the gateway nodes' own `sshd`.
+A cluster behind a router (the Gateway's port-forward mode) needs 1337
+forwarded too. Forgejo
+Actions is on, with runners from Cirrus: one per namespace with the
+Forgejo capability (see [Builds](../../docs/builds.md)). The form
+for a new repository starts at private, and nothing is fetched from
+outside — avatars, fonts, update checks.
+
+Its package record (`cc-package-forgejo`) has a `forge` block:
+- its public address, which is also its container registry;
+- its address inside the cluster;
+- the `forgejo-admin` Secret.
+
+That's how Cirrus finds the built-in Forgejo and gives each namespace
+an organization, a bot and a token on it, without anyone pasting a
+token. Webhooks may go to the internet and to
+`cirrus.community-cloud.svc.cluster.local`, the name Cirrus gives it
+for its own hooks, but nowhere else private.
+
+Forgejo's image writes app.ini from the environment on every start,
+onto its volume, and Forgejo keeps the keys it generates for itself
+there too. So a setting taken out of `Forgejo.config.yaml` stays as it
+was; change it instead. The key it encrypts what it stores with is the
+`forgejo-secret-key` Secret, which shouldn't be replaced.
+
 ## ProjectSend (`projectsend/`)
 
 [ProjectSend](https://projectsend.org) is file sharing with clients.
@@ -309,7 +373,8 @@ Applications that send email read their namespace's server as
 `.Values.mail` — the installer renders a package's manifests for the
 package's namespace — with `enabled`, `host`, `port`, `fromDomain`, and
 the kind of TLS in the forms different applications want it: `scheme`
-(`smtps` or `smtp`), `implicitTls`, `startTls`, `ignoreTls`. The
+(`smtps` or `smtp`), `protocol` (`smtps`, `smtp+starttls` or `smtp`),
+`implicitTls`, `startTls`, `ignoreTls`. The
 username and password are in the `cc-smtp` Secret in the namespace;
 read them with `optional: true`, so the application still starts in a
 namespace given no mail. A pod annotation of `.Values.mail.revision`

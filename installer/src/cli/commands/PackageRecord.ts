@@ -78,6 +78,16 @@ export interface PackageRecord {
     admin?: RecordedAdmin;
     note?: string;
   };
+  // A source forge it runs: its public address, where it's reached
+  // inside the cluster, the registry its images are in, and its
+  // administrator's credentials, by reference
+  forge?: {
+    kind: string;
+    url: string;
+    apiUrl: string;
+    registry: string;
+    admin: { secret: { namespace: string; name: string; key: string }; username: string };
+  };
 }
 
 /**
@@ -140,6 +150,25 @@ export function buildPackageRecord(definition: PackageDefinition, config: CloudC
               },
             }),
       ...(app.note !== undefined ? { note: app.note } : {}),
+    };
+  }
+
+  if (definition.forge !== undefined) {
+    const { forge } = definition;
+    const host = readValue(config, forge.url, needer);
+    record.forge = {
+      kind: forge.kind,
+      url: `https://${host}/`,
+      apiUrl: `http://${forge.service}.${definition.namespace}.svc.cluster.local:${forge.port}/`,
+      registry: host,
+      admin: {
+        secret: {
+          namespace: definition.namespace,
+          name: forge.admin.secret,
+          key: forge.admin.key ?? DEFAULT_CREDENTIAL_KEY,
+        },
+        username: forge.admin.username,
+      },
     };
   }
 

@@ -32,6 +32,7 @@
  *   values, or anything else. The agent never sees what's in them, and
  *   replacing one with a plain value would put a secret in the spec.
  */
+import { BUILTIN_CONNECTION as FORGEJO_BUILTIN_CONNECTION } from "../forgejo/connections";
 import {
   DEFAULT_GITLAB_REF,
   DEFAULT_GITLAB_URL,
@@ -87,6 +88,7 @@ export interface ApplicationChanges {
     | false
     | null;
   gitlab?: { project: string; connection: string; url?: string; ref?: string };
+  forgejo?: { repository: string; connection?: string; url?: string; ref?: string; tags?: string };
 }
 
 // The form's fields, as an agent knows them: its own names for them
@@ -106,6 +108,9 @@ const FIELD_NAMES: Partial<Record<keyof WebApplicationForm, string>> = {
   gitlabTokenSecretName: "gitlab.connection",
   gitlabUrl: "gitlab.url",
   gitlabProject: "gitlab.project",
+  forgejoConnection: "forgejo.connection",
+  forgejoRepository: "forgejo.repository",
+  forgejoTags: "forgejo.tags",
 };
 
 /**
@@ -294,6 +299,31 @@ export function applyChanges(
     form.gitlabTokenSecretKey = DEFAULT_TOKEN_KEY;
     form.gitlabUrl = changes.gitlab.url ?? (base.gitlab ? base.gitlabUrl : DEFAULT_GITLAB_URL);
     form.gitlabRef = changes.gitlab.ref ?? (base.gitlab ? base.gitlabRef : DEFAULT_GITLAB_REF);
+  }
+
+  if (changes.forgejo !== undefined) {
+    const { repository, connection, url, ref, tags } = changes.forgejo;
+    // No connection, or Cirrus's own: the cluster's own Forgejo, named
+    // by nothing but the repository
+    const builtin = connection === undefined || connection === FORGEJO_BUILTIN_CONNECTION;
+    form.imageSource = "forgejo";
+    form.forgejo = true;
+    form.forgejoRepository = repository;
+    form.forgejoConnection = builtin ? FORGEJO_BUILTIN_CONNECTION : connection;
+    form.forgejoBuiltin = builtin;
+    form.forgejoUrl = builtin ? "" : (url ?? (base.forgejo && !base.forgejoBuiltin ? base.forgejoUrl : ""));
+    form.forgejoRef = ref ?? (base.forgejo ? base.forgejoRef : DEFAULT_GITLAB_REF);
+    // Given, tags decides; an empty one goes back to the branch; left
+    // out, whatever it followed stays
+    if (tags !== undefined) {
+      form.forgejoFollow = tags.trim() === "" ? "branch" : "tags";
+      if (tags.trim() !== "") form.forgejoTags = tags.trim();
+    } else if (!base.forgejo) {
+      form.forgejoFollow = "branch";
+    }
+    if (!builtin && form.forgejoUrl === "") {
+      problems.push("forgejo.url: another Forgejo's connection needs its address, as its connection shows.");
+    }
   }
 
   for (const [field, message] of Object.entries(validateForm(form))) {

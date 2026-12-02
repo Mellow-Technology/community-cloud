@@ -22,7 +22,7 @@ import { CONDITION_RELEASE_CHECKED, CONDITION_WEBHOOK, type WebApplication } fro
  *   found by the poll, every ten minutes
  * - no-image: the newest successful pipeline published no image under
  *   the tag Cirrus expects, so it isn't rolled out
- * - failing: Cirrus couldn't ask GitLab, so new releases aren't found
+ * - failing: Cirrus couldn't ask the forge, so new releases aren't found
  *   at all until it can
  * - pending: Cirrus hasn't reported on the forge yet
  */
@@ -73,9 +73,11 @@ function forge(state: ForgeState, ...messages: Array<string | undefined>): Forge
  * @returns
  */
 export function forgeStatus(app: WebApplication): ForgeStatus | undefined {
-  if (app.spec.source?.gitlab === undefined) {
+  const source = app.spec.source;
+  if (source?.gitlab === undefined && source?.forgejo === undefined) {
     return undefined;
   }
+  const name = source.forgejo !== undefined ? "Forgejo" : "GitLab";
   const conditions = app.status?.conditions;
   const webhook = findCondition(conditions, CONDITION_WEBHOOK);
   const checked = findCondition(conditions, CONDITION_RELEASE_CHECKED);
@@ -91,7 +93,7 @@ export function forgeStatus(app: WebApplication): ForgeStatus | undefined {
   if (checked?.status === "False") {
     return checked.reason === NO_IMAGE_REASON
       ? forge("no-image", checked.message, webhookProblem)
-      : forge("failing", checked.message || "Cirrus couldn't ask GitLab for the newest release.", webhookProblem);
+      : forge("failing", checked.message || `Cirrus couldn't ask ${name} for the newest release.`, webhookProblem);
   }
   if (webhookProblem !== undefined) {
     return forge("polling", webhookProblem);

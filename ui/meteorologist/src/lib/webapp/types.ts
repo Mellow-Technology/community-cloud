@@ -154,8 +154,22 @@ export interface GitLabSource {
   findImageByPushTime?: boolean;
 }
 
+// A repository on a Forgejo. With no url, the cluster's own Forgejo,
+// and with no tokenSecret, the token Cirrus made for the namespace
+// there (operators/cirrus/src/forge/provision.rs).
+export interface ForgejoSource {
+  url?: string;
+  repository: string;
+  ref?: string;
+  // Follow tags matching this pattern, such as v*, instead of ref
+  tags?: string;
+  tokenSecret?: SecretKeyRef;
+  imageTag?: string;
+}
+
 export interface SourceSpec {
   gitlab?: GitLabSource;
+  forgejo?: ForgejoSource;
 }
 
 /**

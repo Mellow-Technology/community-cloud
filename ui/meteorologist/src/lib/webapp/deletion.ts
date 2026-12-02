@@ -11,7 +11,7 @@
  *   once the application is gone.
  * - What it made elsewhere, it removes itself before letting the
  *   application go: the RabbitMQ vhost and user, which live in
- *   cc-office, and the GitLab webhook.
+ *   cc-office, and the forge's webhook.
  *
  * The data is kept on purpose. CloudNativePG leaves the database when
  * its Database resource goes, and SeaweedFS leaves the bucket and its
@@ -69,6 +69,11 @@ export function deletionSummary(app: WebApplication): DeletionSummary {
   }
   if (spec.source?.gitlab !== undefined) {
     removed.push(`The webhook on ${spec.source.gitlab.project} that tells it about new releases.`);
+  }
+  // The cluster's own Forgejo's hook is the namespace's organization's,
+  // and stays for the namespace's other applications
+  if (spec.source?.forgejo?.url !== undefined) {
+    removed.push(`The webhook on ${spec.source.forgejo.repository} that tells it about new releases.`);
   }
 
   return { removed, kept };

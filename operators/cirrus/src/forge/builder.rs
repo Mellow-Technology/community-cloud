@@ -1,0 +1,598 @@
+//! @file
+//! A namespace's builder: a Forgejo Actions runner, and BuildKit beside
+//! it, for its organization on the cluster's own Forgejo.
+//!
+//! A repository's workflow (Meteorologist commits one) runs `cc-build`
+//! on the builder for each push. That clones the commit, builds its
+//! Dockerfile, and pushes the image to Forgejo's registry tagged with the
+//! commit, where the namespace's hook tells Cirrus, which rolls it out.
+//!
+//! The builder is one Deployment, `cirrus-builder`, in the namespace,
+//! so its builds are the namespace's: its quota, its code, its token.
+//! Its runner is registered to the namespace's organization by Cirrus
+//! (../forge/forgejo.rs, register_runner), and the registration is
+//! kept in the Secret `cirrus-builder-runner`, so a restarted pod
+//! doesn't register again.
+//!
+//! How it's sandboxed (docs/builds.md has the reasoning):
+//!
+//! - **A user namespace** (`hostUsers: false`). Root in the pod is an
+//!   unprivileged user on the node, so `SYS_ADMIN`, which BuildKit needs
+//!   to mount each step's filesystem, only reaches the pod's own.
+//! - **The runtime's default seccomp profile.** BuildKit's runc is told
+//!   not to make a session keyring or pivot_root (`runc-nokeyring`),
+//!   the two things the profile refuses that it would otherwise do.
+//!   BuildKit's own process sandbox is off, so the pod, not each step,
+//!   is the boundary; it builds only this namespace's code.
+//! - **AppArmor:** containerd's default profile refuses mounts, so on a
+//!   build node with the `cc-buildkit` profile (the installer's
+//!   build-node bundle) it's that profile, which is the default with
+//!   mounts allowed, and elsewhere it's off.
+//! - **Placement:** on build nodes (role `build`, tainted for builds)
+//!   when the cluster has any, so a build can't reach anything else's
+//!   node; anywhere when it hasn't.
+//!
+//! Tested on K3s 1.36 with containerd 2.3, on 6.8 and 7.0 kernels.
+
+use std::collections::BTreeMap;
+
+use k8s_openapi::ByteString;
+use k8s_openapi::api::apps::v1::{Deployment, DeploymentSpec, DeploymentStrategy};
+use k8s_openapi::api::core::v1::{
+    AppArmorProfile, Capabilities, ConfigMap, ConfigMapVolumeSource, Container, EmptyDirVolumeSource, EnvVar, Node,
+    PodSecurityContext, PodSpec, PodTemplateSpec, ResourceRequirements, SeccompProfile, Secret, SecretVolumeSource,
+    SecurityContext, Toleration, Volume, VolumeMount,
+};
+use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelector;
+use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
+use kube::{Api, Client};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use super::builtin::BuiltinForgejo;
+use super::forgejo::Forgejo;
+use super::provision::{CONNECTION_SECRET, MANAGED_BY};
+use crate::error::Result;
+use crate::naming::short_hash;
+
+/// The builder, its runner's registration, and its scripts.
+pub const BUILDER: &str = "cirrus-builder";
+pub const RUNNER_SECRET: &str = "cirrus-builder-runner";
+const RUNNER_KEY: &str = ".runner";
+
+/// The label jobs run on, as a workflow's `runs-on` names it.
+pub const RUNS_ON: &str = "cc-build";
+
+/// How a node says it's kept for builds, has the profile, and keeps
+/// everything else off: as the installer sets them
+/// (installer/src/cli/commands/BuildNode.ts).
+pub const BUILD_ROLE_LABEL: &str = "node-role.kubernetes.io/build";
+pub const PROFILE_LABEL: &str = "community-cloud.technology/buildkit-apparmor";
+pub const BUILDS_TAINT: &str = "community-cloud.technology/builds";
+pub const PROFILE: &str = "cc-buildkit";
+
+// The images: Forgejo's runner, and BuildKit, both pinned
+pub const RUNNER_IMAGE: &str = "code.forgejo.org/forgejo/runner:13.2.1";
+pub const BUILDKIT_IMAGE: &str = "moby/buildkit:v0.34.2";
+
+// The runner runs as this user, and BuildKit's socket is its group's
+const RUNNER_UID: i64 = 1000;
+
+/// What a builder's runner and its build script are given.
+const CC_BUILD: &str = include_str!("builder/cc-build");
+const RUNC_WRAPPER: &str = include_str!("builder/runc-nokeyring");
+const RUNNER_CONFIG: &str = include_str!("builder/config.yaml");
+
+/// Where a builder runs, and how.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildsReport {
+    /// Whether its pod is up
+    pub ready: bool,
+    /// "build-node" when the cluster keeps nodes for builds, "shared"
+    /// when builds share nodes with everything else
+    pub placement: String,
+    /// The AppArmor profile builds run under: cc-buildkit, or
+    /// "unconfined" where it isn't loaded
+    pub apparmor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+/// Where builds go, from the cluster's nodes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placement {
+    /// Build nodes exist, so builds go only there
+    pub build_nodes: bool,
+    /// Every build node has the cc-buildkit profile
+    pub profile: bool,
+}
+
+/// Work out placement from the nodes.
+pub fn placement(nodes: &[Node]) -> Placement {
+    let label = |node: &Node, key: &str| {
+        node.metadata
+            .labels
+            .as_ref()
+            .and_then(|labels| labels.get(key))
+            .cloned()
+    };
+    let build: Vec<&Node> = nodes
+        .iter()
+        .filter(|node| label(node, BUILD_ROLE_LABEL).is_some())
+        .collect();
+    Placement {
+        build_nodes: !build.is_empty(),
+        profile: !build.is_empty()
+            && build
+                .iter()
+                .all(|node| label(node, PROFILE_LABEL).as_deref() == Some(PROFILE)),
+    }
+}
+
+/// The `.runner` file forgejo-runner reads, for a registration.
+pub fn runner_file(runner: &super::forgejo::RegisteredRunner, name: &str, address: &str) -> String {
+    json!({
+        "WARNING": "Made by Cirrus (operators/cirrus/src/forge/builder.rs). Deleting this Secret registers the runner again.",
+        "id": runner.id.parse::<i64>().unwrap_or_default(),
+        "uuid": runner.uuid,
+        "name": name,
+        "token": runner.token,
+        "address": address,
+        "labels": [format!("{RUNS_ON}:host")],
+    })
+    .to_string()
+}
+
+fn labels() -> BTreeMap<String, String> {
+    BTreeMap::from([
+        ("app.kubernetes.io/name".to_string(), BUILDER.to_string()),
+        (MANAGED_BY.0.to_string(), MANAGED_BY.1.to_string()),
+    ])
+}
+
+/// The scripts and the runner's settings.
+pub fn config_map(namespace: &str) -> ConfigMap {
+    ConfigMap {
+        metadata: ObjectMeta {
+            name: Some(BUILDER.to_string()),
+            namespace: Some(namespace.to_string()),
+            labels: Some(labels()),
+            ..Default::default()
+        },
+        data: Some(BTreeMap::from([
+            ("cc-build".to_string(), CC_BUILD.to_string()),
+            ("runc-nokeyring".to_string(), RUNC_WRAPPER.to_string()),
+            ("config.yaml".to_string(), RUNNER_CONFIG.to_string()),
+        ])),
+        ..Default::default()
+    }
+}
+
+fn mount(name: &str, path: &str, read_only: bool) -> VolumeMount {
+    VolumeMount {
+        name: name.to_string(),
+        mount_path: path.to_string(),
+        read_only: read_only.then_some(true),
+        ..Default::default()
+    }
+}
+
+fn empty_dir(name: &str) -> Volume {
+    Volume {
+        name: name.to_string(),
+        empty_dir: Some(EmptyDirVolumeSource::default()),
+        ..Default::default()
+    }
+}
+
+fn quantities(pairs: &[(&str, &str)]) -> BTreeMap<String, Quantity> {
+    pairs
+        .iter()
+        .map(|(key, value)| (key.to_string(), Quantity(value.to_string())))
+        .collect()
+}
+
+/// The builder's Deployment.
+pub fn deployment(namespace: &str, forge: &BuiltinForgejo, placement: &Placement) -> Deployment {
+    let scripts_hash = short_hash(&format!("{CC_BUILD}{RUNC_WRAPPER}{RUNNER_CONFIG}"), 12);
+    let app_armor = if placement.profile {
+        AppArmorProfile {
+            type_: "Localhost".to_string(),
+            localhost_profile: Some(PROFILE.to_string()),
+        }
+    } else {
+        AppArmorProfile {
+            type_: "Unconfined".to_string(),
+            localhost_profile: None,
+        }
+    };
+    let env = vec![
+        EnvVar {
+            name: "CC_REGISTRY".to_string(),
+            value: Some(forge.registry.clone()),
+            ..Default::default()
+        },
+        EnvVar {
+            name: "CC_FORGEJO_URL".to_string(),
+            value: Some(forge.api_url.clone()),
+            ..Default::default()
+        },
+        EnvVar {
+            name: "PATH".to_string(),
+            value: Some("/opt/cc:/opt/tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".to_string()),
+            ..Default::default()
+        },
+        EnvVar {
+            name: "HOME".to_string(),
+            value: Some("/tmp".to_string()),
+            ..Default::default()
+        },
+    ];
+
+    let pod = PodSpec {
+        host_users: Some(false),
+        automount_service_account_token: Some(false),
+        enable_service_links: Some(false),
+        security_context: Some(PodSecurityContext {
+            seccomp_profile: Some(SeccompProfile {
+                type_: "RuntimeDefault".to_string(),
+                ..Default::default()
+            }),
+            app_armor_profile: Some(app_armor),
+            ..Default::default()
+        }),
+        node_selector: placement
+            .build_nodes
+            .then(|| BTreeMap::from([(BUILD_ROLE_LABEL.to_string(), "build".to_string())])),
+        tolerations: placement.build_nodes.then(|| {
+            vec![Toleration {
+                key: Some(BUILDS_TAINT.to_string()),
+                operator: Some("Exists".to_string()),
+                effect: Some("NoSchedule".to_string()),
+                ..Default::default()
+            }]
+        }),
+        init_containers: Some(vec![Container {
+            name: "tools".to_string(),
+            image: Some(BUILDKIT_IMAGE.to_string()),
+            command: Some(vec![
+                "cp".into(),
+                "/usr/bin/buildctl".into(),
+                "/opt/tools/buildctl".into(),
+            ]),
+            volume_mounts: Some(vec![mount("tools", "/opt/tools", false)]),
+            ..Default::default()
+        }]),
+        containers: vec![
+            Container {
+                name: "buildkitd".to_string(),
+                image: Some(BUILDKIT_IMAGE.to_string()),
+                args: Some(vec![
+                    "--addr".into(),
+                    "unix:///run/buildkit/buildkitd.sock".into(),
+                    "--group".into(),
+                    RUNNER_UID.to_string(),
+                    // Root in a user namespace counts as rootless, which
+                    // this needs: the pod is the sandbox
+                    "--oci-worker-no-process-sandbox".into(),
+                    "--oci-worker-binary=/opt/cc/runc-nokeyring".into(),
+                ]),
+                security_context: Some(SecurityContext {
+                    run_as_user: Some(0),
+                    capabilities: Some(Capabilities {
+                        add: Some(vec!["SYS_ADMIN".to_string()]),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                resources: Some(ResourceRequirements {
+                    requests: Some(quantities(&[("cpu", "250m"), ("memory", "512Mi")])),
+                    limits: Some(quantities(&[("memory", "4Gi")])),
+                    ..Default::default()
+                }),
+                volume_mounts: Some(vec![
+                    mount("socket", "/run/buildkit", false),
+                    mount("scripts", "/opt/cc", true),
+                    mount("state", "/var/lib/buildkit", false),
+                ]),
+                ..Default::default()
+            },
+            Container {
+                name: "runner".to_string(),
+                image: Some(RUNNER_IMAGE.to_string()),
+                command: Some(vec![
+                    "forgejo-runner".into(),
+                    "daemon".into(),
+                    "--config".into(),
+                    "/opt/cc/config.yaml".into(),
+                ]),
+                env: Some(env),
+                security_context: Some(SecurityContext {
+                    run_as_user: Some(RUNNER_UID),
+                    run_as_group: Some(RUNNER_UID),
+                    allow_privilege_escalation: Some(false),
+                    capabilities: Some(Capabilities {
+                        drop: Some(vec!["ALL".to_string()]),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                resources: Some(ResourceRequirements {
+                    requests: Some(quantities(&[("cpu", "50m"), ("memory", "64Mi")])),
+                    limits: Some(quantities(&[("memory", "512Mi")])),
+                    ..Default::default()
+                }),
+                volume_mounts: Some(vec![
+                    mount("socket", "/run/buildkit", false),
+                    mount("scripts", "/opt/cc", true),
+                    mount("tools", "/opt/tools", true),
+                    mount("registration", "/etc/cirrus-runner", true),
+                    mount("connection", "/var/run/cirrus/forgejo", true),
+                ]),
+                ..Default::default()
+            },
+        ],
+        volumes: Some(vec![
+            empty_dir("socket"),
+            empty_dir("tools"),
+            empty_dir("state"),
+            Volume {
+                name: "scripts".to_string(),
+                config_map: Some(ConfigMapVolumeSource {
+                    name: BUILDER.to_string(),
+                    default_mode: Some(0o755),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            Volume {
+                name: "registration".to_string(),
+                secret: Some(SecretVolumeSource {
+                    secret_name: Some(RUNNER_SECRET.to_string()),
+                    default_mode: Some(0o444),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            Volume {
+                name: "connection".to_string(),
+                secret: Some(SecretVolumeSource {
+                    secret_name: Some(CONNECTION_SECRET.to_string()),
+                    default_mode: Some(0o444),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ]),
+        ..Default::default()
+    };
+
+    Deployment {
+        metadata: ObjectMeta {
+            name: Some(BUILDER.to_string()),
+            namespace: Some(namespace.to_string()),
+            labels: Some(labels()),
+            ..Default::default()
+        },
+        spec: Some(DeploymentSpec {
+            replicas: Some(1),
+            selector: LabelSelector {
+                match_labels: Some(BTreeMap::from([(
+                    "app.kubernetes.io/name".to_string(),
+                    BUILDER.to_string(),
+                )])),
+                ..Default::default()
+            },
+            // One runner at a time: two would both answer for it
+            strategy: Some(DeploymentStrategy {
+                type_: Some("Recreate".to_string()),
+                ..Default::default()
+            }),
+            template: PodTemplateSpec {
+                metadata: Some(ObjectMeta {
+                    labels: Some(labels()),
+                    annotations: Some(BTreeMap::from([(
+                        "cirrus.community-cloud.technology/scripts".to_string(),
+                        scripts_hash,
+                    )])),
+                    ..Default::default()
+                }),
+                spec: Some(pod),
+            },
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+/// Make sure a namespace has its builder, registering its runner the
+/// first time, and say how it is.
+pub async fn ensure(
+    client: &Client,
+    namespace: &str,
+    org: &str,
+    forge: &BuiltinForgejo,
+    admin: &Forgejo,
+) -> Result<BuildsReport> {
+    let nodes = Api::<Node>::all(client.clone())
+        .list(&ListParams::default())
+        .await?
+        .items;
+    let placed = placement(&nodes);
+
+    let secrets = Api::<Secret>::namespaced(client.clone(), namespace);
+    if secrets.get_opt(RUNNER_SECRET).await?.is_none() {
+        let name = super::provision::bot(namespace);
+        let token = admin.runner_registration_token(org).await?;
+        let runner = Forgejo::with_token(&forge.api_url, "")
+            .register_runner(&token, &name, &[&format!("{RUNS_ON}:host")])
+            .await?;
+        let registration = Secret {
+            metadata: ObjectMeta {
+                name: Some(RUNNER_SECRET.to_string()),
+                namespace: Some(namespace.to_string()),
+                labels: Some(labels()),
+                ..Default::default()
+            },
+            data: Some(BTreeMap::from([(
+                RUNNER_KEY.to_string(),
+                ByteString(runner_file(&runner, &name, &forge.api_url).into_bytes()),
+            )])),
+            ..Default::default()
+        };
+        secrets
+            .patch(
+                RUNNER_SECRET,
+                &PatchParams::apply("cirrus").force(),
+                &Patch::Apply(&registration),
+            )
+            .await?;
+    }
+
+    let apply = PatchParams::apply("cirrus").force();
+    Api::<ConfigMap>::namespaced(client.clone(), namespace)
+        .patch(BUILDER, &apply, &Patch::Apply(&config_map(namespace)))
+        .await?;
+    let deployments = Api::<Deployment>::namespaced(client.clone(), namespace);
+    let applied = deployments
+        .patch(BUILDER, &apply, &Patch::Apply(&deployment(namespace, forge, &placed)))
+        .await?;
+    let ready = applied
+        .status
+        .as_ref()
+        .and_then(|status| status.available_replicas)
+        .unwrap_or_default()
+        > 0;
+
+    Ok(BuildsReport {
+        ready,
+        placement: if placed.build_nodes { "build-node" } else { "shared" }.to_string(),
+        apparmor: if placed.profile { PROFILE } else { "unconfined" }.to_string(),
+        problem: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(labels: &[(&str, &str)]) -> Node {
+        Node {
+            metadata: ObjectMeta {
+                labels: Some(labels.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    fn forge() -> BuiltinForgejo {
+        BuiltinForgejo {
+            url: "https://git.example.org".into(),
+            api_url: "http://forgejo.cc-office.svc.cluster.local:3000".into(),
+            registry: "git.example.org".into(),
+            admin: super::super::builtin::AdminSecret {
+                namespace: "cc-office".into(),
+                name: "forgejo-admin".into(),
+                key: "password".into(),
+                username: "forgejo-admin".into(),
+            },
+        }
+    }
+
+    #[test]
+    fn builds_go_to_build_nodes_and_use_the_profile_only_where_every_one_has_it() {
+        let worker = node(&[]);
+        let build = node(&[(BUILD_ROLE_LABEL, "build"), (PROFILE_LABEL, PROFILE)]);
+        let bare = node(&[(BUILD_ROLE_LABEL, "build")]);
+        assert_eq!(
+            placement(std::slice::from_ref(&worker)),
+            Placement {
+                build_nodes: false,
+                profile: false
+            }
+        );
+        assert_eq!(
+            placement(&[worker.clone(), build.clone()]),
+            Placement {
+                build_nodes: true,
+                profile: true
+            }
+        );
+        assert_eq!(
+            placement(&[worker, build, bare]),
+            Placement {
+                build_nodes: true,
+                profile: false
+            }
+        );
+    }
+
+    #[test]
+    fn the_pod_is_in_a_user_namespace_with_the_default_seccomp_profile() {
+        let shared = deployment(
+            "team",
+            &forge(),
+            &Placement {
+                build_nodes: false,
+                profile: false,
+            },
+        );
+        let pod = shared.spec.unwrap().template.spec.unwrap();
+        assert_eq!(pod.host_users, Some(false));
+        let security = pod.security_context.unwrap();
+        assert_eq!(security.seccomp_profile.unwrap().type_, "RuntimeDefault");
+        assert_eq!(security.app_armor_profile.unwrap().type_, "Unconfined");
+        assert!(pod.node_selector.is_none() && pod.tolerations.is_none());
+        let buildkitd = &pod.containers[0];
+        assert_eq!(
+            buildkitd
+                .security_context
+                .as_ref()
+                .unwrap()
+                .capabilities
+                .as_ref()
+                .unwrap()
+                .add,
+            Some(vec!["SYS_ADMIN".to_string()])
+        );
+        assert!(buildkitd.security_context.as_ref().unwrap().privileged.is_none());
+    }
+
+    #[test]
+    fn on_build_nodes_it_tolerates_their_taint_and_uses_the_profile() {
+        let kept = deployment(
+            "team",
+            &forge(),
+            &Placement {
+                build_nodes: true,
+                profile: true,
+            },
+        );
+        let pod = kept.spec.unwrap().template.spec.unwrap();
+        assert_eq!(
+            pod.node_selector.unwrap().get(BUILD_ROLE_LABEL).map(String::as_str),
+            Some("build")
+        );
+        assert_eq!(pod.tolerations.unwrap()[0].key.as_deref(), Some(BUILDS_TAINT));
+        let armor = pod.security_context.unwrap().app_armor_profile.unwrap();
+        assert_eq!(armor.type_, "Localhost");
+        assert_eq!(armor.localhost_profile.as_deref(), Some(PROFILE));
+    }
+
+    #[test]
+    fn the_runner_file_is_what_forgejo_runner_reads() {
+        let runner = super::super::forgejo::RegisteredRunner {
+            id: "7".into(),
+            uuid: "u".into(),
+            token: "t".into(),
+        };
+        let file: serde_json::Value =
+            serde_json::from_str(&runner_file(&runner, "cirrus-team", "http://forgejo:3000")).unwrap();
+        assert_eq!(file["id"], 7);
+        assert_eq!(file["labels"][0], "cc-build:host");
+        assert_eq!(file["address"], "http://forgejo:3000");
+    }
+}

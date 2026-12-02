@@ -1,0 +1,222 @@
+# Forgejo
+#
+# One process: the web interface, the API, and git over HTTPS, on the
+# one port. Its database is in cc-postgres and most of its files in
+# its bucket; what it keeps on its volume is the repositories, its
+# app.ini, its search indexes and its queues. See Forgejo.storage.yaml.
+#
+# One replica, replaced rather than rolled: the volume is local and
+# can only be mounted on one node, and the indexes and queues on it
+# are for one process at a time.
+#
+# The image is the rootless one, which runs as the user "git" (1000)
+# throughout. Pinned: Forgejo migrates its database on start and has
+# no way back, so an upgrade should be one somebody chose. 15 is a
+# long term support release, which has fixes until July 2027.
+apiVersion: v1
+kind: Service
+metadata:
+  name: forgejo
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  selector:
+    app: forgejo
+    role: server
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+    - name: ssh
+      port: 2222
+      targetPort: ssh
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forgejo
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: forgejo
+      role: server
+  template:
+    metadata:
+      labels:
+        app: forgejo
+        role: server
+        app.kubernetes.io/managed-by: "community-cloud"
+      annotations:
+        # Changes when the mail server does, so the pod is replaced and
+        # starts with the new one. Nothing restarts it for a changed
+        # ConfigMap or Secret otherwise.
+        community-cloud/smtp: {{ .Values.mail.revision | quote }}
+    spec:
+      nodeSelector:
+        node-role.kubernetes.io/worker: worker
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        # So the volume is the git user's to write
+        fsGroup: 1000
+      initContainers:
+        # Migrates the database, and makes the administrator and the
+        # sign in through Authentik. See Forgejo.provision.yaml.
+        - name: provision
+          image: codeberg.org/forgejo/forgejo:15.0.12-rootless
+          imagePullPolicy: IfNotPresent
+          command: ["/usr/local/bin/docker-entrypoint.sh"]
+          args: ["bash", "/opt/community-cloud/provision.sh"]
+          envFrom: &envFrom
+            - configMapRef:
+                name: forgejo
+          env:
+            - name: ADMIN_USERNAME
+              value: "forgejo-admin"
+            - name: ADMIN_EMAIL
+              value: {{ .Values.adminEmail | quote }}
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: forgejo-admin
+                  key: password
+            - name: OIDC_NAME
+              value: "authentik"
+            # Its slug is the "forgejo" in this address
+            - name: OIDC_DISCOVERY_URL
+              value: {{ printf "https://%s/application/o/forgejo/.well-known/openid-configuration" .Values.domain.auth | quote }}
+            - name: OIDC_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: forgejo-oidc
+                  key: username
+            - name: OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: forgejo-oidc
+                  key: password
+            - &dbUser
+              name: FORGEJO__database__USER
+              valueFrom:
+                secretKeyRef:
+                  name: forgejo-db
+                  key: username
+            - &dbPassword
+              name: FORGEJO__database__PASSWD
+              valueFrom:
+                secretKeyRef:
+                  name: forgejo-db
+                  key: password
+            # Written by the SeaweedFS operator, so the pod waits until
+            # the bucket's keys exist
+            - &s3AccessKey
+              name: FORGEJO__storage__MINIO_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: forgejo-s3
+                  key: accessKey
+            - &s3SecretKey
+              name: FORGEJO__storage__MINIO_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: forgejo-s3
+                  key: secretKey
+            # Optional, so a cluster without a mail server, and so
+            # without the Secret, still starts
+            - &mailUser
+              name: FORGEJO__mailer__USER
+              valueFrom:
+                secretKeyRef:
+                  name: cc-smtp
+                  key: username
+                  optional: true
+            - &mailPassword
+              name: FORGEJO__mailer__PASSWD
+              valueFrom:
+                secretKeyRef:
+                  name: cc-smtp
+                  key: password
+                  optional: true
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/gitea
+            - name: secret-key
+              mountPath: /etc/forgejo/secret-key
+              readOnly: true
+            - name: provision
+              mountPath: /opt/community-cloud
+              readOnly: true
+      containers:
+        - name: forgejo
+          image: codeberg.org/forgejo/forgejo:15.0.12-rootless
+          imagePullPolicy: IfNotPresent
+          envFrom: *envFrom
+          # Only what Forgejo itself reads; the administrator's
+          # password and the client's secret were for the first
+          # container
+          env:
+            - *dbUser
+            - *dbPassword
+            - *s3AccessKey
+            - *s3SecretKey
+            - *mailUser
+            - *mailPassword
+          ports:
+            - name: http
+              containerPort: 3000
+            - name: ssh
+              containerPort: 2222
+          # Its tables are already migrated by now, so it's soon up
+          startupProbe:
+            httpGet:
+              path: /api/healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/healthz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/healthz
+              port: http
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: 100m
+            limits:
+              memory: "2Gi"
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/gitea
+            - name: secret-key
+              mountPath: /etc/forgejo/secret-key
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: forgejo-data
+        # What it encrypts the secrets it stores with: two factor keys,
+        # the sign in client's secret, mirrors' passwords. Losing it
+        # loses those.
+        - name: secret-key
+          secret:
+            secretName: forgejo-secret-key
+            items:
+              - key: password
+                path: password
+        - name: provision
+          configMap:
+            name: forgejo-provision

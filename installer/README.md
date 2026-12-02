@@ -262,7 +262,7 @@ more than in anything else.
 | `disks` | Consider only these, by path. This **narrows** what's considered; it never overrides a safety check. |
 | `diskClasses` | Put a disk in a class other than the one its hardware suggests: `{"/dev/sdb": "hdd"}`. |
 | `minimumSizeGb` | Ignore disks smaller than this. Defaults to 1. |
-| `allocations` | How much each service claims, in whole GiB: `databaseGb` (default 30) and `objectStorageGb` (default 50, per SeaweedFS volume server). Read from the cluster-wide section only. |
+| `allocations` | How much each service claims, in whole GiB: `databaseGb` (default 30), `objectStorageGb` (default 50, per SeaweedFS volume server), `mariadbGb` (default 10), `projectsendGb` (default 50) and `forgejoGb` (default 20, for its repositories). Read from the cluster-wide section only. |
 | `objectStorage` | SeaweedFS's shape: `masters` (odd), `volumeServers` (one per `storage-local` node) and `copies` (no more than `volumeServers`). One of each by default. See [Object storage](../k8s/storage/README.md#object-storage-seaweedfs). |
 
 Disks are sorted by what they are — NVMe to `ssd`, other solid state
@@ -368,8 +368,8 @@ In the catalogue: `cert-manager`, `cloudnative-pg`, `topolvm`,
 `seaweedfs`, `redis-operator`, `rabbitmq-operator`,
 `mariadb-operator-crds`, `mariadb-operator`, `mattermost-operator`,
 `headlamp`, `monitoring`, `tailscale-operator`, `twenty`, `lago`, `documenso`,
-`mattermost`, `picoclaw`, `methods`, `projectsend`, `cirrus`,
-`meteorologist`.
+`mattermost`, `picoclaw`, `methods`, `projectsend`, `forgejo`,
+`cirrus`, `meteorologist`.
 Dependencies
 are worked out and installed first — TopoLVM needs cert-manager, so
 enabling it enables that too. `cloudnative-pg`, `redis-operator` and
@@ -444,8 +444,8 @@ the API server trusts once the package is enabled and the
 [signing in to the cluster](#signing-in-to-the-cluster). See
 [ui/meteorologist](../ui/meteorologist/README.md).
 
-`twenty`, `lago`, `documenso`, `mattermost`, `picoclaw`, `methods`
-and `projectsend` are applications in `cc-office`, each with a ListenerSet of its own on the
+`twenty`, `lago`, `documenso`, `mattermost`, `picoclaw`, `methods`,
+`projectsend` and `forgejo` are applications in `cc-office`, each with a ListenerSet of its own on the
 cluster Gateway. Any of them can be installed on its own, into a
 cluster that already has the rest:
 
@@ -543,6 +543,27 @@ off, and an account is made the first time someone signs in, so who
 may use it is what's bound to the application in Authentik. Whoever
 makes a workspace owns it and adds the others. Bots don't sign in;
 their owners make them access tokens under Settings → Bots & MCP.
+
+Forgejo is source control — git repositories, issues, pull requests
+and package registries, container images among them — on
+`values.domain.git`. Its database is in cc-postgres, its repositories
+on a volume of `storage.allocations.forgejoGb`, and everything else it
+stores — LFS objects, attachments, avatars, packages — in a bucket in
+SeaweedFS, which it serves itself. People sign in through Authentik,
+which makes them an account the first time, so as with Methods who
+may use it is what's bound to the application in Authentik. The
+install makes its first administrator, `forgejo-admin`, with
+`values.adminEmail` and the password in the `forgejo-admin` Secret,
+and points its sign in at Authentik, each time it starts, from a first
+container (see `Forgejo.provision.yaml`). Git goes over HTTPS with an
+access token for a password, or over SSH on port 1337 of the cluster's
+addresses, through a TCP listener on the cluster Gateway. Behind a
+router, forward 1337 as well as 80 and 443. Forgejo Actions is on, with Cirrus running each namespace's runner
+(see `docs/builds.md`).
+Its settings are its app.ini, written from the environment on every
+start onto its volume, which is also where it keeps the keys it
+generates for itself, so a setting taken out of `Forgejo.config.yaml`
+stays as it was rather than going back to Forgejo's default.
 
 Headlamp, in `community-cloud` on `values.domain.headlamp`, signs in
 through Authentik too, and then talks to the Kubernetes API as
@@ -684,7 +705,7 @@ node's `sshHost`.
 The manifests currently reference `adminEmail`, `domain.main`,
 `domain.auth`, `domain.agent`, `domain.crm`, `domain.mattermost`,
 `domain.billing`, `domain.billingApi`, `domain.signing`,
-`domain.headlamp`, `domain.storage`, `domain.files`, `clusterAdminGroup`,
+`domain.headlamp`, `domain.storage`, `domain.files`, `domain.git`, `clusterAdminGroup`,
 `projectsend.storage` and `authentik.secretKey`. `clusterAdminGroup` is the Authentik group whose
 members are cluster admins through Headlamp or kubectl, `k8s-admins`
 unless it's set; it has to start with `k8s-`, which preflight checks.
@@ -704,7 +725,7 @@ would have been worked out:
 | `networkDevices` | The shared interface list. |
 | `storageControllerReplicas` | How many TopoLVM controllers run: one per `storage-local` node, at least 1 and at most 2. They insist on separate nodes, so a replica with no node of its own never schedules and the install waits for it forever. Set it to run more on a larger cluster. |
 | `mail` | [`smtp`](#smtp), for the namespace being rendered. |
-| `databaseVolumeSize`, `objectStorageVolumeSize`, `mariadbVolumeSize`, `projectsendVolumeSize` | `storage.allocations`: `databaseGb` (30 by default), `objectStorageGb` (50), `mariadbGb` (10) and `projectsendGb` (50). |
+| `databaseVolumeSize`, `objectStorageVolumeSize`, `mariadbVolumeSize`, `projectsendVolumeSize`, `forgejoVolumeSize` | `storage.allocations`: `databaseGb` (30 by default), `objectStorageGb` (50), `mariadbGb` (10), `projectsendGb` (50) and `forgejoGb` (20). |
 | `projectsend` | `projectsend.storage`, `local` unless it's `s3`, and `projectsend.s3` for the manifests to test. |
 | `objectStorage` | The cluster's S3 gateway: `endpoint`, `host` (`seaweed-s3.seaweedfs.svc:8333`) and `region`. |
 | `clusterAdminGroup` | `k8s-admins`, unless `values.clusterAdminGroup` names another `k8s-` group. |

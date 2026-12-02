@@ -156,7 +156,13 @@ async fn reconcile(namespace: Arc<Namespace>, ctx: Arc<Context>) -> Result<Actio
         return Ok(Action::await_change());
     }
     let facts = gather(&ctx, &namespace).await?;
-    write(&ctx.client, &name, &decide(&facts)).await?;
+    let mut capabilities = decide(&facts);
+    // Set up here rather than in a controller of its own, since it's
+    // the namespace's, and its outcome is part of what it can do
+    if crate::forge::provision::wanted(namespace.metadata.labels.as_ref()) {
+        capabilities.forge = Some(crate::forge::provision::ensure(&ctx.client, &ctx.settings, &name).await);
+    }
+    write(&ctx.client, &name, &capabilities).await?;
     Ok(Action::requeue(REQUEUE))
 }
 

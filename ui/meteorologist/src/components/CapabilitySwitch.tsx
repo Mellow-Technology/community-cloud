@@ -79,7 +79,8 @@ export function CapabilitySwitch({
       )}
       <ConfirmDialog
         open={confirming}
-        title={`Turn off ${capability.title.toLowerCase()} for ${namespace}?`}
+        // A name, such as Forgejo, keeps its capital
+        title={`Turn off ${capability.id === "forgejo" ? capability.title : capability.title.toLowerCase()} for ${namespace}?`}
         confirmLabel="Turn off"
         destructive
         onConfirm={() => apply(false)}

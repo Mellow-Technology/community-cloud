@@ -39,7 +39,7 @@ know about:
   and settings), Applications (the applications list, for that
   namespace alone), Storage (its buckets and S3 users), Environment (values its applications share; see
   [Environment and secrets](#environment-and-secrets)), DNS, Forges
-  (GitLab connections) and Agents
+  (Forgejo and GitLab connections) and Agents
   (tokens for managing its applications over MCP; see
   [Agents and MCP](#agents-and-mcp)). The tab shown
   is in the address, as `?tab=dns` or `?tab=forges`, except
@@ -75,6 +75,7 @@ know about:
     pulls with them unless it names its own. Each one made here
     records its registry in the `community-cloud.technology/registry`
     annotation.
+  - **Forgejo** (the Forges tab). See [Forgejo](#forgejo).
   - **GitLab connections** (the Forges tab): GitLab
     tokens kept in the namespace, apart from any one application. Each
     is an Opaque Secret labelled
@@ -340,6 +341,55 @@ costs are that a bug here could expose namespace names and labels, and
 that a page load makes one request per namespace in the cluster for
 these people. It's expected to be replaced with something more
 sophisticated; see CC-41.
+
+### Forgejo
+
+An application's image can come from a Forgejo repository, as well as
+from a GitLab project or any registry. Cirrus rolls out each image
+pushed for a commit on its branch (`spec.source.forgejo`; see
+"From Forgejo" in `operators/cirrus/README.md`).
+
+**The cluster's own Forgejo.** The installer's `forgejo` package
+records itself with a `forge` block (`cc-package-forgejo`), which
+`src/lib/forgejo/builtin.ts` reads. With it there, namespaces offer a
+**Forgejo capability**, the label `community-cloud.technology/forgejo`.
+Turning it on, on the namespace's General or Forges tab or when making
+the namespace, has Cirrus give the namespace:
+
+- an organization named after it;
+- a bot and its token, in the Secret `cirrus-forgejo`;
+- a pull Secret for the registry;
+- a hook on the organization.
+
+The Forges tab shows how that went, from the capabilities report's
+`forge`. Then a new application in the namespace starts from
+"A Forgejo repository", with no connection to choose. The repository
+is picked from the organization, and the image is filled in as
+`<registry>/<organization>/<repository>`, which is where Forgejo links
+it. The spec names only the repository: Cirrus finds the Forgejo and
+the token itself. Meteorologist reaches the cluster's own Forgejo's
+API inside the cluster, at the address its record gives.
+
+**Builds.** An application from a repository on the cluster's own
+Forgejo has a "Building on Forgejo" section. **Add the build workflow**
+commits `.forgejo/workflows/cirrus-build.yaml` (`src/lib/forgejo/workflow.ts`),
+which runs `cc-build` on the namespace's builder for each push, or for
+each tag matching a pattern when the application follows tags (under
+"How it's updated": Roll out, commits on a branch or tags). The
+section and the Forges tab say where builds run: on a build node, or
+sharing nodes with AppArmor off. See `docs/builds.md`.
+
+**Any other Forgejo.** A connection is added on the Forges tab from
+an address and a token, checked with Forgejo first. It's an Opaque
+Secret labelled `community-cloud.technology/forge-connection=true`,
+with `community-cloud.technology/forge: forgejo` and the address in
+`community-cloud.technology/forge-url`, and the token under `token`.
+The same marks are on Cirrus's `cirrus-forgejo`, with
+`community-cloud.technology/forge-builtin: "true"`.
+
+Over MCP, `forgejo: { repository }` is all an application from the
+cluster's own Forgejo needs. `get_capabilities` shows the namespace's
+`forge`, its organization and registry included.
 
 ### GitLab CI builds
 

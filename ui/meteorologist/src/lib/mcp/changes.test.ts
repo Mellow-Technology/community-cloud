@@ -112,3 +112,62 @@ describe("a new application", () => {
     expect(app.spec.hostnames).toBeUndefined();
   });
 });
+
+describe("Forgejo", () => {
+  const fresh = () => ({ ...emptyForm("team"), name: "shop", imageSource: "other" as const });
+
+  test("the cluster's own is named by the repository alone", () => {
+    const { form, problems } = applyChanges(fresh(), {
+      image: { repository: "git.example.org/team/shop", tag: "latest" },
+      forgejo: { repository: "team/shop" },
+    });
+    expect(problems).toEqual([]);
+    expect(fromForm(form).spec.source).toEqual({ forgejo: { repository: "team/shop", ref: "main" } });
+  });
+
+  test("another needs its connection and address", () => {
+    const missing = applyChanges(fresh(), {
+      image: { repository: "codeberg.org/acme/shop", tag: "latest" },
+      forgejo: { repository: "acme/shop", connection: "codeberg" },
+    });
+    expect(missing.problems.some((problem) => problem.startsWith("forgejo.url"))).toBe(true);
+
+    const { form, problems } = applyChanges(fresh(), {
+      image: { repository: "codeberg.org/acme/shop", tag: "latest" },
+      forgejo: { repository: "acme/shop", connection: "codeberg", url: "https://codeberg.org", ref: "trunk" },
+    });
+    expect(problems).toEqual([]);
+    expect(fromForm(form).spec.source?.forgejo).toEqual({
+      repository: "acme/shop",
+      ref: "trunk",
+      url: "https://codeberg.org",
+      tokenSecret: { name: "codeberg", key: "token" },
+    });
+  });
+
+  test("moving from GitLab drops it", () => {
+    const { app, problems } = updated({ forgejo: { repository: "acme/shop" } });
+    expect(problems).toEqual([]);
+    expect(app.spec.source?.gitlab).toBeUndefined();
+    expect(app.spec.source?.forgejo?.repository).toBe("acme/shop");
+  });
+});
+
+describe("Forgejo tags", () => {
+  test("following tags, and back to the branch", () => {
+    const fresh = { ...emptyForm("team"), name: "shop", imageSource: "other" as const };
+    const tagged = applyChanges(fresh, {
+      image: { repository: "git.example.org/team/shop", tag: "latest" },
+      forgejo: { repository: "team/shop", tags: "v*" },
+    });
+    expect(tagged.problems).toEqual([]);
+    const app = fromForm(tagged.form);
+    expect(app.spec.source?.forgejo).toEqual({ repository: "team/shop", ref: "main", tags: "v*" });
+
+    const back = applyChanges(toForm(app), { forgejo: { repository: "team/shop", tags: "" } });
+    expect(fromForm(back.form, app).spec.source?.forgejo?.tags).toBeUndefined();
+
+    const kept = applyChanges(toForm(app), { forgejo: { repository: "team/shop", ref: "release" } });
+    expect(fromForm(kept.form, app).spec.source?.forgejo?.tags).toBe("v*");
+  });
+});

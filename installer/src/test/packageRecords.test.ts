@@ -140,6 +140,38 @@ describe("a package's record", () => {
   });
 });
 
+describe("a forge's record", () => {
+  it("says where Forgejo is, inside the cluster and out, and who administers it", async () => {
+    const config = await loadFixtureConfig();
+    const definition = definitionOf("forgejo");
+    const { forge } = buildPackageRecord(definition, config);
+
+    assert.ok(forge !== undefined);
+    assert.equal(forge.kind, "forgejo");
+    assert.match(forge.url, /^https:\/\/[^/]+\/$/);
+    // The registry is the public hostname, which is where nodes pull from
+    assert.equal(`https://${forge.registry}/`, forge.url);
+    assert.equal(forge.apiUrl, "http://forgejo.cc-office.svc.cluster.local:3000/");
+    assert.deepEqual(forge.admin, {
+      secret: { namespace: "cc-office", name: "forgejo-admin", key: "password" },
+      username: "forgejo-admin",
+    });
+  });
+
+  it("names an administrator Secret the package makes", () => {
+    const definition = definitionOf("forgejo");
+    const made = (definition.secrets ?? []).map((secret) => secret.name);
+
+    assert.ok(made.includes(definition.forge?.admin.secret ?? ""), made.join(", "));
+  });
+
+  it("isn't in the records of packages that aren't forges", async () => {
+    const config = await loadFixtureConfig();
+
+    assert.equal(buildPackageRecord(definitionOf("methods"), config).forge, undefined);
+  });
+});
+
 describe("the package-records bundle", () => {
   it("writes one record for each package the configuration enables, and does nothing else", async () => {
     const config = await loadFixtureConfig({ packages: { methods: true } });

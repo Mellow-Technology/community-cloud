@@ -69,6 +69,15 @@ export const ALLOCATIONS: Allocation[] = [
     // is the bucket's quota rather than a claim on a node's disks.
     defaultGb: 50,
   },
+  {
+    key: "forgejoGb",
+    value: "forgejoVolumeSize",
+    description: "Forgejo's repositories, with its settings and indexes",
+    // Git compresses well, and what grows without anyone noticing —
+    // LFS objects, attachments, container images — is in its bucket
+    // rather than here
+    defaultGb: 20,
+  },
 ];
 
 /**

@@ -34,6 +34,29 @@ export interface Availability {
 /**
  * The report, as operators/cirrus/src/capabilities/mod.rs writes it.
  */
+/**
+ * How a namespace's place on the cluster's own Forgejo is.
+ */
+export interface ForgeReport {
+  kind: string;
+  url: string;
+  organization: string;
+  registry: string;
+  // The Secret with the bot's token
+  connection: string;
+  ready: boolean;
+  problem?: string;
+  // Its builder, once the rest is ready (operators/cirrus/src/forge/builder.rs)
+  builds?: {
+    ready: boolean;
+    // build-node: on nodes kept for builds; shared: alongside everything else
+    placement: string;
+    // cc-buildkit, or unconfined where that profile isn't loaded
+    apparmor: string;
+    problem?: string;
+  };
+}
+
 export interface Capabilities {
   version: number;
   namespace: string;
@@ -60,6 +83,9 @@ export interface Capabilities {
   // Each vendor's GPUs across the cluster. Missing from a Cirrus
   // before GPUs.
   gpus?: Gpus[];
+  // Its place on the cluster's own Forgejo, when it has the Forgejo
+  // capability (operators/cirrus/src/forge/provision.rs)
+  forge?: ForgeReport;
 }
 
 /**

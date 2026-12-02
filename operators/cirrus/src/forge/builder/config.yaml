@@ -1,0 +1,12 @@
+# forgejo-runner's settings for a namespace's builder
+# (operators/cirrus/src/forge/builder.rs). Its registration is the
+# Secret Cirrus made; jobs run in the runner's own container ("host"),
+# where buildctl and cc-build are.
+log:
+  level: info
+runner:
+  file: /etc/cirrus-runner/.runner
+  capacity: 1
+  timeout: 1h
+host:
+  workdir_parent: /tmp/work

@@ -20,6 +20,7 @@
  */
 import { secretsSet } from "../environment";
 import type { GitLabConnection } from "../gitlab/connections";
+import { BUILTIN_CONNECTION as FORGEJO_BUILTIN_CONNECTION, type ForgejoConnection } from "../forgejo/connections";
 import type { EnvVar, ResourceRequirements } from "../kube/types";
 import { apiProblem, tidyApis, type ApiSpec } from "../offerings/apis";
 import { parseQuantity } from "../quantity";
@@ -33,6 +34,7 @@ import {
   KIND,
   NVIDIA_GPU_MAX,
   type ConnectionSpec,
+  type ForgejoSource,
   type GpuVendor,
   type OfferSpec,
   type StorageType,
@@ -84,8 +86,9 @@ export interface WebApplicationForm {
   namespace: string;
   name: string;
 
-  // Whether the image is one of a GitLab project's, chosen through a
-  // connection, or typed in. Only the first can update itself.
+  // Whether the image is one of a GitLab project's or a Forgejo
+  // repository's, chosen through a connection, or typed in. Only the
+  // first two can update themselves.
   imageSource: ImageSource;
   repository: string;
   tag: string;
@@ -139,6 +142,22 @@ export interface WebApplicationForm {
   gitlabImageTag: string;
   gitlabFindByPushTime: boolean;
 
+  // Whether new images are rolled out as they're pushed to Forgejo
+  forgejo: boolean;
+  // The connection it goes through: the cluster's own Forgejo's, or
+  // another's
+  forgejoConnection: string;
+  // Set for another Forgejo; blank for the cluster's own, which is
+  // named by nothing at all
+  forgejoUrl: string;
+  forgejoBuiltin: boolean;
+  forgejoRepository: string;
+  forgejoRef: string;
+  // Whether it follows commits on forgejoRef, or tags matching forgejoTags
+  forgejoFollow: "branch" | "tags";
+  forgejoTags: string;
+  forgejoImageTag: string;
+
   env: EnvRow[];
   // The namespace's shared values it reads
   sharedEnv: SharedEnvRow[];
@@ -148,7 +167,13 @@ export interface WebApplicationForm {
   preservedEnv: EnvVar[];
 }
 
-export type ImageSource = "gitlab" | "other";
+export type ImageSource = "gitlab" | "forgejo" | "other";
+
+/**
+ * The tags followed when following tags is first chosen: release tags,
+ * as most projects name them.
+ */
+export const DEFAULT_TAG_PATTERN = "v*";
 
 /**
  * The form for an application that doesn't exist yet.
@@ -201,6 +226,15 @@ export function emptyForm(namespace = ""): WebApplicationForm {
     gitlabTokenSecretKey: DEFAULT_TOKEN_KEY,
     gitlabImageTag: "",
     gitlabFindByPushTime: false,
+    forgejo: false,
+    forgejoConnection: "",
+    forgejoUrl: "",
+    forgejoBuiltin: false,
+    forgejoRepository: "",
+    forgejoRef: DEFAULT_GITLAB_REF,
+    forgejoFollow: "branch",
+    forgejoTags: DEFAULT_TAG_PATTERN,
+    forgejoImageTag: "",
     env: [],
     sharedEnv: [],
     preservedEnv: [],
@@ -215,10 +249,10 @@ export function emptyForm(namespace = ""): WebApplicationForm {
  * @returns
  */
 export function soleConnection(
-  namespace: { gitlabConnections?: GitLabConnection[] } | undefined,
+  namespace: { gitlabConnections?: GitLabConnection[]; forgejoConnections?: ForgejoConnection[] } | undefined,
 ): Partial<WebApplicationForm> {
   const only = namespace?.gitlabConnections?.length === 1 ? namespace.gitlabConnections[0] : undefined;
-  return only
+  const gitlab = only
     ? {
         gitlabTokenSecretName: only.name,
         gitlabTokenSecretKey: DEFAULT_TOKEN_KEY,
@@ -226,6 +260,33 @@ export function soleConnection(
         gitlabProject: "",
       }
     : { gitlabTokenSecretName: "", gitlabProject: "" };
+  // The cluster's own Forgejo, when the namespace has it, is where its
+  // code is meant to go, so it's what a new application starts from;
+  // otherwise a namespace's only Forgejo connection
+  const forgejos = namespace?.forgejoConnections ?? [];
+  const forgejo = forgejos.find((each) => each.builtin) ?? (forgejos.length === 1 ? forgejos[0] : undefined);
+  return {
+    ...gitlab,
+    ...forgejoConnectionFields(forgejo),
+    forgejoRepository: "",
+    ...(forgejo?.builtin ? { imageSource: "forgejo" as const } : {}),
+  };
+}
+
+/**
+ * The form's fields for a Forgejo connection, or for none.
+ *
+ * @param connection
+ * @returns
+ */
+export function forgejoConnectionFields(
+  connection: ForgejoConnection | undefined,
+): Pick<WebApplicationForm, "forgejoConnection" | "forgejoUrl" | "forgejoBuiltin"> {
+  return {
+    forgejoConnection: connection?.name ?? "",
+    forgejoUrl: connection === undefined || connection.builtin ? "" : connection.url,
+    forgejoBuiltin: connection?.builtin ?? false,
+  };
 }
 
 /**
@@ -268,12 +329,13 @@ export function splitList(text: string): string[] {
 export function toForm(app: WebApplication, storedSecrets?: string[]): WebApplicationForm {
   const spec = app.spec;
   const gitlab = spec.source?.gitlab;
+  const forgejo = spec.source?.forgejo;
   const env = spec.env ?? [];
 
   return {
     namespace: app.metadata.namespace ?? "",
     name: app.metadata.name,
-    imageSource: gitlab !== undefined ? "gitlab" : "other",
+    imageSource: gitlab !== undefined ? "gitlab" : forgejo !== undefined ? "forgejo" : "other",
     repository: spec.image.repository,
     tag: spec.image.tag ?? DEFAULT_TAG,
     imagePullSecrets: (spec.imagePullSecrets ?? []).join(", "),
@@ -325,6 +387,15 @@ export function toForm(app: WebApplication, storedSecrets?: string[]): WebApplic
     gitlabTokenSecretKey: gitlab?.tokenSecret.key ?? DEFAULT_TOKEN_KEY,
     gitlabImageTag: gitlab?.imageTag ?? "",
     gitlabFindByPushTime: gitlab?.findImageByPushTime ?? false,
+    forgejo: forgejo !== undefined,
+    forgejoConnection: forgejo === undefined ? "" : (forgejo.tokenSecret?.name ?? FORGEJO_BUILTIN_CONNECTION),
+    forgejoUrl: forgejo?.url ?? "",
+    forgejoBuiltin: forgejo !== undefined && forgejo.url === undefined,
+    forgejoRepository: forgejo?.repository ?? "",
+    forgejoRef: forgejo?.ref ?? DEFAULT_GITLAB_REF,
+    forgejoFollow: forgejo?.tags !== undefined ? "tags" : "branch",
+    forgejoTags: forgejo?.tags ?? DEFAULT_TAG_PATTERN,
+    forgejoImageTag: forgejo?.imageTag ?? "",
     env: [
       ...env
         .filter((variable) => variable.valueFrom === undefined)
@@ -583,9 +654,32 @@ export function fromForm(form: WebApplicationForm, base?: WebApplication): WebAp
     if (gitlab.findImageByPushTime === undefined) delete gitlab.findImageByPushTime;
   } else if (spec.source !== undefined) {
     delete spec.source.gitlab;
-    if (Object.keys(spec.source).length === 0) {
-      delete spec.source;
-    }
+  }
+
+  if (form.forgejo && form.imageSource === "forgejo") {
+    const forgejo: ForgejoSource = {
+      ...spec.source?.forgejo,
+      repository: form.forgejoRepository.trim(),
+      ref: nonEmpty(form.forgejoRef) ?? DEFAULT_GITLAB_REF,
+    };
+    // The cluster's own Forgejo, through the connection Cirrus made, is
+    // named by nothing at all; Cirrus finds both itself
+    const builtinDefault = form.forgejoBuiltin && form.forgejoConnection.trim() === FORGEJO_BUILTIN_CONNECTION;
+    setOrDelete(forgejo, "url", form.forgejoBuiltin ? undefined : nonEmpty(form.forgejoUrl));
+    setOrDelete(
+      forgejo,
+      "tokenSecret",
+      builtinDefault ? undefined : { name: form.forgejoConnection.trim(), key: DEFAULT_TOKEN_KEY },
+    );
+    setOrDelete(forgejo, "tags", form.forgejoFollow === "tags" ? nonEmpty(form.forgejoTags) : undefined);
+    setOrDelete(forgejo, "imageTag", nonEmpty(form.forgejoImageTag));
+    spec.source = { ...spec.source, forgejo };
+    delete spec.source.gitlab;
+  } else if (spec.source !== undefined) {
+    delete spec.source.forgejo;
+  }
+  if (spec.source !== undefined && Object.keys(spec.source).length === 0) {
+    delete spec.source;
   }
 
   return app;
@@ -753,6 +847,24 @@ export function validateForm(form: WebApplicationForm): Partial<Record<keyof Web
     }
     if (form.gitlabProject.trim() === "") {
       errors.gitlabProject = "Choose the project whose images it runs.";
+    }
+  }
+
+  if (form.forgejo && form.imageSource === "forgejo") {
+    const secret = form.forgejoConnection.trim();
+    if (secret === "") {
+      errors.forgejoConnection = "Choose the Forgejo connection it updates through.";
+    } else if (secret.length > 253 || !SECRET_NAME.test(secret)) {
+      errors.forgejoConnection = "Not a valid Secret name.";
+    }
+    if (!form.forgejoBuiltin && !/^https?:\/\/[^\s/]+/.test(form.forgejoUrl.trim())) {
+      errors.forgejoConnection = "The connection has no Forgejo address. Choose another.";
+    }
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(form.forgejoRepository.trim())) {
+      errors.forgejoRepository = "Choose the repository whose images it runs.";
+    }
+    if (form.forgejoFollow === "tags" && form.forgejoTags.trim() === "") {
+      errors.forgejoTags = "Which tags, such as v* for every one starting with v.";
     }
   }
 

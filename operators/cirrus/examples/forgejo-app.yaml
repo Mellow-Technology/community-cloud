@@ -1,0 +1,31 @@
+# An application deployed from the cluster's own Forgejo.
+#
+# The namespace has the Forgejo capability, so Cirrus has given it an
+# organization on Forgejo (named after the namespace), a bot with a
+# token (the Secret cirrus-forgejo), a pull Secret for the registry,
+# and a hook on the organization. Pushing an image tagged with a
+# commit on main to git.example.org/team-a/shop rolls it out.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-a
+  labels:
+    community-cloud.technology/forgejo: "true"
+    # For the hostname: the label the cluster Gateway looks for
+    whereWereGoing: "weDontNeedRoads"
+---
+apiVersion: community-cloud.technology/v1alpha1
+kind: WebApplication
+metadata:
+  name: shop
+  namespace: team-a
+spec:
+  image:
+    repository: git.example.org/team-a/shop
+    tag: latest
+  hostnames:
+    - shop.example.org
+  source:
+    forgejo:
+      repository: team-a/shop
+      ref: main

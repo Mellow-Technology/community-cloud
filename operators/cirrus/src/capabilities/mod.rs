@@ -148,6 +148,10 @@ pub struct Capabilities {
     /// Each vendor's GPUs, NVIDIA's and AMD's, in that order
     #[serde(default)]
     pub gpus: Vec<Gpus>,
+    /// The namespace's place on the cluster's own Forgejo, when it has
+    /// the Forgejo capability (../forge/provision.rs)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forge: Option<crate::forge::provision::ForgeReport>,
 }
 
 /// One vendor's GPUs across the cluster.
@@ -376,6 +380,8 @@ pub fn decide(facts: &Facts) -> Capabilities {
     Capabilities {
         version: VERSION,
         namespace: facts.namespace.clone(),
+        // Set by the controller, which is what talks to Forgejo
+        forge: None,
         services: Services {
             postgres,
             rabbitmq,

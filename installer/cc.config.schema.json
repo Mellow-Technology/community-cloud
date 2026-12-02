@@ -478,6 +478,10 @@
               "type": "string",
               "description": "Grafana, signed into through Authentik."
             },
+            "git": {
+              "type": "string",
+              "description": "Forgejo, source control: its web interface, its API, and git over HTTPS."
+            },
             "methods": {
               "type": "string",
               "description": "Methods: its web app, API and the MCP endpoint bots connect to, on the one hostname."
@@ -743,6 +747,7 @@
               "lighthouse",
               "worker",
               "worker-gpu",
+              "build",
               "storage-local",
               "storage-distributed",
               "storage"
@@ -860,6 +865,11 @@
               "type": "integer",
               "minimum": 1,
               "description": "ProjectSend's files: its volume, or with values.projectsend.storage \"s3\", its bucket's quota. Defaults to 50."
+            },
+            "forgejoGb": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Forgejo's volume: its repositories, settings and indexes. LFS objects, attachments and packages are in its bucket instead. Defaults to 20."
             }
           }
         },

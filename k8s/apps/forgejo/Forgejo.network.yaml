@@ -1,0 +1,115 @@
+# How Forgejo is reached: a ListenerSet on the cluster Gateway, as for
+# the other applications, on values.domain.git, and git over SSH on
+# port 1337 of the same addresses.
+#
+# The certificate is cert-manager's, asked for by the annotation:
+# cert-manager makes one for the HTTPS listener and answers the
+# HTTP-01 challenge through the HTTP one.
+apiVersion: gateway.networking.k8s.io/v1
+kind: ListenerSet
+metadata:
+  name: forgejo
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+  annotations:
+    cert-manager.io/cluster-issuer: cc-lets-encrypt
+spec:
+  parentRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: cc-letsencrypt-web-gateway
+    namespace: community-cloud
+  listeners:
+    - name: http
+      port: 80
+      protocol: HTTP
+      hostname: {{ .Values.domain.git }}
+    - name: https
+      port: 443
+      protocol: HTTPS
+      hostname: {{ .Values.domain.git }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: forgejo-tls
+    # SSH carries no hostname to route on, so it has a port of its own.
+    # Not 22: on the gateway nodes' addresses that's their own sshd.
+    - name: ssh
+      port: 1337
+      protocol: TCP
+---
+# Git over SSH, straight through to Forgejo's SSH server. Envoy relays
+# the connection, so Forgejo sees Envoy's address, not the client's.
+apiVersion: gateway.networking.k8s.io/v1
+kind: TCPRoute
+metadata:
+  name: forgejo-ssh
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: ListenerSet
+      name: forgejo
+      sectionName: ssh
+  rules:
+    - backendRefs:
+        - name: forgejo
+          port: 2222
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: forgejo
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: ListenerSet
+      name: forgejo
+      sectionName: https
+  hostnames:
+    - {{ .Values.domain.git }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: forgejo
+          port: 3000
+      # A clone or a push of a large repository, or a container image
+      # pushed to its registry, can take minutes. Envoy otherwise ends
+      # a request that hasn't finished in 15 seconds; zero turns the
+      # limit off.
+      timeouts:
+        request: 0s
+---
+# Plain HTTP is only ever sent to HTTPS. The ACME challenge cert-manager
+# attaches to the same listener is more specific, so it still answers.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: forgejo-redirect
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: ListenerSet
+      name: forgejo
+      sectionName: http
+  hostnames:
+    - {{ .Values.domain.git }}
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301

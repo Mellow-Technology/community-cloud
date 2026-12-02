@@ -100,6 +100,7 @@ cluster in service.
 | `gateway-addresses` | The address pool and the cluster Gateway brought up to date, run by add-node |
 | `lvm` | Volume groups for TopoLVM to carve volumes from |
 | `gpu` | What video hardware a node has, and whether its tooling is installed |
+| `build-node` | On nodes with the `build` role: the `cc-buildkit` AppArmor profile, loaded, and a label telling Cirrus it's there. See [Builds](builds.md) |
 | `nvidia` | The NVIDIA runtime on nodes with NVIDIA hardware, and the device plugin that lets pods ask for a card |
 | `amd` | AMD's device plugin, on nodes whose amdgpu driver works, so pods can ask for a card |
 | `nodeLabels` | Roles, labels, region and zone, and what was detected |
@@ -110,7 +111,7 @@ cluster in service.
 | `registries` | Credentials for private registries |
 | `helm`, `helm-charts` | Helm, then the configured charts in dependency order |
 | `dns` | ExternalDNS, one per DNS provider account and namespace, publishing routed hostnames |
-| `lago`, `documenso`, `twenty`, `mattermost`, `picoclaw`, `methods`, `projectsend` | One application on its own, into a cluster that has the rest |
+| `lago`, `documenso`, `twenty`, `mattermost`, `picoclaw`, `methods`, `projectsend`, `forgejo` | One application on its own, into a cluster that has the rest |
 | `monitoring` | Prometheus, Alertmanager and Grafana, signed into through Authentik |
 | `cirrus` | Cirrus, the operator that runs WebApplications |
 | `meteorologist` | Meteorologist, the web interface, signed into through Authentik |
@@ -175,6 +176,7 @@ k8s/
 ├── apps/                        # Application deployments
 │   ├── authentik/               # Authentik, installed by the authentik package
 │   ├── documenso/               # Documenso document signing
+│   ├── forgejo/                 # Forgejo source control, on cc-postgres, a volume and SeaweedFS
 │   ├── headlamp/                # Headlamp cluster UI, signed into through Authentik, with our plugins
 │   ├── lago/                    # Lago billing, on cc-postgres, the shared Redis and SeaweedFS
 │   ├── mattermost/              # Mattermost chat, through its operator
@@ -304,6 +306,23 @@ package or bundle installs it:
 | `Methods.config.yaml` | Its environment |
 | `Methods.network.yaml` | ListenerSet on the cluster Gateway, and its routes |
 | `Methods.blueprint.yaml` | Authentik blueprint for its client — not a manifest |
+
+#### Forgejo (`apps/forgejo/`)
+
+Source control: git repositories, with issues, pull requests and
+package registries, signed into through Authentik over OpenID Connect.
+Git goes over HTTPS, with an access token for a password, or over SSH
+on port 1337. The `forgejo` package or bundle installs it:
+
+| File | Purpose |
+|---|---|
+| `Forgejo.yaml` | The application (1 replica): its web interface, API and git over HTTPS on one port |
+| `Forgejo.database.yaml` | Its CloudNative-PG role and `Database` |
+| `Forgejo.storage.yaml` | Its volume, for repositories, and its SeaweedFS bucket, user and keys, for everything else |
+| `Forgejo.config.yaml` | Its app.ini, as environment variables |
+| `Forgejo.provision.yaml` | The script its first container runs: migrations, the first administrator, the sign in through Authentik |
+| `Forgejo.network.yaml` | ListenerSet on the cluster Gateway, and its routes |
+| `Forgejo.blueprint.yaml` | Authentik blueprint for its client — not a manifest |
 
 #### ProjectSend (`apps/projectsend/`)
 
@@ -519,6 +538,7 @@ In stages:
 | Document | What it covers |
 |---|---|
 | [Plugins](plugins.md) | Packaging commands, manifests and charts as loadable plugins — the seams in the installer, single-file distribution, and the trust model. Mostly built; it says at the top what isn't. |
+| [Builds](builds.md) | Building images on the cluster's Forgejo: how the per-namespace builder works, the risk a build carries, and keeping builds on a node of their own. |
 
 ---
 

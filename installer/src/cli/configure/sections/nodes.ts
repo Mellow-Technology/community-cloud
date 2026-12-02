@@ -35,6 +35,7 @@ const NO_REGION = "";
 const ROLE_DESCRIPTIONS: Record<string, string> = {
   [NodeRole.Worker]: "General purpose workloads",
   [NodeRole.WorkerGPU]: "Workloads needing a GPU. Added automatically when one is detected.",
+  [NodeRole.Build]: "Image builds only, kept apart from everything else (docs/builds.md)",
   [NodeRole.Gateway]: "Publicly routable, carries traffic into the cluster",
   [NodeRole.Lighthouse]: "Helps nodes find each other across networks",
   [NodeRole.StorageLocal]: "Node local storage, through TopoLVM",

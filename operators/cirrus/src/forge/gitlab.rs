@@ -491,7 +491,7 @@ pub fn render_tag(template: &str, sha: &str, git_ref: &str) -> String {
 // missing tag for suggesting one when it is.
 // The usual ways a GitLab pipeline tags its image: $CI_COMMIT_SHA,
 // $CI_COMMIT_SHORT_SHA, and either with the branch in front.
-const LIKELY_TEMPLATES: [&str; 4] = ["{commit_sha}", "{short_sha}", "{ref}-{commit_sha}", "{ref}-{short_sha}"];
+pub const LIKELY_TEMPLATES: [&str; 4] = ["{commit_sha}", "{short_sha}", "{ref}-{commit_sha}", "{ref}-{short_sha}"];
 
 /// Why a pipeline's image couldn't be found, and what to set instead,
 /// from the tags the registry does have and, when it was looked at,

@@ -1,0 +1,61 @@
+# Forgejo's client in Authentik.
+#
+# Not a Kubernetes manifest. This is an Authentik blueprint, which the
+# installer hands to Authentik's worker once the client's credentials
+# exist — see installer/src/cli/commands/Authentik.ts. It's rendered as
+# a template first, like everything else in k8s/, and the client ID and
+# secret arrive separately through "!Context" so they're never written
+# into it.
+#
+# Every entry is found by its identifiers and made to match, so this
+# can be applied as often as the install is run.
+#
+# Who may sign in is left to Authentik, and that matters: Forgejo
+# makes an account for anyone Authentik sends it. With no policy bound
+# to the application, that's everyone with an Authentik account. Bind
+# a group to it in Authentik to narrow that down; this blueprint won't
+# undo it.
+#
+# Forgejo doesn't go by whether an address is verified — someone whose
+# address is already an account's has to sign in to that account to
+# link them — so Authentik's own email mapping will do, unlike for
+# Methods.
+version: 1
+metadata:
+  name: Community Cloud - Forgejo
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+entries:
+  - model: authentik_providers_oauth2.oauth2provider
+    id: provider
+    identifiers:
+      name: Forgejo
+    attrs:
+      client_type: confidential
+      client_id: !Context client_id
+      client_secret: !Context client_secret
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      signing_key: !Find [authentik_crypto.certificatekeypair, [name, authentik Self-signed Certificate]]
+      # Forgejo sends people back here, and nowhere else. "authentik"
+      # is the name Forgejo.provision.yaml gives the sign in.
+      redirect_uris:
+        - matching_mode: strict
+          url: {{ printf "https://%s/user/oauth2/authentik/callback" .Values.domain.git | quote }}
+      # Authentik 2026 starts a new provider with no grant types, so
+      # each one this client uses is named
+      grant_types: [authorization_code]
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+
+  - model: authentik_core.application
+    identifiers:
+      slug: forgejo
+    attrs:
+      name: Forgejo
+      provider: !KeyOf provider
+      meta_launch_url: {{ printf "https://%s/" .Values.domain.git | quote }}
+      meta_description: Source control
+      policy_engine_mode: any

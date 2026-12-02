@@ -25,6 +25,7 @@ import { HealthBadge } from "@/components/HealthBadge";
 import { LiveRefresh } from "@/components/LiveRefresh";
 import { PageHeader } from "@/components/PageHeader";
 import { ProjectBuild } from "@/components/ProjectBuild";
+import { ForgejoBuild } from "@/components/ForgejoBuild";
 import styles from "@/components/page.module.scss";
 import { getPublicUrl } from "@/lib/config";
 import { BUILDS_CONFIG_MAP, buildSettingsFrom, includeUrl } from "@/lib/gitlab/builds";
@@ -115,6 +116,8 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
   const certificate = certificates.ok ? certificateStatus(app, findCertificate(app, certificates.value)) : undefined;
   const status = app.status;
   const gitlab = app.spec.source?.gitlab;
+  const forgejo = app.spec.source?.forgejo;
+  const forgeReport = capabilities.ok ? capabilities.value?.forge : undefined;
   const editHref = `/apps/${namespace}/${name}/edit`;
   const buildSettings = builds.ok ? buildSettingsFrom(builds.value) : undefined;
   const appNamespace = app.metadata.namespace ?? decodeURIComponent(namespace);
@@ -301,17 +304,38 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
               },
               {
                 label: "Source",
-                value: gitlab && (
+                value: gitlab ? (
                   <>
                     <code>{gitlab.project}</code> at <code>{gitlab.ref ?? "main"}</code> on{" "}
                     {gitlab.url ?? "https://gitlab.com"}
                   </>
+                ) : (
+                  forgejo && (
+                    <>
+                      <code>{forgejo.repository}</code>,{" "}
+                      {forgejo.tags !== undefined ? (
+                        <>
+                          tags matching <code>{forgejo.tags}</code>
+                        </>
+                      ) : (
+                        <>
+                          at <code>{forgejo.ref ?? "main"}</code>
+                        </>
+                      )}
+                      , on {forgejo.url ?? forgeReport?.url ?? "the cluster's Forgejo"}
+                    </>
+                  )
                 ),
               },
               {
                 label: "Image tag",
                 value:
-                  gitlab && (gitlab.imageTag !== undefined ? <code>{gitlab.imageTag}</code> : "Found from the commit"),
+                  (gitlab ?? forgejo) &&
+                  ((gitlab ?? forgejo)?.imageTag !== undefined ? (
+                    <code>{(gitlab ?? forgejo)?.imageTag}</code>
+                  ) : (
+                    "Found from the commit"
+                  )),
               },
               {
                 label: "Push time fallback",
@@ -355,6 +379,18 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
             <ErrorNotice error={builds.error} title="Couldn't read this namespace's GitLab build settings" />
           </section>
         ))}
+
+      {forgejo && forgejo.url === undefined && (
+        <ForgejoBuild
+          namespace={appNamespace}
+          repository={forgejo.repository}
+          branch={forgejo.ref ?? "main"}
+          tags={forgejo.tags}
+          builds={forgeReport?.builds}
+          webUrl={forgeReport ? `${forgeReport.url}/${forgejo.repository}` : undefined}
+          canEdit={canEdit}
+        />
+      )}
 
       <AppConnections app={app} kube={kube} />
 

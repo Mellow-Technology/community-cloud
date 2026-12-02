@@ -44,6 +44,7 @@ k8s/
 ├── apps/              # The applications a cluster runs
 │   ├── authentik/     # Identity provider
 │   ├── documenso/     # Document signing
+│   ├── forgejo/       # Source control
 │   ├── headlamp/      # Kubernetes UI
 │   ├── lago/          # Billing
 │   ├── mattermost/    # Team chat

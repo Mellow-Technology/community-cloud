@@ -460,6 +460,66 @@ spec:
                 description: Where new images come from.
                 nullable: true
                 properties:
+                  forgejo:
+                    description: |-
+                      A repository on a Forgejo, whose images are rolled out as they're
+                      pushed to its container registry.
+                    nullable: true
+                    properties:
+                      imageTag:
+                        description: |-
+                          The tag an image is published under for a commit.
+                          "{commit_sha}", "{short_sha}" and "{ref}" are replaced. Left
+                          out, the commit's SHA, whole or its first 8 characters, with or
+                          without "{ref}-" in front.
+                        nullable: true
+                        type: string
+                      ref:
+                        default: main
+                        description: |-
+                          The branch whose commits are rolled out, once an image for one
+                          is pushed. Not used when tags is set.
+                        type: string
+                      repository:
+                        description: The repository, as owner/name.
+                        pattern: ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$
+                        type: string
+                      tags:
+                        description: |-
+                          Roll out tags matching this pattern instead, such as "v*" ("*"
+                          matches anything, "?" one character): the newest such tag with an
+                          image. An image for a tag is found under the tag's name (with
+                          any "/" as "-") or its commit, unless imageTag says otherwise,
+                          where "{ref}" is the tag's name.
+                        nullable: true
+                        type: string
+                      tokenSecret:
+                        description: |-
+                          A Secret in this namespace with an access token for the
+                          repository: read:repository, and write:repository to manage its
+                          webhook. Left out with the cluster's own Forgejo, the token
+                          Cirrus made for the namespace.
+                        nullable: true
+                        properties:
+                          key:
+                            default: token
+                            type: string
+                          name:
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      url:
+                        description: |-
+                          The Forgejo instance. Left out, the cluster's own, found from
+                          its package record; its namespace needs the Forgejo capability
+                          (community-cloud.technology/forgejo="true"), which gives it an
+                          organization of its own there, and Cirrus a token for it.
+                        nullable: true
+                        type: string
+                    required:
+                    - repository
+                    type: object
                   gitlab:
                     nullable: true
                     properties:

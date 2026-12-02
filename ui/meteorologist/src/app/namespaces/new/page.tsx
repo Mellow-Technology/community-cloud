@@ -7,6 +7,8 @@ import type { Metadata } from "next";
 
 import { NamespaceSettingsForm } from "@/components/NamespaceSettingsForm";
 import { PageHeader } from "@/components/PageHeader";
+import { offeredCapabilities } from "@/lib/capabilities";
+import { findBuiltinForgejo } from "@/lib/forgejo/builtin";
 import { getKube } from "@/lib/kube";
 import { settle } from "@/lib/kube/client";
 import { emptyNamespaceForm } from "@/lib/namespace/settings";
@@ -21,6 +23,7 @@ export default async function NewNamespacePage() {
   // Listing nodes takes more than most people are allowed; without it
   // every region is offered rather than those with nodes
   const regions = await settle(() => kube.listRegions());
+  const capabilities = offeredCapabilities({ forgejo: (await findBuiltinForgejo(kube)) !== undefined });
 
   return (
     <>
@@ -30,7 +33,11 @@ export default async function NewNamespacePage() {
         description="A home for a team's or a project's applications: what it may use, where it runs, and which registries it can pull from."
         back={{ href: "/namespaces", label: "Namespaces" }}
       />
-      <NamespaceSettingsForm initial={emptyNamespaceForm()} regions={regions.ok ? regions.value : []} />
+      <NamespaceSettingsForm
+        initial={emptyNamespaceForm()}
+        regions={regions.ok ? regions.value : []}
+        capabilities={capabilities.map((capability) => capability.id)}
+      />
     </>
   );
 }

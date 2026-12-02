@@ -518,3 +518,114 @@ describe("secret and shared variables", () => {
     expect(validateForm(form).env).toBe("SMTP_HOST is set twice.");
   });
 });
+
+describe("Forgejo", () => {
+  const builtin = {
+    name: "cirrus-forgejo",
+    url: "https://git.example.org",
+    builtin: true,
+    organization: "team",
+    registry: "git.example.org",
+  };
+  const codeberg = { name: "codeberg", url: "https://codeberg.org", builtin: false, registry: "codeberg.org" };
+
+  test("the cluster's own is named by nothing but the repository", () => {
+    const app = fromForm(
+      form({
+        imageSource: "forgejo",
+        forgejo: true,
+        ...soleConnection({ forgejoConnections: [builtin] }),
+        forgejoRepository: "team/shop",
+      }),
+    );
+    expect(app.spec.source).toEqual({ forgejo: { repository: "team/shop", ref: "main" } });
+    const back = toForm(app);
+    expect(back).toMatchObject({
+      imageSource: "forgejo",
+      forgejo: true,
+      forgejoConnection: "cirrus-forgejo",
+      forgejoBuiltin: true,
+      forgejoRepository: "team/shop",
+    });
+  });
+
+  test("another Forgejo is named by its address and connection", () => {
+    const app = fromForm(
+      form({
+        imageSource: "forgejo",
+        forgejo: true,
+        forgejoConnection: "codeberg",
+        forgejoUrl: "https://codeberg.org",
+        forgejoRepository: "acme/shop",
+        forgejoRef: "release",
+        forgejoImageTag: "v-{short_sha}",
+      }),
+    );
+    expect(app.spec.source?.forgejo).toEqual({
+      repository: "acme/shop",
+      ref: "release",
+      url: "https://codeberg.org",
+      tokenSecret: { name: "codeberg", key: "token" },
+      imageTag: "v-{short_sha}",
+    });
+  });
+
+  test("an application follows one forge", () => {
+    const existing = fromForm(form({ gitlab: true, gitlabProject: "acme/shop", gitlabTokenSecretName: "work" }));
+    const moved = fromForm(
+      {
+        ...toForm(existing),
+        imageSource: "forgejo",
+        forgejo: true,
+        ...soleConnection({ forgejoConnections: [builtin] }),
+        forgejoRepository: "team/shop",
+      },
+      existing,
+    );
+    expect(moved.spec.source?.gitlab).toBeUndefined();
+    expect(moved.spec.source?.forgejo?.repository).toBe("team/shop");
+    const off = fromForm({ ...toForm(moved), imageSource: "other" }, moved);
+    expect(off.spec.source).toBeUndefined();
+  });
+
+  test("a repository and a connection are needed", () => {
+    const errors = validateForm(form({ imageSource: "forgejo", forgejo: true }));
+    expect(errors.forgejoConnection).toBeDefined();
+    expect(errors.forgejoRepository).toBeDefined();
+    expect(
+      validateForm(
+        form({ imageSource: "forgejo", forgejo: true, forgejoConnection: "codeberg", forgejoRepository: "a/b" }),
+      ).forgejoConnection,
+    ).toContain("no Forgejo address");
+  });
+
+  test("a new application starts from the cluster's own Forgejo when the namespace has it", () => {
+    expect(soleConnection({ forgejoConnections: [codeberg, builtin] })).toMatchObject({
+      imageSource: "forgejo",
+      forgejoConnection: "cirrus-forgejo",
+      forgejoBuiltin: true,
+    });
+    const other = soleConnection({ forgejoConnections: [codeberg] });
+    expect(other.imageSource).toBeUndefined();
+    expect(other.forgejoConnection).toBe("codeberg");
+  });
+});
+
+describe("Forgejo tags in the form", () => {
+  test("a tag pattern is written only when following tags", () => {
+    const base = {
+      imageSource: "forgejo" as const,
+      forgejo: true,
+      forgejoConnection: "cirrus-forgejo",
+      forgejoBuiltin: true,
+      forgejoRepository: "team/shop",
+    };
+    expect(
+      fromForm(form({ ...base, forgejoFollow: "tags", forgejoTags: "release-*" })).spec.source?.forgejo?.tags,
+    ).toBe("release-*");
+    expect(
+      fromForm(form({ ...base, forgejoFollow: "branch", forgejoTags: "release-*" })).spec.source?.forgejo?.tags,
+    ).toBeUndefined();
+    expect(validateForm(form({ ...base, forgejoFollow: "tags", forgejoTags: " " })).forgejoTags).toBeDefined();
+  });
+});
