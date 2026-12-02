@@ -222,6 +222,17 @@ Actions is off, since there are no runners for it yet. The form
 for a new repository starts at private, and nothing is fetched from
 outside — avatars, fonts, update checks.
 
+Its package record (`cc-package-forgejo`) has a `forge` block:
+- its public address, which is also its container registry;
+- its address inside the cluster;
+- the `forgejo-admin` Secret.
+
+That's how Cirrus finds the built-in Forgejo and gives each namespace
+an organization, a bot and a token on it, without anyone pasting a
+token. Webhooks may go to the internet and to
+`cirrus.community-cloud.svc.cluster.local`, the name Cirrus gives it
+for its own hooks, but nowhere else private.
+
 Forgejo's image writes app.ini from the environment on every start,
 onto its volume, and Forgejo keeps the keys it generates for itself
 there too. So a setting taken out of `Forgejo.config.yaml` stays as it

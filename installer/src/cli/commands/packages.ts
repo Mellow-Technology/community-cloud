@@ -139,6 +139,7 @@ export interface PackageDefinition {
   mailSecurity?: MailSecurity[];
   gate?: GateDefinition;
   app?: PackageApp;
+  forge?: PackageForge;
 
   // Which plugin contributed this, when one did
   plugin?: string;
@@ -175,6 +176,25 @@ export interface PackageApp {
   signIn: SignIn;
   admin?: { secret: string; key?: string; login?: string } | { how: string };
   note?: string;
+}
+
+/**
+ * A source forge a package runs. Its record says where it is and who
+ * administers it, so Cirrus can give each namespace an organization,
+ * a bot and a token on it, and Meteorologist can offer it, without
+ * anyone pasting a token (see "forge" in PackageRecord.ts).
+ */
+export interface PackageForge {
+  kind: "forgejo";
+  // The value its public hostname is in, which is also where its
+  // container registry is
+  url: string;
+  // Its Service in the package's namespace, and the port on it
+  service: string;
+  port: number;
+  // The administrator Cirrus acts as: the Secret with the password,
+  // in the package's namespace, and the username to go with it
+  admin: { secret: string; key?: string; username: string };
 }
 
 /**
@@ -974,6 +994,16 @@ const builtInPackages: PackageDefinition[] = [
       signIn: SignIn.Authentik,
       admin: { secret: "forgejo-admin", login: "adminEmail" },
       note: "Everyone else gets an account the first time they sign in through Authentik. Git goes over HTTPS, with an access token from Settings → Applications as the password; there's no SSH.",
+    },
+
+    // Cirrus finds it from this, and makes an organization per
+    // namespace on it, as forgejo-admin
+    forge: {
+      kind: "forgejo",
+      url: "domain.git",
+      service: "forgejo",
+      port: 3000,
+      admin: { secret: "forgejo-admin", username: "forgejo-admin" },
     },
 
     authentik: {

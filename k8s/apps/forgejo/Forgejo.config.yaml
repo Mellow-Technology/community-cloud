@@ -104,6 +104,13 @@ data:
   FORGEJO__storage__MINIO_USE_SSL: "false"
   FORGEJO__storage__SERVE_DIRECT: "false"
 
+  # Webhooks go to addresses on the internet, and to Cirrus inside the
+  # cluster by its Service's name, which is how it hears that an image
+  # was pushed. Anything else private stays out of reach. The name has
+  # to be the one Cirrus gives Forgejo, exactly: Forgejo matches it
+  # before resolving it.
+  FORGEJO__webhook__ALLOWED_HOST_LIST: "external,cirrus.community-cloud.svc.cluster.local"
+
   # Forgejo Actions needs runners, which the cluster doesn't have yet,
   # and without one every workflow waits forever. Builds are Cirrus's.
   FORGEJO__actions__ENABLED: "false"
