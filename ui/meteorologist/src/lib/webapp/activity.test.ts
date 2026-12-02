@@ -12,7 +12,13 @@ import type { WebApplication } from "./types";
  * @returns
  */
 function app(name: string, health: AppSummary["health"], moves: AppSummary["moves"] = []): AppSummary {
-  return { namespace: "team", name, health, moves, ...(health === "progressing" ? { message: "1 of 2 pods ready" } : {}) };
+  return {
+    namespace: "team",
+    name,
+    health,
+    moves,
+    ...(health === "progressing" ? { message: "1 of 2 pods ready" } : {}),
+  };
 }
 
 const copying = { volume: "data", to: "node-b", failed: false };
@@ -27,7 +33,11 @@ describe("summarize", () => {
       spec: { image: { repository: "nginx" } },
       status: {
         volumes: [
-          { name: "data", claim: "shop-data", moving: { to: "node-b", fromClaim: "a", toClaim: "b", phase: "Copying" } },
+          {
+            name: "data",
+            claim: "shop-data",
+            moving: { to: "node-b", fromClaim: "a", toClaim: "b", phase: "Copying" },
+          },
           { name: "cache", claim: "shop-cache" },
         ],
       },
@@ -87,9 +97,9 @@ describe("announcementsFor", () => {
   });
 
   test("a move finishing, or failing", () => {
-    expect(announcementsFor(app("shop", "healthy", [copying]), app("shop", "healthy")).map((each) => each.label)).toEqual([
-      "Moved shop's data to node-b",
-    ]);
+    expect(
+      announcementsFor(app("shop", "healthy", [copying]), app("shop", "healthy")).map((each) => each.label),
+    ).toEqual(["Moved shop's data to node-b"]);
     expect(announcementsFor(app("shop", "healthy", [copying]), app("shop", "healthy", [failed]))).toEqual([
       { label: "Moving shop's data to node-b failed", tone: "danger", href: "/apps/team/shop" },
     ]);

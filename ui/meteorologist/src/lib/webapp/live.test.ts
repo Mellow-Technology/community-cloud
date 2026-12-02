@@ -55,7 +55,16 @@ describe("the stream", () => {
     await Bun.sleep(0);
     watches[0]?.change({ type: "ADDED", app: shop });
     watches[0]?.end();
-    const change = { type: "ADDED", app: { namespace: "a", name: "shop", health: "pending", message: "Cirrus hasn't reported on this application yet.", moves: [] } };
+    const change = {
+      type: "ADDED",
+      app: {
+        namespace: "a",
+        name: "shop",
+        health: "pending",
+        message: "Cirrus hasn't reported on this application yet.",
+        moves: [],
+      },
+    };
     expect(await text).toBe(`retry: 2000\n\nevent: changed\ndata: ${JSON.stringify(change)}\n\n`);
   });
 
