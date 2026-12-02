@@ -993,7 +993,7 @@ const builtInPackages: PackageDefinition[] = [
       url: "domain.git",
       signIn: SignIn.Authentik,
       admin: { secret: "forgejo-admin", login: "adminEmail" },
-      note: "Everyone else gets an account the first time they sign in through Authentik. Git goes over HTTPS, with an access token from Settings → Applications as the password; there's no SSH.",
+      note: "Everyone else gets an account the first time they sign in through Authentik. Git goes over HTTPS, with an access token from Settings → Applications as the password, or over SSH on port 1337 with a key added in Settings → SSH Keys.",
     },
 
     // Cirrus finds it from this, and makes an organization per

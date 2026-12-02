@@ -28,6 +28,9 @@ spec:
     - name: http
       port: 3000
       targetPort: http
+    - name: ssh
+      port: 2222
+      targetPort: ssh
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -169,6 +172,8 @@ spec:
           ports:
             - name: http
               containerPort: 3000
+            - name: ssh
+              containerPort: 2222
           # Its tables are already migrated by now, so it's soon up
           startupProbe:
             httpGet:

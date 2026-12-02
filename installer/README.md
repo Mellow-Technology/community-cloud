@@ -556,8 +556,9 @@ install makes its first administrator, `forgejo-admin`, with
 `values.adminEmail` and the password in the `forgejo-admin` Secret,
 and points its sign in at Authentik, each time it starts, from a first
 container (see `Forgejo.provision.yaml`). Git goes over HTTPS with an
-access token for a password; SSH is off, since the cluster Gateway
-only routes HTTP. Forgejo Actions is on, with Cirrus running each namespace's runner
+access token for a password, or over SSH on port 1337 of the cluster's
+addresses, through a TCP listener on the cluster Gateway. Behind a
+router, forward 1337 as well as 80 and 443. Forgejo Actions is on, with Cirrus running each namespace's runner
 (see `docs/builds.md`).
 Its settings are its app.ini, written from the environment on every
 start onto its volume, which is also where it keeps the keys it

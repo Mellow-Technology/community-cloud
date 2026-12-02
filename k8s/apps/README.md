@@ -216,8 +216,13 @@ administrator only while there's none, and the sign in kept in step
 with the `forgejo-oidc` client every time.
 
 Git goes over HTTPS, with an access token (Settings → Applications)
-for a password. There's no SSH: it would need a TCP port on the
-cluster's addresses, and the cluster Gateway only routes HTTP. Forgejo
+for a password, or over SSH on **port 1337** of the cluster's
+addresses, with a key added in Settings → SSH Keys. SSH goes through a
+TCP listener on the cluster Gateway and a `TCPRoute` to Forgejo's own
+SSH server on 2222. It can't share 443, since SSH has no hostname to
+route on, and 22 on those addresses is the gateway nodes' own `sshd`.
+A cluster behind a router (the Gateway's port-forward mode) needs 1337
+forwarded too. Forgejo
 Actions is on, with runners from Cirrus: one per namespace with the
 Forgejo capability (see [Builds](../../docs/builds.md)). The form
 for a new repository starts at private, and nothing is fetched from

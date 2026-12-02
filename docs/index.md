@@ -311,8 +311,8 @@ package or bundle installs it:
 
 Source control: git repositories, with issues, pull requests and
 package registries, signed into through Authentik over OpenID Connect.
-Git goes over HTTPS, with an access token for a password; there's no
-SSH. The `forgejo` package or bundle installs it:
+Git goes over HTTPS, with an access token for a password, or over SSH
+on port 1337. The `forgejo` package or bundle installs it:
 
 | File | Purpose |
 |---|---|

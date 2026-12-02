@@ -35,11 +35,18 @@ data:
   FORGEJO__server__HTTP_PORT: "3000"
   FORGEJO__server__LFS_START_SERVER: "true"
 
-  # Repositories are cloned and pushed over HTTPS only, with an access
-  # token for a password. Git over SSH would need a TCP port on the
-  # cluster's addresses, and the cluster Gateway only routes HTTP.
-  FORGEJO__server__DISABLE_SSH: "true"
-  FORGEJO__server__START_SSH_SERVER: "false"
+  # Git over SSH too, from Forgejo's own SSH server, on 2222 in the pod.
+  # People reach it on port 1337 of the cluster's addresses, through a
+  # TCP listener on the cluster Gateway (Forgejo.network.yaml): SSH has
+  # no hostname to route on, so it can't share 443, and 22 there is the
+  # gateway nodes' own sshd. SSH_PORT is what Forgejo puts in clone
+  # links, ssh://git@<domain.git>:1337/owner/repository.git. Its host
+  # keys are kept on its volume, under /var/lib/gitea.
+  FORGEJO__server__DISABLE_SSH: "false"
+  FORGEJO__server__START_SSH_SERVER: "true"
+  FORGEJO__server__SSH_DOMAIN: {{ .Values.domain.git | quote }}
+  FORGEJO__server__SSH_PORT: "1337"
+  FORGEJO__server__SSH_LISTEN_PORT: "2222"
 
   # Nothing fetched from anywhere else: no avatars from Gravatar, no
   # scripts or fonts from a CDN, and no asking Forgejo's own servers
