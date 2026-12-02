@@ -13,6 +13,7 @@ import { useState } from "react";
 
 import { ButtonGroup, type ButtonGroupItem } from "@/components/ButtonGroup";
 import { ConfirmDelete } from "@/components/ConfirmDelete";
+import { useAnnounce } from "@/components/StatusBar";
 import { deleteWebApplication } from "@/lib/actions";
 import type { DeletionSummary } from "@/lib/webapp/deletion";
 
@@ -36,6 +37,7 @@ export interface AppActionsProps {
  */
 export function AppActions({ namespace, name, url, editHref, summary, deleting, canEdit, canDelete }: AppActionsProps) {
   const router = useRouter();
+  const announce = useAnnounce();
   const [open, setOpen] = useState(false);
 
   const items: ButtonGroupItem[] = [
@@ -58,6 +60,7 @@ export function AppActions({ namespace, name, url, editHref, summary, deleting, 
         onDelete={(typed) => deleteWebApplication(namespace, name, typed)}
         onDeleted={() => {
           setOpen(false);
+          announce(`Deleted ${name}`);
           router.push("/apps");
           router.refresh();
         }}

@@ -12,6 +12,7 @@ import { Alert } from "gui-mellow/Alert";
 import { Button } from "gui-mellow/Button";
 
 import { retryVolumeMove } from "@/lib/actions";
+import { useAnnounce } from "@/components/StatusBar";
 import type { VolumeStatus } from "@/lib/webapp/types";
 
 /**
@@ -47,6 +48,7 @@ export function VolumeMoves({
   className?: string;
 }) {
   const router = useRouter();
+  const announce = useAnnounce();
   const [error, setError] = useState<string>();
   const [trying, startTrying] = useTransition();
   const moving = (volumes ?? []).filter((volume) => volume.moving !== undefined);
@@ -74,8 +76,10 @@ export function VolumeMoves({
                       startTrying(async () => {
                         setError(undefined);
                         const result = await retryVolumeMove(namespace, name);
-                        if (result.ok) router.refresh();
-                        else setError(result.error);
+                        if (result.ok) {
+                          announce(`Trying to move ${volume.name} again`);
+                          router.refresh();
+                        } else setError(result.error);
                       })
                     }
                   >

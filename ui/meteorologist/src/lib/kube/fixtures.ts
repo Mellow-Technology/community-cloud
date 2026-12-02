@@ -1444,20 +1444,29 @@ export function fixtureClient(): KubeClient {
     listNamespaceNames: async () => [...store().namespaces.keys()],
 
     // Every change through the pages moves the store's version, so
-    // that's what's watched. Cirrus isn't here to change anything else.
+    // that's what's watched. Cirrus isn't here to change anything else,
+    // so after a change every matching application is said to have
+    // changed, and those no longer there to have gone.
     watchWebApplications: async ({ namespace, name }, onChange) => {
-      const matching = [...store().webapps.values()].filter(
-        (app) =>
-          (namespace === undefined || app.metadata.namespace === namespace) &&
-          (name === undefined || app.metadata.name === name),
-      );
-      matching.forEach(() => onChange());
+      const matching = () =>
+        [...store().webapps.values()].filter(
+          (app) =>
+            (namespace === undefined || app.metadata.namespace === namespace) &&
+            (name === undefined || app.metadata.name === name),
+        );
+      const keyOf = (app: WebApplication) => `${app.metadata.namespace}/${app.metadata.name}`;
+      let known = new Map(matching().map((app) => [keyOf(app), copy(app)]));
+      known.forEach((app) => onChange({ type: "ADDED", app }));
       let seen = store().version;
       const timer = setInterval(() => {
-        if (store().version !== seen) {
-          seen = store().version;
-          onChange();
-        }
+        if (store().version === seen) return;
+        seen = store().version;
+        const now = new Map(matching().map((app) => [keyOf(app), copy(app)]));
+        now.forEach((app, key) => onChange({ type: known.has(key) ? "MODIFIED" : "ADDED", app }));
+        known.forEach((app, key) => {
+          if (!now.has(key)) onChange({ type: "DELETED", app });
+        });
+        known = now;
       }, WATCH_INTERVAL_MS);
       return () => clearInterval(timer);
     },

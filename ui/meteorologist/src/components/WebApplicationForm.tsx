@@ -73,6 +73,7 @@ import { projectsFor } from "@/lib/gitlab/projects";
 import { postgresDatabase } from "@/lib/postgres";
 import { capabilityWarnings, postgresNote, type CapabilityWarning } from "@/lib/webapp/warnings";
 import styles from "./WebApplicationForm.module.scss";
+import { useAnnounce } from "@/components/StatusBar";
 
 /**
  * A namespace the application could go in, with its labels so the form
@@ -127,6 +128,7 @@ export function WebApplicationForm({
   volumes,
 }: WebApplicationFormProps) {
   const router = useRouter();
+  const announce = useAnnounce();
   const editing = resourceVersion !== undefined;
   const [form, setForm] = useState(initial);
   // An application that already names its credentials keeps them
@@ -235,6 +237,7 @@ export function WebApplicationForm({
     startSaving(async () => {
       const result = await saveWebApplication(effective, resourceVersion);
       if (result.ok) {
+        announce(`${editing ? "Saved" : "Created"} ${result.value.name}`);
         router.push(`/apps/${encodeURIComponent(result.value.namespace)}/${encodeURIComponent(result.value.name)}`);
         router.refresh();
       } else {

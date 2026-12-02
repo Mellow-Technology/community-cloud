@@ -1,12 +1,20 @@
 import { describe, expect, test } from "bun:test";
 
-import type { KubeClient, WatchScope } from "../kube/client";
+import type { KubeClient, WatchChange, WatchScope } from "../kube/client";
+import type { WebApplication } from "./types";
+
+const shop: WebApplication = {
+  apiVersion: "community-cloud.technology/v1alpha1",
+  kind: "WebApplication",
+  metadata: { name: "shop", namespace: "a" },
+  spec: { image: { repository: "nginx" } },
+};
 import { fixtureClient, limitedToNamespaces } from "../kube/fixtures";
 import { liveStream, watchScopes } from "./live";
 
 interface FakeWatch {
   scope: WatchScope;
-  change: () => void;
+  change: (change: WatchChange) => void;
   end: () => void;
   stopped: boolean;
 }
@@ -41,13 +49,23 @@ async function readAll(stream: ReadableStream<Uint8Array>): Promise<string> {
 }
 
 describe("the stream", () => {
-  test("says something changed, and ends with its watch so the browser starts another", async () => {
+  test("says what changed, and ends with its watch so the browser starts another", async () => {
     const { kube, watches } = fakeKube();
     const text = readAll(liveStream(kube, [{ namespace: "a" }], new AbortController().signal));
     await Bun.sleep(0);
-    watches[0]?.change();
+    watches[0]?.change({ type: "ADDED", app: shop });
     watches[0]?.end();
-    expect(await text).toBe("retry: 2000\n\nevent: changed\ndata: {}\n\n");
+    const change = {
+      type: "ADDED",
+      app: {
+        namespace: "a",
+        name: "shop",
+        health: "pending",
+        message: "Cirrus hasn't reported on this application yet.",
+        moves: [],
+      },
+    };
+    expect(await text).toBe(`retry: 2000\n\nevent: changed\ndata: ${JSON.stringify(change)}\n\n`);
   });
 
   test("stays open until every namespace's watch has ended", async () => {
@@ -55,7 +73,7 @@ describe("the stream", () => {
     const text = readAll(liveStream(kube, [{ namespace: "a" }, { namespace: "b" }], new AbortController().signal));
     await Bun.sleep(0);
     watches[0]?.end();
-    watches[1]?.change();
+    watches[1]?.change({ type: "MODIFIED", app: shop });
     watches[1]?.end();
     expect(await text).toContain("event: changed");
   });

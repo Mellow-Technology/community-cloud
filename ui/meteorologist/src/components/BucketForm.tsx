@@ -23,6 +23,7 @@ import { BUCKET_ACTIONS, type Bucket, type BucketAction } from "@/lib/storage/ty
 import { accessOptions, type UserChoice } from "@/lib/storage/users";
 import { ChoiceField } from "@/components/ChoiceField";
 import { FormFooter } from "@/components/FormFooter";
+import { useAnnounce } from "@/components/StatusBar";
 import styles from "./WebApplicationForm.module.scss";
 
 /**
@@ -64,6 +65,7 @@ export function BucketForm({
   users: UserChoice[];
 }) {
   const router = useRouter();
+  const announce = useAnnounce();
   const editing = existing !== undefined;
   const [form, setForm] = useState(initial);
   const [attempted, setAttempted] = useState(false);
@@ -84,6 +86,7 @@ export function BucketForm({
     startSaving(async () => {
       const saved = await saveBucket(form, existing?.metadata.resourceVersion);
       if (saved.ok) {
+        announce(`${editing ? "Saved" : "Created"} ${saved.value.name}`);
         router.push(`/storage/${encodeURIComponent(saved.value.namespace)}/${encodeURIComponent(saved.value.name)}`);
         router.refresh();
       } else {

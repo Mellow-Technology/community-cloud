@@ -32,6 +32,7 @@ import {
 import { POSTGRES_CLUSTER, POSTGRES_STORAGE, postgresStorageProblem } from "@/lib/postgres";
 import { REGIONS, regionName, sortRegions } from "@/lib/regions";
 import { FormFooter } from "@/components/FormFooter";
+import { useAnnounce } from "@/components/StatusBar";
 import styles from "./WebApplicationForm.module.scss";
 
 export interface NamespaceSettingsFormProps {
@@ -57,6 +58,7 @@ export function NamespaceSettingsForm({ initial, existing, regions }: NamespaceS
   // The regions the nodes are in, or every region when they couldn't be listed
   const offered = regions.length > 0 ? regions : REGIONS.map((region) => region.code);
   const router = useRouter();
+  const announce = useAnnounce();
   const creating = existing === undefined;
   const [form, setForm] = useState(initial);
   const [attempted, setAttempted] = useState(false);
@@ -89,6 +91,7 @@ export function NamespaceSettingsForm({ initial, existing, regions }: NamespaceS
       if (creating) {
         const created = await createNamespace(form);
         if (created.ok) {
+          announce(`Created ${created.value.name}`);
           router.push(`/namespaces/${encodeURIComponent(created.value.name)}`);
           router.refresh();
         } else {

@@ -888,9 +888,9 @@ function clientFor(config: KubeConfig): KubeClient {
           timeoutSeconds: WATCH_SECONDS,
           fieldSelector: name === undefined ? undefined : `metadata.name=${name}`,
         },
-        (phase) => {
-          if (phase !== "BOOKMARK" && phase !== "ERROR") {
-            onChange();
+        (phase, object) => {
+          if (phase === "ADDED" || phase === "MODIFIED" || phase === "DELETED") {
+            onChange({ type: phase, app: object as WebApplication });
           }
         },
         (error) => {

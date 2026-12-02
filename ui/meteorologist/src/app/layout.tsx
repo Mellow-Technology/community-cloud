@@ -18,6 +18,8 @@ import { ThemeScript, ThemeToggle } from "gui-mellow/ThemeToggle";
 import "gui-mellow/styles.scss";
 
 import { CloudsBackground } from "@/components/CloudsBackground";
+import { LiveStatusProvider } from "@/components/LiveStatus";
+import { StatusBarProvider } from "@/components/StatusBar";
 import { ViewerMenu } from "@/components/ViewerMenu";
 import { WeathervaneMark } from "@/components/WeathervaneMark";
 import { getViewer } from "@/lib/kube";
@@ -88,9 +90,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               </>
             }
           />
-          <Container as="main" className={styles.main}>
-            {children}
-          </Container>
+          <StatusBarProvider>
+            <LiveStatusProvider>
+              <Container as="main" className={styles.main}>
+                {children}
+              </Container>
+            </LiveStatusProvider>
+          </StatusBarProvider>
         </div>
       </body>
     </html>

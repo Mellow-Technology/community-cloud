@@ -521,14 +521,15 @@ export interface KubeClient {
    *
    * @param scope a namespace, or one application in it; nothing for
    *   every namespace
-   * @param onChange called for each change
+   * @param onChange called for each change, with the application as
+   *   it now is, or as it was last when it's gone
    * @param onEnd called once when it stops, with why if it wasn't
    *   asked to: a KubeError, or nothing when it simply ran its course
    * @returns how to stop it
    */
   watchWebApplications(
     scope: WatchScope,
-    onChange: () => void,
+    onChange: (change: WatchChange) => void,
     onEnd: (error?: KubeError) => void,
   ): Promise<() => void>;
 
@@ -661,6 +662,14 @@ export interface Permission {
 export interface WatchScope {
   namespace?: string;
   name?: string;
+}
+
+/**
+ * One change a watch saw.
+ */
+export interface WatchChange {
+  type: "ADDED" | "MODIFIED" | "DELETED";
+  app: WebApplication;
 }
 
 /**
