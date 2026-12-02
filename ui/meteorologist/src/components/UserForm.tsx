@@ -16,6 +16,7 @@ import { storageTabHref } from "@/lib/storage/tabs";
 import { validateUserForm, type UserForm as Form } from "@/lib/storage/userForm";
 import { ChoiceField } from "@/components/ChoiceField";
 import { FormFooter } from "@/components/FormFooter";
+import { useAnnounce } from "@/components/StatusBar";
 import styles from "./WebApplicationForm.module.scss";
 
 /**
@@ -35,6 +36,7 @@ export function UserForm({
   userName: string;
 }) {
   const router = useRouter();
+  const announce = useAnnounce();
   const [form, setForm] = useState(initial);
   const [attempted, setAttempted] = useState(false);
   const [saving, startSaving] = useTransition();
@@ -52,6 +54,7 @@ export function UserForm({
     startSaving(async () => {
       const saved = await saveS3Identity(form, resourceVersion);
       if (saved.ok) {
+        announce(`Saved ${userName}`);
         router.push(storageTabHref("users", form.namespace));
         router.refresh();
       } else {

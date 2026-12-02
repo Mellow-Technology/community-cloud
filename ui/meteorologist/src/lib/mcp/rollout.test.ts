@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import type { KubeClient } from "../kube/client";
+import type { KubeClient, WatchChange } from "../kube/client";
 import type { Condition } from "../kube/types";
 import type { WebApplication } from "../webapp/types";
 import { rolloutState, waitForRollout } from "./rollout";
@@ -71,7 +71,7 @@ describe("where a rollout has got to", () => {
  */
 function scripted(states: WebApplication[]) {
   let read = 0;
-  let changed: (() => void) | undefined;
+  let changed: ((change: WatchChange) => void) | undefined;
   let stopped = false;
   const kube: Pick<KubeClient, "getWebApplication" | "watchWebApplications"> = {
     getWebApplication: async () => states[Math.min(read++, states.length - 1)]!,
@@ -82,7 +82,9 @@ function scripted(states: WebApplication[]) {
       };
     },
   };
-  return { kube, change: () => changed?.(), isStopped: () => stopped };
+  // waitForRollout reads the application again rather than trusting
+  // the watch's copy, so which one is sent doesn't matter
+  return { kube, change: () => changed?.({ type: "MODIFIED", app: states[0]! }), isStopped: () => stopped };
 }
 
 describe("waiting", () => {

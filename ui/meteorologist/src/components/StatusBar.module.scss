@@ -1,0 +1,100 @@
+@use "gui-mellow/styles/mixins" as gm;
+
+// Docked against the bottom of the window, centred. The dock spans the
+// width and lets clicks through, so only the bar itself is in the way.
+.dock {
+  position: fixed;
+  inset-inline: var(--gm-space-4);
+  inset-block-end: 0;
+  z-index: var(--gm-z-header);
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+// A tab rising from the bottom edge: rounded at the top, square where
+// it meets the window, and clear of a phone's home indicator
+.bar {
+  @include gm.glass(var(--gm-radius-lg), 72%);
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  border-block-end: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--gm-space-1) var(--gm-space-4);
+  max-width: min(100%, 48rem);
+  margin: 0;
+  padding: var(--gm-space-2) var(--gm-space-5) calc(var(--gm-space-2) + env(safe-area-inset-bottom, 0px));
+  list-style: none;
+  font-size: var(--gm-text-sm);
+  pointer-events: auto;
+  animation: rise var(--gm-duration) var(--gm-ease);
+
+  // Wrapped onto several lines, the start of each lines up
+  @include gm.below(sm) {
+    justify-content: flex-start;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+.entry {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gm-space-2);
+  min-width: 0;
+
+  // Whether the page is live is the least of what's there
+  &[data-kind="connection"] {
+    color: var(--gm-color-text-muted);
+  }
+}
+
+.link {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 0.2em;
+
+  &:hover {
+    text-decoration-color: currentColor;
+  }
+}
+
+.action,
+.dismiss {
+  padding: 0 var(--gm-space-1);
+  border: 0;
+  border-radius: var(--gm-radius-sm);
+  background: none;
+  color: var(--gm-color-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    background-color: color-mix(in srgb, currentColor 12%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--gm-color-primary);
+    outline-offset: 1px;
+  }
+}
+
+.dismiss {
+  color: var(--gm-color-text-muted);
+  font-size: var(--gm-text-lg, 1.125rem);
+  line-height: 1;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+}

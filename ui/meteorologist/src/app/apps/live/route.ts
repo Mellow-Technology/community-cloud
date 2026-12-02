@@ -1,6 +1,7 @@
 /**
  * @file
- * WebApplication changes, as server-sent events, for LiveRefresh. See
+ * WebApplication changes, as server-sent events, for the tab's live
+ * connection (components/LiveStatus.tsx). See
  * src/lib/webapp/live.ts.
  */
 import type { NextRequest } from "next/server";

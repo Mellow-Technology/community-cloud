@@ -12,6 +12,7 @@ import { useState } from "react";
 
 import { ButtonGroup, type ButtonGroupItem } from "@/components/ButtonGroup";
 import { ConfirmDelete } from "@/components/ConfirmDelete";
+import { useAnnounce } from "@/components/StatusBar";
 import { deleteBucket } from "@/lib/actions";
 
 /**
@@ -43,6 +44,7 @@ export function BucketActions({
   canDelete: boolean;
 }) {
   const router = useRouter();
+  const announce = useAnnounce();
   const [open, setOpen] = useState(false);
 
   const items: ButtonGroupItem[] = [
@@ -67,6 +69,7 @@ export function BucketActions({
         onDelete={(typed) => deleteBucket(namespace, name, typed)}
         onDeleted={() => {
           setOpen(false);
+          announce(`Deleted ${name}`);
           router.push("/storage");
           router.refresh();
         }}

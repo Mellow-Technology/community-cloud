@@ -3,9 +3,11 @@
  * WebApplication changes, as server-sent events.
  *
  * The browser can't watch the API server itself, so this holds the
- * watches and tells it when something changed. It says only that, not
- * what: the page redraws from the cluster as the person, so the stream
- * has nothing to get wrong or to keep in step with the pages.
+ * watches and tells it when something changed: which application, and
+ * a summary of it (./activity.ts) for the status bar to say what's
+ * under way and what just happened. Pages don't draw from it: they
+ * redraw from the cluster as the person, so the stream has nothing to
+ * keep in step with them.
  *
  * Someone who can't watch across the cluster gets a watch per namespace
  * they can, all in one stream, so a page costs one connection either
@@ -14,9 +16,18 @@
  * A stream ends when its watches do, which is on purpose
  * (see WATCH_SECONDS in kube/apiServer.ts). The browser reconnects.
  */
-import type { KubeClient, WatchScope } from "../kube/client";
+import type { KubeClient, WatchChange, WatchScope } from "../kube/client";
 import { namespacesAllowing, reachableNamespaces } from "../namespace/access";
+import { summarize, type AppSummary } from "./activity";
 import { GROUP, PLURAL } from "./types";
+
+/**
+ * What each event says.
+ */
+export interface LiveChange {
+  type: WatchChange["type"];
+  app: AppSummary;
+}
 
 // Often enough that the Gateway and anything else in the way doesn't
 // take a quiet stream for a dead one
@@ -97,7 +108,14 @@ export function liveStream(
       };
       await Promise.all(
         scopes.map(async (scope) => {
-          const stop = await kube.watchWebApplications(scope, () => send("event: changed\ndata: {}\n\n"), ended);
+          const stop = await kube.watchWebApplications(
+            scope,
+            ({ type, app }) => {
+              const change: LiveChange = { type, app: summarize(app) };
+              send(`event: changed\ndata: ${JSON.stringify(change)}\n\n`);
+            },
+            ended,
+          );
           if (finished) {
             stop();
           } else {

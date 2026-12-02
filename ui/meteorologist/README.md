@@ -410,12 +410,47 @@ of its own yet; when it does (GM-15), these move there.
 
 ### Live status
 
-`src/components/LiveRefresh.tsx` opens a server-sent event stream at
-`/apps/live`, which holds a watch on WebApplications as the person. The
-stream only says that something changed, and the page redraws itself.
+Each tab holds one live connection, opened by
+`src/components/LiveStatus.tsx` in the root layout, so it lasts while
+someone moves between pages. It's a server-sent event stream at
+`/apps/live`, which holds a watch on every WebApplication the person
+can see, as the person (`src/lib/webapp/live.ts`). Each event names the
+application that changed and carries a short summary of it: its health
+and its volume moves (`src/lib/webapp/activity.ts`). Pages that show
+applications subscribe with `LiveRefresh` and redraw themselves from
+the cluster when one of theirs changes, so the summary is only for the
+status bar.
+
 A watch runs for four minutes and then the browser starts another,
 which is what gets it a refreshed token: the API server only checks a
-token when a watch starts. Nothing runs while the tab is hidden.
+token when a watch starts. Nothing runs while the tab is hidden. When
+it's back, the new watch's first events are compared with what was
+known before, so a rollout that finished meanwhile is still announced.
+
+### Status bar
+
+`src/components/StatusBar.tsx` is the bar docked at the bottom of the
+window on every page, held in the root layout so it outlives
+navigation. Left to right (`src/lib/statusBar.ts`) it shows:
+
+- **Messages:** what just happened.
+  - Actions in the UI, from `useAnnounce()`: "Saved shop", "Deleted
+    shop".
+  - Changes the live connection sees on any page: "Rolled out shop",
+    "shop is failing: …", "Moved shop's data to node-b", or that a move
+    failed. Only changes are announced, never the state a page opened
+    on.
+  - They go after a few seconds. A `danger` one stays until it's
+    dismissed.
+- **Activity:** what's under way across everything the person can see:
+  rollouts, volume moves and deletions. It's kept by LiveStatus from the
+  stream, on every page.
+- **Connection:** "Live", or "Not updating" with a Reload button. This
+  shows only on pages that redraw live.
+
+With nothing to say, the bar isn't shown. A component can add its own
+entry with `StatusItem`, which stays while it's rendered, or with
+`useAnnounce`, which goes by itself.
 
 ### Environment and secrets
 
