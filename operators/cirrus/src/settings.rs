@@ -15,6 +15,11 @@ pub struct Settings {
     /// e.g. https://cirrus.example.com. Without it no webhook is
     /// registered, and new images are only found by polling.
     pub webhook_base_url: Option<String>,
+    /// Where Cirrus's webhooks are reached on from inside the cluster,
+    /// by the cluster's own Forgejo. Forgejo only calls private
+    /// addresses it's told to, by name, so this has to be the name in
+    /// its webhook.ALLOWED_HOST_LIST (k8s/apps/forgejo).
+    pub internal_url: String,
     pub listen_address: String,
 
     /// Where the shared RabbitMQ lives. Its resources have to be made
@@ -58,6 +63,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            internal_url: "http://cirrus.community-cloud.svc.cluster.local:8080".to_string(),
             webhook_base_url: None,
             listen_address: "0.0.0.0:8080".to_string(),
             services_namespace: "cc-office".to_string(),
@@ -96,6 +102,9 @@ impl Settings {
                 .ok()
                 .filter(|v| !v.is_empty())
                 .map(|v| v.trim_end_matches('/').to_string()),
+            internal_url: read("CIRRUS_INTERNAL_URL", defaults.internal_url)
+                .trim_end_matches('/')
+                .to_string(),
             listen_address: read("CIRRUS_LISTEN_ADDRESS", defaults.listen_address),
             services_namespace: read("CIRRUS_SERVICES_NAMESPACE", defaults.services_namespace),
             rabbitmq_cluster: read("CIRRUS_RABBITMQ_CLUSTER", defaults.rabbitmq_cluster),
@@ -143,5 +152,17 @@ impl Settings {
         self.webhook_base_url
             .as_ref()
             .map(|base| format!("{base}/hooks/gitlab/{namespace}/{name}"))
+    }
+
+    /// Where a namespace's Forgejo hooks go: inside the cluster for
+    /// the cluster's own Forgejo, and the public address for any
+    /// other, when Cirrus has one.
+    pub fn forgejo_hook_url(&self, namespace: &str, builtin: bool) -> Option<String> {
+        let base = if builtin {
+            Some(&self.internal_url)
+        } else {
+            self.webhook_base_url.as_ref()
+        };
+        base.map(|base| format!("{base}/hooks/forgejo/{namespace}"))
     }
 }

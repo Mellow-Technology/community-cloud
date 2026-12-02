@@ -41,5 +41,21 @@ pub async fn run(ctx: &Context, app: &WebApplication) -> Result<()> {
             tracing::warn!(%namespace, %name, %error, "couldn't remove the GitLab webhook; leaving it");
         }
     }
+    // A hook on its repository, on a Forgejo other than the cluster's
+    // own. The cluster's own has the namespace's organization hook,
+    // which outlives any one application.
+    let hook = app.status.as_ref().and_then(|status| status.webhook.clone());
+    if let (Some(hook), Some(source)) = (hook, app.forgejo()) {
+        let removed = async {
+            let access = forge::forgejo_client(&ctx.client, app, source).await?;
+            if access.builtin {
+                return Ok(());
+            }
+            access.forgejo.delete_repo_hook(&source.repository, hook.hook_id).await
+        };
+        if let Err(error) = removed.await {
+            tracing::warn!(%namespace, %name, %error, "couldn't remove the Forgejo webhook; leaving it");
+        }
+    }
     Ok(())
 }

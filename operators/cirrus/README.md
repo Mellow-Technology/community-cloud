@@ -18,6 +18,7 @@ services the cluster already runs:
 | `secrets` | a variable for each, read from the application's Secret `<app>-secrets` | Kubernetes |
 | `shared` | a variable for each of the namespace's shared values, from `community-cloud-env` | Kubernetes |
 | `source.gitlab` | a project webhook; each successful pipeline on `ref` rolls out | GitLab's API |
+| `source.forgejo` | a hook for images pushed to Forgejo's registry; each one for a commit on `ref` rolls out | Forgejo's API |
 
 It runs in `community-cloud`, and the installer's `cirrus` package
 installs it along with everything above.
@@ -62,6 +63,7 @@ More in [examples/](./examples):
 |---|---|
 | [`static-site.yaml`](./examples/static-site.yaml) | The least there is: an image on two hostnames, no source |
 | [`rails-app.yaml`](./examples/rails-app.yaml) | Everything at once — Postgres, a bucket, RabbitMQ, migrations, GitLab — with the labelled namespace and token Secret it needs |
+| [`forgejo-app.yaml`](./examples/forgejo-app.yaml) | Deployed from the cluster's own Forgejo, with the namespace's Forgejo capability and no token to give |
 | [`internal-api.yaml`](./examples/internal-api.yaml) | No hostname, a self-managed GitLab, a release branch and a custom image tag |
 | [`uploads-app.yaml`](./examples/uploads-app.yaml) | Volumes: uploads on spinning disks and a cache on NVMe |
 | [`connected-apps.yaml`](./examples/connected-apps.yaml) | Connections: one application offering itself to another namespace, another connecting to it, and an offering written by hand for a Redis |
@@ -671,6 +673,8 @@ report is advice ahead of time, not a gate.
 
 ## Rollouts
 
+This is how GitLab works; Forgejo, below, is simpler.
+
 GitLab has no webhook for an image being pushed, so Cirrus listens for
 **successful pipelines** on the tracked ref instead. When one arrives:
 
@@ -733,6 +737,70 @@ Maintainer role on the project, so Cirrus can manage the project's
 webhook and read its registry. GitLab checks both: a token with the
 right scope still can't save a webhook if its user, or the bot behind
 a group or project token, is only a Developer.
+
+### From Forgejo
+
+With `spec.source.forgejo`, an image is rolled out when it's **pushed**.
+Forgejo, unlike GitLab, says when that happens: a `package` webhook
+fires as an image lands in its registry. So it doesn't matter what
+pushed it: Forgejo Actions, another CI, or someone's laptop.
+
+```yaml
+source:
+  forgejo:
+    repository: team-a/shop     # owner/name
+    ref: main
+    # url and tokenSecret: left out for the cluster's own Forgejo
+```
+
+When an image is pushed:
+
+1. Forgejo calls `/hooks/forgejo/<namespace>`, signed with the
+   namespace's secret, `cirrus-forgejo-webhook`, which Cirrus checks.
+2. Cirrus picks out the namespace's applications whose
+   `spec.image.repository` is the pushed image, `<registry>/<owner>/<name>`.
+3. For each, the tag has to be one a commit among the newest on its
+   `ref` would have: the same `imageTag` templates as for GitLab,
+   tried in the same order. A tag that isn't, such as another branch's,
+   is ignored.
+4. The digest comes from the registry itself, and is recorded as
+   `status.release`. The rollout then goes as for GitLab.
+
+Every ten minutes Cirrus also polls the branch's five newest commits
+for one with an image, in case a hook was lost.
+
+**The cluster's own Forgejo.** When the installer's `forgejo` package
+is installed, its record (`cc-package-forgejo` in `community-cloud`)
+says where it is and who administers it. A namespace with the label
+`community-cloud.technology/forgejo: "true"` (the Forgejo capability in
+Meteorologist) gets, from Cirrus, acting as Forgejo's administrator:
+
+- an **organization** named after the namespace (fitted to Forgejo's
+  40 characters), where its repositories and images go;
+- a **bot**, `cirrus-<namespace>`, in a team that can write to every
+  repository there, packages and Actions included;
+- the bot's **token**, in the Secret `cirrus-forgejo`, labelled
+  `community-cloud.technology/forge-connection` so Meteorologist offers
+  it. Its scopes are `write:repository`, `write:package`,
+  `write:organization` (to make repositories there) and `read:user`;
+  what it can actually do is its team's;
+- a **pull Secret** for the registry, `pull-<host>`, on the default
+  ServiceAccount. One a person already made for that registry is left
+  alone;
+- one **hook on the organization**, to Cirrus inside the cluster
+  (`CIRRUS_INTERNAL_URL`), for every image pushed there, whatever it's
+  called.
+
+The capabilities report's `forge` says how that went. A Forgejo source
+with no `url` uses all of this. Taking the label off leaves everything
+as it is, the organization above all, since that's code and images.
+
+**Any other Forgejo.** Give `url` and `tokenSecret`. The token needs
+`read:repository`, and `write:repository` for Cirrus to add a hook to
+the repository. That hook only hears about images linked to the
+repository: Forgejo links one with the repository's name by itself.
+Anything else is found by the poll. The hook needs Cirrus's public
+address, `CIRRUS_WEBHOOK_BASE_URL`.
 
 ## Deleting
 
@@ -819,6 +887,7 @@ names the installer uses.
 | Variable | Default |
 |---|---|
 | `CIRRUS_WEBHOOK_BASE_URL` | unset: no webhooks, polling only. The installer sets `https://{values.domain.cirrus}` |
+| `CIRRUS_INTERNAL_URL` | `http://cirrus.community-cloud.svc.cluster.local:8080`, where the cluster's own Forgejo sends its hooks. It has to match the name in Forgejo's `webhook.ALLOWED_HOST_LIST` |
 | `CIRRUS_LISTEN_ADDRESS` | `0.0.0.0:8080` |
 | `CIRRUS_SERVICES_NAMESPACE` | `cc-office`, where the shared RabbitMQ is |
 | `CIRRUS_POSTGRES_CLUSTER` | `cirrus-postgres`, the name of each namespace's Postgres |
@@ -891,5 +960,5 @@ script won't go out before it.
   of its own.
 - Redis. The shared Redis is divided by database number, and handing
   out numbers safely needs a design of its own.
-- Forges other than GitLab. `src/forge/` is where they'd go.
+- Forges other than GitLab and Forgejo. `src/forge/` is where they'd go.
 - Leader election. Cirrus runs as one replica.

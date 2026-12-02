@@ -504,7 +504,7 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
     connections::ensure_offered(ctx, app).await?;
 
     // 2. The forge, as found above
-    if app.gitlab().is_some() {
+    if app.has_forge() {
         match &found.webhook_problem {
             None => conditions::set(&mut conditions, WEBHOOK, true, "Registered", "", generation),
             Some(problem) => conditions::set(
@@ -524,13 +524,16 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
             RELEASE_CHECKED,
             false,
             "CheckFailed",
-            format!("couldn't check GitLab for the newest release, so it's tried again shortly: {problem}"),
+            format!(
+                "couldn't check {} for the newest release, so it's tried again shortly: {problem}",
+                if app.forgejo().is_some() { "Forgejo" } else { "GitLab" }
+            ),
             generation,
         );
     } else if found.checked_at.is_some() {
         match &found.no_image {
             None => conditions::set(&mut conditions, RELEASE_CHECKED, true, "Checked", "", generation),
-            // GitLab answered, so this waits for the next poll rather
+            // The forge answered, so this waits for the next poll rather
             // than being tried again shortly
             Some(why) => conditions::set(
                 &mut conditions,

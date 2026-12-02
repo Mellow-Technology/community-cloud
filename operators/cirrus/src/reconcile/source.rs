@@ -38,9 +38,9 @@ use kube::api::{ObjectMeta, PostParams};
 
 use super::postgres::{generate_password, secret_text};
 use super::{Context, owner_reference};
-use crate::crd::{Release, WebApplication, WebhookStatus, labels};
+use crate::crd::{ForgejoSource, GitLabSource, Release, WebApplication, WebhookStatus, labels};
 use crate::error::Result;
-use crate::forge::{self, Lookup};
+use crate::forge::{self, Lookup, provision};
 
 // Slow enough to be no burden on GitLab across many applications;
 // quick enough that a lost webhook costs minutes, not a day
@@ -109,8 +109,19 @@ pub async fn webhook_token(ctx: &Context, app: &WebApplication) -> Result<String
 }
 
 pub async fn sync(ctx: &Context, app: &WebApplication) -> SourceResult {
+    match (app.gitlab(), app.forgejo()) {
+        (Some(_), Some(_)) => SourceResult {
+            problem: Some("spec.source names both GitLab and Forgejo; an application follows one forge".to_string()),
+            ..Default::default()
+        },
+        (Some(source), None) => sync_gitlab(ctx, app, source).await,
+        (None, Some(source)) => sync_forgejo(ctx, app, source).await,
+        (None, None) => SourceResult::default(),
+    }
+}
+
+async fn sync_gitlab(ctx: &Context, app: &WebApplication, source: &GitLabSource) -> SourceResult {
     let mut result = SourceResult::default();
-    let Some(source) = app.gitlab() else { return result };
     let (namespace, name) = super::identity(app);
     let status = app.status.clone().unwrap_or_default();
 
@@ -182,6 +193,117 @@ pub async fn sync(ctx: &Context, app: &WebApplication) -> SourceResult {
         }
     }
     result
+}
+
+/// Forgejo: its hook, and a poll of the branch's newest commits for
+/// one with an image.
+async fn sync_forgejo(ctx: &Context, app: &WebApplication, source: &ForgejoSource) -> SourceResult {
+    let mut result = SourceResult::default();
+    let (namespace, _) = super::identity(app);
+    let status = app.status.clone().unwrap_or_default();
+
+    let access = match forge::forgejo_client(&ctx.client, app, source).await {
+        Ok(access) => access,
+        Err(error) => {
+            result.problem = Some(error.to_string());
+            result.webhook_problem = Some(error.to_string());
+            return result;
+        }
+    };
+
+    // The hook. The cluster's own Forgejo has one on the namespace's
+    // organization, made with the namespace's place there; any other
+    // has one on the repository, made here.
+    if access.builtin {
+        result.webhook = builtin_hook(ctx, &namespace).await;
+        if result.webhook.is_none() {
+            result.webhook_problem = Some(format!(
+                "{namespace}'s organization on Forgejo has no hook yet, so new images are found by polling; Cirrus \
+                 makes one with the namespace's Forgejo capability ({}=\"true\")",
+                provision::FORGEJO_LABEL
+            ));
+        }
+    } else {
+        match ctx.settings.forgejo_hook_url(&namespace, false) {
+            None => {
+                result.webhook_problem = Some(
+                    "Cirrus has no public address (CIRRUS_WEBHOOK_BASE_URL), so new images are found by polling"
+                        .to_string(),
+                )
+            }
+            Some(url) if status.webhook.as_ref().is_some_and(|hook| hook.url == url) => {
+                result.webhook = status.webhook.clone()
+            }
+            Some(url) => {
+                let registered = async {
+                    let secret = provision::webhook_secret(&ctx.client, &namespace).await?;
+                    access.forgejo.ensure_repo_hook(&source.repository, &url, &secret).await
+                };
+                match registered.await {
+                    Ok(hook_id) => result.webhook = Some(WebhookStatus { hook_id, url }),
+                    Err(error) => result.webhook_problem = Some(error.to_string()),
+                }
+            }
+        }
+    }
+
+    // The poll: the branch's newest commits, newest first, stopping at
+    // what's already running
+    let now = Timestamp::now();
+    if poll_due(status.last_checked.as_deref(), now) {
+        let known = status.release.as_ref().map(|release| release.commit.clone());
+        let found = async {
+            let commits = access
+                .forgejo
+                .commits(&source.repository, &source.git_ref, PIPELINES_LOOKED_AT)
+                .await?;
+            let mut passed_over = None;
+            for commit in commits {
+                if Some(&commit) == known.as_ref() {
+                    break;
+                }
+                match forge::forgejo_release(ctx, app, source, &commit).await? {
+                    Lookup::Release(release) => return Ok((Some(release), passed_over)),
+                    Lookup::NoImage(why) => {
+                        passed_over.get_or_insert(why);
+                    }
+                }
+            }
+            Ok::<_, crate::error::Error>((None, passed_over))
+        };
+        match found.await {
+            Ok((release, passed_over)) => {
+                result.no_image = passed_over.map(|why| match &release {
+                    Some(release) => format!("{why}. Rolling out {} instead, the newest that has one", release.commit),
+                    None => why,
+                });
+                result.release = release;
+                result.checked_at = Some(now.to_string());
+            }
+            Err(error) => result.problem = Some(error.to_string()),
+        }
+    }
+    result
+}
+
+/// The hook on a namespace's organization on the cluster's own
+/// Forgejo, as recorded on the token's Secret when it was made.
+async fn builtin_hook(ctx: &Context, namespace: &str) -> Option<WebhookStatus> {
+    let secret = Api::<Secret>::namespaced(ctx.client.clone(), namespace)
+        .get_opt(provision::CONNECTION_SECRET)
+        .await
+        .ok()??;
+    let hook_id = secret
+        .metadata
+        .annotations
+        .as_ref()?
+        .get(provision::HOOK_ANNOTATION)?
+        .parse()
+        .ok()?;
+    Some(WebhookStatus {
+        hook_id,
+        url: ctx.settings.forgejo_hook_url(namespace, true)?,
+    })
 }
 
 #[cfg(test)]

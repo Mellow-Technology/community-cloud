@@ -27,6 +27,7 @@ use base64::Engine;
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, WWW_AUTHENTICATE};
 use reqwest::{Response, StatusCode};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
 
@@ -355,8 +356,27 @@ impl Registry {
         serde_json::from_slice(&body).map_err(|_| self.problem("has a manifest Cirrus can't read"))
     }
 
+    /// The digest of a tag's manifest, exactly as the registry serves
+    /// it — an index's for a multi-platform image — or None when the
+    /// registry has no such tag. What's rolled out, so a tag pushed
+    /// again later can't change what's running.
+    pub async fn digest(&mut self, tag: &str) -> Result<Option<String>> {
+        let Some(body) = self.fetch(&format!("manifests/{tag}"), Some(MANIFEST_TYPES)).await? else {
+            return Ok(None);
+        };
+        let hex: String = Sha256::digest(&body).iter().map(|byte| format!("{byte:02x}")).collect();
+        Ok(Some(format!("sha256:{hex}")))
+    }
+
     // A GET under the repository, signing in once if the registry asks
     async fn get(&mut self, rest: &str, accept: Option<&str>) -> Result<Vec<u8>> {
+        self.fetch(rest, accept)
+            .await?
+            .ok_or_else(|| self.problem("doesn't have it"))
+    }
+
+    // As get, with a 404 as None rather than an error
+    async fn fetch(&mut self, rest: &str, accept: Option<&str>) -> Result<Option<Vec<u8>>> {
         let url = format!("{}/v2/{}/{rest}", self.image.api_base(), self.image.repository);
         let mut response = self.send(&url, accept).await?;
         if response.status() == StatusCode::UNAUTHORIZED && self.authorization.is_none() {
@@ -364,13 +384,13 @@ impl Registry {
             response = self.send(&url, accept).await?;
         }
         match response.status() {
-            status if status.is_success() => read_limited(response).await,
+            status if status.is_success() => read_limited(response).await.map(Some),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(self.problem(if self.credentials.is_some() {
                 "refused the pull Secret's credentials"
             } else {
                 "needs credentials, and no pull Secret has any for it"
             })),
-            StatusCode::NOT_FOUND => Err(self.problem("doesn't have it")),
+            StatusCode::NOT_FOUND => Ok(None),
             status => Err(self.problem(&format!("answered {status}"))),
         }
     }

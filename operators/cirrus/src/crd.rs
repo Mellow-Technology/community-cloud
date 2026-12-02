@@ -460,6 +460,40 @@ pub struct MigrationsSpec {
 pub struct SourceSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gitlab: Option<GitLabSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forgejo: Option<ForgejoSource>,
+}
+
+/// A repository on a Forgejo, whose images are rolled out as they're
+/// pushed to its container registry.
+#[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ForgejoSource {
+    /// The Forgejo instance. Left out, the cluster's own, found from
+    /// its package record; its namespace needs the Forgejo capability
+    /// (community-cloud.technology/forgejo="true"), which gives it an
+    /// organization of its own there, and Cirrus a token for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// The repository, as owner/name.
+    #[schemars(regex(pattern = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))]
+    pub repository: String,
+    /// The branch whose commits are rolled out, once an image for one
+    /// is pushed.
+    #[serde(rename = "ref", default = "default_ref")]
+    pub git_ref: String,
+    /// A Secret in this namespace with an access token for the
+    /// repository: read:repository, and write:repository to manage its
+    /// webhook. Left out with the cluster's own Forgejo, the token
+    /// Cirrus made for the namespace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_secret: Option<SecretKeyRef>,
+    /// The tag an image is published under for a commit.
+    /// "{commit_sha}", "{short_sha}" and "{ref}" are replaced. Left
+    /// out, the commit's SHA, whole or its first 8 characters, with or
+    /// without "{ref}-" in front.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_tag: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema)]
@@ -740,6 +774,15 @@ impl WebApplication {
 
     pub fn gitlab(&self) -> Option<&GitLabSource> {
         self.spec.source.as_ref().and_then(|source| source.gitlab.as_ref())
+    }
+
+    pub fn forgejo(&self) -> Option<&ForgejoSource> {
+        self.spec.source.as_ref().and_then(|source| source.forgejo.as_ref())
+    }
+
+    /// Whether it follows a forge at all.
+    pub fn has_forge(&self) -> bool {
+        self.gitlab().is_some() || self.forgejo().is_some()
     }
 }
 
