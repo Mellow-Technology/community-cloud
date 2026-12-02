@@ -92,6 +92,9 @@ export enum NodeRole {
   Lighthouse = "lighthouse",
   Worker = "worker",
   WorkerGPU = "worker-gpu",
+  // Kept for builds, and tainted so nothing else runs there: see
+  // cli/commands/BuildNode.ts
+  Build = "build",
   StorageLocal = "storage-local",
   StorageDistributed = "storage-distributed",
 

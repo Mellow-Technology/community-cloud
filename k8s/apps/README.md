@@ -218,7 +218,8 @@ with the `forgejo-oidc` client every time.
 Git goes over HTTPS, with an access token (Settings → Applications)
 for a password. There's no SSH: it would need a TCP port on the
 cluster's addresses, and the cluster Gateway only routes HTTP. Forgejo
-Actions is off, since there are no runners for it yet. The form
+Actions is on, with runners from Cirrus: one per namespace with the
+Forgejo capability (see [Builds](../../docs/builds.md)). The form
 for a new repository starts at private, and nothing is fetched from
 outside — avatars, fonts, update checks.
 

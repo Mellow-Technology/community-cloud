@@ -111,9 +111,13 @@ data:
   # before resolving it.
   FORGEJO__webhook__ALLOWED_HOST_LIST: "external,cirrus.community-cloud.svc.cluster.local"
 
-  # Forgejo Actions needs runners, which the cluster doesn't have yet,
-  # and without one every workflow waits forever. Builds are Cirrus's.
-  FORGEJO__actions__ENABLED: "false"
+  # Forgejo Actions, for builds. Runners are Cirrus's: one per namespace
+  # with the Forgejo capability, registered to its organization
+  # (operators/cirrus/src/forge/builder.rs). A workflow's "uses:" is
+  # looked up here rather than on code.forgejo.org, so nothing is fetched
+  # from outside; Meteorologist's build workflow uses none.
+  FORGEJO__actions__ENABLED: "true"
+  FORGEJO__actions__DEFAULT_ACTIONS_URL: "self"
 
   # Mail through the namespace's mail server, from "smtp" in the
   # configuration, with the username and password from the cc-smtp

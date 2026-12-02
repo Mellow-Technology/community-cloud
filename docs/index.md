@@ -100,6 +100,7 @@ cluster in service.
 | `gateway-addresses` | The address pool and the cluster Gateway brought up to date, run by add-node |
 | `lvm` | Volume groups for TopoLVM to carve volumes from |
 | `gpu` | What video hardware a node has, and whether its tooling is installed |
+| `build-node` | On nodes with the `build` role: the `cc-buildkit` AppArmor profile, loaded, and a label telling Cirrus it's there. See [Builds](builds.md) |
 | `nvidia` | The NVIDIA runtime on nodes with NVIDIA hardware, and the device plugin that lets pods ask for a card |
 | `amd` | AMD's device plugin, on nodes whose amdgpu driver works, so pods can ask for a card |
 | `nodeLabels` | Roles, labels, region and zone, and what was detected |
@@ -537,6 +538,7 @@ In stages:
 | Document | What it covers |
 |---|---|
 | [Plugins](plugins.md) | Packaging commands, manifests and charts as loadable plugins — the seams in the installer, single-file distribution, and the trust model. Mostly built; it says at the top what isn't. |
+| [Builds](builds.md) | Building images on the cluster's Forgejo: how the per-namespace builder works, the risk a build carries, and keeping builds on a node of their own. |
 
 ---
 

@@ -747,6 +747,7 @@
               "lighthouse",
               "worker",
               "worker-gpu",
+              "build",
               "storage-local",
               "storage-distributed",
               "storage"

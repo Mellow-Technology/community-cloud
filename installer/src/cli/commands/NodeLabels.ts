@@ -40,6 +40,7 @@ import { getWaitSeconds, quoteForShell, waitUntil } from "../../util/shell.ts";
 import { ROLE_PREFIX, buildKubeEnv } from "../../util/kube.ts";
 import { CLASSES_LABEL, buildShape, isUsableShape } from "../../util/storage.ts";
 import { REGION_LABEL, ZONE_LABEL } from "../../util/placement.ts";
+import { BUILDS_TAINT } from "./BuildNode.ts";
 
 // Where automatic hardware labels live. Namespaced, so it's obvious
 // which labels this installer owns and which came from elsewhere.
@@ -448,6 +449,15 @@ export const NodeLabelCommands: CommandSpec[] = [
         const removals = stale.map((key) => quoteForShell(`${key}-`)).join(" ");
         commands.push(`kubectl label node ${name} ${removals}`);
       }
+
+      // A build node is kept for builds (see BuildNode.ts); one that
+      // stops being one is opened up again
+      const taint = `${BUILDS_TAINT}=true:NoSchedule`;
+      commands.push(
+        getConfiguredRoles(context).includes(NodeRole.Build)
+          ? `kubectl taint node ${name} --overwrite ${quoteForShell(taint)}`
+          : `kubectl taint node ${name} ${quoteForShell(`${BUILDS_TAINT}:NoSchedule-`)} 2>/dev/null || true`,
+      );
 
       return commands;
     },
