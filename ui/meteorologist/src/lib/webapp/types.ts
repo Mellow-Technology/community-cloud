@@ -161,6 +161,8 @@ export interface ForgejoSource {
   url?: string;
   repository: string;
   ref?: string;
+  // Follow tags matching this pattern, such as v*, instead of ref
+  tags?: string;
   tokenSecret?: SecretKeyRef;
   imageTag?: string;
 }

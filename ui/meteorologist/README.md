@@ -373,7 +373,9 @@ API inside the cluster, at the address its record gives.
 **Builds.** An application from a repository on the cluster's own
 Forgejo has a "Building on Forgejo" section. **Add the build workflow**
 commits `.forgejo/workflows/cirrus-build.yaml` (`src/lib/forgejo/workflow.ts`),
-which runs `cc-build` on the namespace's builder for each push. The
+which runs `cc-build` on the namespace's builder for each push, or for
+each tag matching a pattern when the application follows tags (under
+"How it's updated": Roll out, commits on a branch or tags). The
 section and the Forges tab say where builds run: on a build node, or
 sharing nodes with AppArmor off. See `docs/builds.md`.
 

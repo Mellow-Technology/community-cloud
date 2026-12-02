@@ -152,3 +152,22 @@ describe("Forgejo", () => {
     expect(app.spec.source?.forgejo?.repository).toBe("acme/shop");
   });
 });
+
+describe("Forgejo tags", () => {
+  test("following tags, and back to the branch", () => {
+    const fresh = { ...emptyForm("team"), name: "shop", imageSource: "other" as const };
+    const tagged = applyChanges(fresh, {
+      image: { repository: "git.example.org/team/shop", tag: "latest" },
+      forgejo: { repository: "team/shop", tags: "v*" },
+    });
+    expect(tagged.problems).toEqual([]);
+    const app = fromForm(tagged.form);
+    expect(app.spec.source?.forgejo).toEqual({ repository: "team/shop", ref: "main", tags: "v*" });
+
+    const back = applyChanges(toForm(app), { forgejo: { repository: "team/shop", tags: "" } });
+    expect(fromForm(back.form, app).spec.source?.forgejo?.tags).toBeUndefined();
+
+    const kept = applyChanges(toForm(app), { forgejo: { repository: "team/shop", ref: "release" } });
+    expect(fromForm(kept.form, app).spec.source?.forgejo?.tags).toBe("v*");
+  });
+});

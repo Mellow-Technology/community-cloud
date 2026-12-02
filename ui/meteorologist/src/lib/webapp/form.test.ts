@@ -610,3 +610,22 @@ describe("Forgejo", () => {
     expect(other.forgejoConnection).toBe("codeberg");
   });
 });
+
+describe("Forgejo tags in the form", () => {
+  test("a tag pattern is written only when following tags", () => {
+    const base = {
+      imageSource: "forgejo" as const,
+      forgejo: true,
+      forgejoConnection: "cirrus-forgejo",
+      forgejoBuiltin: true,
+      forgejoRepository: "team/shop",
+    };
+    expect(
+      fromForm(form({ ...base, forgejoFollow: "tags", forgejoTags: "release-*" })).spec.source?.forgejo?.tags,
+    ).toBe("release-*");
+    expect(
+      fromForm(form({ ...base, forgejoFollow: "branch", forgejoTags: "release-*" })).spec.source?.forgejo?.tags,
+    ).toBeUndefined();
+    expect(validateForm(form({ ...base, forgejoFollow: "tags", forgejoTags: " " })).forgejoTags).toBeDefined();
+  });
+});

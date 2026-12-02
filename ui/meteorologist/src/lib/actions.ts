@@ -819,18 +819,22 @@ export async function hasForgejoBuild(
 
 /**
  * Commits the build workflow to a repository on the cluster's own
- * Forgejo, so each push to the branch builds its image on the
+ * Forgejo, so each push to the branch, or each tag matching a pattern
+ * for an application following tags, builds its image on the
  * namespace's builder, for Cirrus to roll out.
  *
  * @param namespace
  * @param repository owner/name
- * @param branch
+ * @param branch where the workflow is committed, and what's built when
+ *   no tags are given
+ * @param tags what's built instead, for an application following tags
  * @returns the commit
  */
 export async function addForgejoBuild(
   namespace: string,
   repository: string,
   branch: string,
+  tags?: string,
 ): Promise<ActionResult<{ commit: string }>> {
   const result = await run(async () => {
     const { token, apiUrl } = await forgejoConnectionWithToken(await getKube(), namespace, FORGEJO_BUILTIN_CONNECTION);
@@ -841,7 +845,7 @@ export async function addForgejoBuild(
     const commit = await forgejo.addFile(
       repository,
       WORKFLOW_PATH,
-      buildWorkflow(branch),
+      buildWorkflow(tags ? { tags } : { branch }),
       branch,
       "Build the image on each push, for Cirrus to roll out",
     );

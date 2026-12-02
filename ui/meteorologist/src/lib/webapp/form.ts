@@ -153,6 +153,9 @@ export interface WebApplicationForm {
   forgejoBuiltin: boolean;
   forgejoRepository: string;
   forgejoRef: string;
+  // Whether it follows commits on forgejoRef, or tags matching forgejoTags
+  forgejoFollow: "branch" | "tags";
+  forgejoTags: string;
   forgejoImageTag: string;
 
   env: EnvRow[];
@@ -165,6 +168,12 @@ export interface WebApplicationForm {
 }
 
 export type ImageSource = "gitlab" | "forgejo" | "other";
+
+/**
+ * The tags followed when following tags is first chosen: release tags,
+ * as most projects name them.
+ */
+export const DEFAULT_TAG_PATTERN = "v*";
 
 /**
  * The form for an application that doesn't exist yet.
@@ -223,6 +232,8 @@ export function emptyForm(namespace = ""): WebApplicationForm {
     forgejoBuiltin: false,
     forgejoRepository: "",
     forgejoRef: DEFAULT_GITLAB_REF,
+    forgejoFollow: "branch",
+    forgejoTags: DEFAULT_TAG_PATTERN,
     forgejoImageTag: "",
     env: [],
     sharedEnv: [],
@@ -382,6 +393,8 @@ export function toForm(app: WebApplication, storedSecrets?: string[]): WebApplic
     forgejoBuiltin: forgejo !== undefined && forgejo.url === undefined,
     forgejoRepository: forgejo?.repository ?? "",
     forgejoRef: forgejo?.ref ?? DEFAULT_GITLAB_REF,
+    forgejoFollow: forgejo?.tags !== undefined ? "tags" : "branch",
+    forgejoTags: forgejo?.tags ?? DEFAULT_TAG_PATTERN,
     forgejoImageTag: forgejo?.imageTag ?? "",
     env: [
       ...env
@@ -658,6 +671,7 @@ export function fromForm(form: WebApplicationForm, base?: WebApplication): WebAp
       "tokenSecret",
       builtinDefault ? undefined : { name: form.forgejoConnection.trim(), key: DEFAULT_TOKEN_KEY },
     );
+    setOrDelete(forgejo, "tags", form.forgejoFollow === "tags" ? nonEmpty(form.forgejoTags) : undefined);
     setOrDelete(forgejo, "imageTag", nonEmpty(form.forgejoImageTag));
     spec.source = { ...spec.source, forgejo };
     delete spec.source.gitlab;
@@ -848,6 +862,9 @@ export function validateForm(form: WebApplicationForm): Partial<Record<keyof Web
     }
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(form.forgejoRepository.trim())) {
       errors.forgejoRepository = "Choose the repository whose images it runs.";
+    }
+    if (form.forgejoFollow === "tags" && form.forgejoTags.trim() === "") {
+      errors.forgejoTags = "Which tags, such as v* for every one starting with v.";
     }
   }
 

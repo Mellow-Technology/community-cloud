@@ -42,6 +42,7 @@ import type { DnsProvider } from "@/lib/dns/types";
 import { CONNECTION_KEY, type GitLabConnection } from "@/lib/gitlab/connections";
 import type { ForgejoConnection } from "@/lib/forgejo/connections";
 import {
+  DEFAULT_TAG_PATTERN,
   forgejoConnectionFields,
   soleConnection,
   splitList,
@@ -762,7 +763,9 @@ export function WebApplicationForm({
             description={
               fromForgejo ? (
                 <>
-                  When an image for a commit on the branch below is pushed
+                  When an image for{" "}
+                  {form.forgejoFollow === "tags" ? "a tag matching the pattern below" : "a commit on the branch below"}{" "}
+                  is pushed
                   {form.forgejoRepository ? (
                     <>
                       {" "}
@@ -794,17 +797,37 @@ export function WebApplicationForm({
           />
           {form.forgejo && fromForgejo && (
             <div className={styles.indented}>
+              <ChoiceField<"branch" | "tags">
+                label="Roll out"
+                value={form.forgejoFollow}
+                onChange={(value) => set("forgejoFollow", value)}
+                options={[
+                  { value: "branch", label: "Commits on a branch" },
+                  { value: "tags", label: "Tags" },
+                ]}
+              />
               <div className={styles.row}>
-                <TextField
-                  label="Branch"
-                  placeholder={DEFAULT_GITLAB_REF}
-                  hint="Whose commits' images are rolled out."
-                  {...text("forgejoRef")}
-                />
+                {form.forgejoFollow === "tags" ? (
+                  <TextField
+                    label="Tags"
+                    placeholder={DEFAULT_TAG_PATTERN}
+                    hint="Which tags: * matches anything, ? one character. The newest version with an image is rolled out."
+                    {...text("forgejoTags")}
+                  />
+                ) : (
+                  <TextField
+                    label="Branch"
+                    placeholder={DEFAULT_GITLAB_REF}
+                    hint="Whose commits' images are rolled out."
+                    {...text("forgejoRef")}
+                  />
+                )}
                 <TextField
                   label="Image tag"
-                  placeholder="Found from the commit"
-                  hint="Only if images aren't tagged with their commit. {commit_sha}, {short_sha} and {ref} are filled in."
+                  placeholder={
+                    form.forgejoFollow === "tags" ? "The tag's name, or its commit" : "Found from the commit"
+                  }
+                  hint="Only if images aren't tagged as cc-build tags them. {commit_sha}, {short_sha} and {ref} are filled in; {ref} is the branch or the tag."
                   {...text("forgejoImageTag")}
                 />
               </div>

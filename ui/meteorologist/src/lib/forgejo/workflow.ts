@@ -18,22 +18,37 @@ export const WORKFLOW_PATH = ".forgejo/workflows/cirrus-build.yaml";
 export const RUNS_ON = "cc-build";
 
 /**
- * The workflow, for a branch.
+ * What a build workflow is triggered by: pushes to a branch, tags
+ * matching a pattern, or both.
+ */
+export interface BuildTriggers {
+  branch?: string;
+  tags?: string;
+}
+
+/**
+ * The workflow, for its triggers.
  *
- * @param branch
+ * @param triggers
  * @returns
  */
-export function buildWorkflow(branch: string): string {
-  return `# Made by Meteorologist. Each push to ${branch} builds this repository's
-# Dockerfile and pushes the image, tagged with the commit, to the
-# namespace's registry on Forgejo, where Cirrus rolls it out.
+export function buildWorkflow({ branch, tags }: BuildTriggers): string {
+  const what = [branch && `each push to ${branch}`, tags && `each tag matching ${tags}`].filter(Boolean).join(" and ");
+  const push = [
+    branch && `    branches: [${JSON.stringify(branch)}]`,
+    tags && `    tags: [${JSON.stringify(tags)}]`,
+  ].filter(Boolean);
+  return `# Made by Meteorologist. Builds this repository's Dockerfile for ${what},
+# and pushes the image to the namespace's registry on Forgejo, tagged
+# with the commit (and a tag's name, for a tag), where Cirrus rolls it
+# out.
 #
 # The build is cc-build, on the namespace's builder, which Cirrus keeps
 # up to date. To build a Dockerfile elsewhere in the repository, set
 # CC_CONTEXT (its directory) or CC_DOCKERFILE (its name) under env.
 on:
   push:
-    branches: [${JSON.stringify(branch)}]
+${push.join("\n")}
 jobs:
   image:
     runs-on: ${RUNS_ON}

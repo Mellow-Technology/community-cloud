@@ -189,6 +189,7 @@ export function describeApplication(app: WebApplication, publicUrl: string): Rec
         ? { builtin: true }
         : { connection: spec.source.forgejo.tokenSecret?.name, url: spec.source.forgejo.url }),
       ref: spec.source.forgejo.ref,
+      tags: spec.source.forgejo.tags,
     },
     latestRelease: app.status?.release,
     conditions: (app.status?.conditions ?? []).map(({ type, status, reason, message }) => ({
@@ -400,6 +401,11 @@ const CHANGES_PROPERTIES: Record<string, unknown> = {
       connection: { type: "string", description: "Left out for the cluster's own Forgejo." },
       url: { type: "string", description: "Another Forgejo's address. Left out for the cluster's own." },
       ref: { type: "string", description: "The branch; defaults to main." },
+      tags: {
+        type: "string",
+        description:
+          "Roll out tags matching this pattern instead of commits on ref, such as v* (* anything, ? one character): the newest version with an image. Empty goes back to following ref.",
+      },
     },
     required: ["repository"],
   },

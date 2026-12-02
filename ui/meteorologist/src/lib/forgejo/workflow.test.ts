@@ -5,7 +5,7 @@ import { RUNS_ON, buildWorkflow } from "./workflow";
 
 describe("the build workflow", () => {
   test("runs cc-build on the namespace's builder for pushes to the branch", () => {
-    const workflow = parse(buildWorkflow("main")) as {
+    const workflow = parse(buildWorkflow({ branch: "main" })) as {
       on: { push: { branches: string[] } };
       jobs: { image: { "runs-on": string; steps: Array<{ run: string }> } };
     };
@@ -15,7 +15,14 @@ describe("the build workflow", () => {
   });
 
   test("quotes a branch with odd characters", () => {
-    const workflow = parse(buildWorkflow("release/2.0: final")) as { on: { push: { branches: string[] } } };
+    const workflow = parse(buildWorkflow({ branch: "release/2.0: final" })) as { on: { push: { branches: string[] } } };
     expect(workflow.on.push.branches).toEqual(["release/2.0: final"]);
+  });
+
+  test("builds tags matching a pattern, alone or with the branch", () => {
+    const tagsOnly = parse(buildWorkflow({ tags: "v*" })) as { on: { push: Record<string, string[]> } };
+    expect(tagsOnly.on.push).toEqual({ tags: ["v*"] });
+    const both = parse(buildWorkflow({ branch: "main", tags: "v*" })) as { on: { push: Record<string, string[]> } };
+    expect(both.on.push).toEqual({ branches: ["main"], tags: ["v*"] });
   });
 });

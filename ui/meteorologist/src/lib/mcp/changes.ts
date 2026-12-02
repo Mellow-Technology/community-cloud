@@ -88,7 +88,7 @@ export interface ApplicationChanges {
     | false
     | null;
   gitlab?: { project: string; connection: string; url?: string; ref?: string };
-  forgejo?: { repository: string; connection?: string; url?: string; ref?: string };
+  forgejo?: { repository: string; connection?: string; url?: string; ref?: string; tags?: string };
 }
 
 // The form's fields, as an agent knows them: its own names for them
@@ -110,6 +110,7 @@ const FIELD_NAMES: Partial<Record<keyof WebApplicationForm, string>> = {
   gitlabProject: "gitlab.project",
   forgejoConnection: "forgejo.connection",
   forgejoRepository: "forgejo.repository",
+  forgejoTags: "forgejo.tags",
 };
 
 /**
@@ -301,7 +302,7 @@ export function applyChanges(
   }
 
   if (changes.forgejo !== undefined) {
-    const { repository, connection, url, ref } = changes.forgejo;
+    const { repository, connection, url, ref, tags } = changes.forgejo;
     // No connection, or Cirrus's own: the cluster's own Forgejo, named
     // by nothing but the repository
     const builtin = connection === undefined || connection === FORGEJO_BUILTIN_CONNECTION;
@@ -312,6 +313,14 @@ export function applyChanges(
     form.forgejoBuiltin = builtin;
     form.forgejoUrl = builtin ? "" : (url ?? (base.forgejo && !base.forgejoBuiltin ? base.forgejoUrl : ""));
     form.forgejoRef = ref ?? (base.forgejo ? base.forgejoRef : DEFAULT_GITLAB_REF);
+    // Given, tags decides; an empty one goes back to the branch; left
+    // out, whatever it followed stays
+    if (tags !== undefined) {
+      form.forgejoFollow = tags.trim() === "" ? "branch" : "tags";
+      if (tags.trim() !== "") form.forgejoTags = tags.trim();
+    } else if (!base.forgejo) {
+      form.forgejoFollow = "branch";
+    }
     if (!builtin && form.forgejoUrl === "") {
       problems.push("forgejo.url: another Forgejo's connection needs its address, as its connection shows.");
     }

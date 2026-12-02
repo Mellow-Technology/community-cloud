@@ -26,6 +26,7 @@ import styles from "./page.module.scss";
  * @param props.namespace
  * @param props.repository owner/name
  * @param props.branch
+ * @param props.tags
  * @param props.builds what Cirrus says about the namespace's builder
  * @param props.webUrl the repository on Forgejo, to link
  * @param props.canEdit
@@ -35,6 +36,7 @@ export function ForgejoBuild({
   namespace,
   repository,
   branch,
+  tags,
   builds,
   webUrl,
   canEdit,
@@ -42,6 +44,8 @@ export function ForgejoBuild({
   namespace: string;
   repository: string;
   branch: string;
+  // The tags it follows, when it follows tags rather than the branch
+  tags?: string;
   builds?: ForgeReport["builds"];
   webUrl?: string;
   canEdit: boolean;
@@ -67,7 +71,7 @@ export function ForgejoBuild({
   const add = () =>
     startAdding(async () => {
       setProblem(undefined);
-      const added = await addForgejoBuild(namespace, repository, branch);
+      const added = await addForgejoBuild(namespace, repository, branch, tags);
       if (added.ok) {
         setHas(true);
         announce(`Added the build workflow to ${repository}`);
@@ -97,7 +101,16 @@ export function ForgejoBuild({
         <p className={styles.note}>Looking at {repository}…</p>
       ) : has ? (
         <p className={styles.note}>
-          Each push to <code>{branch}</code> builds the image {where}, and Cirrus rolls it out. The build is{" "}
+          {tags ? (
+            <>
+              Each tag matching <code>{tags}</code> builds the image {where}, and Cirrus rolls out the newest.
+            </>
+          ) : (
+            <>
+              Each push to <code>{branch}</code> builds the image {where}, and Cirrus rolls it out.
+            </>
+          )}{" "}
+          The build is{" "}
           {webUrl ? (
             <a href={`${webUrl}/src/branch/${encodeURIComponent(branch)}/${WORKFLOW_PATH}`}>{WORKFLOW_PATH}</a>
           ) : (
@@ -117,8 +130,15 @@ export function ForgejoBuild({
             ) : undefined
           }
         >
-          Adding it commits <code>{WORKFLOW_PATH}</code> to <code>{branch}</code>. From then on, each push builds the
-          repository&apos;s Dockerfile {where}, and Cirrus rolls the image out.
+          Adding it commits <code>{WORKFLOW_PATH}</code> to <code>{branch}</code>. From then on,{" "}
+          {tags ? (
+            <>
+              each tag matching <code>{tags}</code>
+            </>
+          ) : (
+            "each push"
+          )}{" "}
+          builds the repository&apos;s Dockerfile {where}, and Cirrus rolls the image out.
         </Alert>
       )}
       {problem && (

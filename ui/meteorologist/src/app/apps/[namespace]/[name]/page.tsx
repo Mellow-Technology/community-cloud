@@ -312,8 +312,17 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
                 ) : (
                   forgejo && (
                     <>
-                      <code>{forgejo.repository}</code> at <code>{forgejo.ref ?? "main"}</code> on{" "}
-                      {forgejo.url ?? forgeReport?.url ?? "the cluster's Forgejo"}
+                      <code>{forgejo.repository}</code>,{" "}
+                      {forgejo.tags !== undefined ? (
+                        <>
+                          tags matching <code>{forgejo.tags}</code>
+                        </>
+                      ) : (
+                        <>
+                          at <code>{forgejo.ref ?? "main"}</code>
+                        </>
+                      )}
+                      , on {forgejo.url ?? forgeReport?.url ?? "the cluster's Forgejo"}
                     </>
                   )
                 ),
@@ -376,6 +385,7 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
           namespace={appNamespace}
           repository={forgejo.repository}
           branch={forgejo.ref ?? "main"}
+          tags={forgejo.tags}
           builds={forgeReport?.builds}
           webUrl={forgeReport ? `${forgeReport.url}/${forgejo.repository}` : undefined}
           canEdit={canEdit}
