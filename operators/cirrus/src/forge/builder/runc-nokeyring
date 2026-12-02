@@ -1,0 +1,10 @@
+#!/bin/sh
+# runc for BuildKit's build steps: no session keyring (the default
+# seccomp profile refuses keyctl) and no pivot_root (refused too). The
+# pod's user namespace and seccomp profile are the sandbox.
+n=$#; i=0
+while [ $i -lt $n ]; do
+  a=$1; shift; set -- "$@" "$a"; i=$((i+1))
+  if [ "$a" = run ] || [ "$a" = create ]; then set -- "$@" --no-new-keyring --no-pivot; fi
+done
+exec buildkit-runc "$@"

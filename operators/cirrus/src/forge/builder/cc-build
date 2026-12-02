@@ -1,0 +1,29 @@
+#!/bin/sh
+# Builds the repository's image for the commit pushed, and pushes it to
+# the namespace's registry tagged with the commit, which Cirrus rolls
+# out. Run by the workflow Meteorologist commits; Cirrus puts it here.
+set -eu
+credentials=/var/run/cirrus/forgejo
+user=$(cat "$credentials/username")
+token=$(cat "$credentials/token")
+repository=$(printf '%s' "$GITHUB_REPOSITORY" | tr 'A-Z' 'a-z')
+image="$CC_REGISTRY/$repository"
+context="${CC_CONTEXT:-.}"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+git clone --quiet --no-checkout "${CC_FORGEJO_URL%/}/$GITHUB_REPOSITORY.git" "$work/src" \
+  -c "http.extraHeader=Authorization: Basic $(printf '%s:%s' "$user" "$token" | base64 | tr -d '\n')"
+git -C "$work/src" checkout --quiet "$GITHUB_SHA"
+
+mkdir -p "$HOME/.docker"
+printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$CC_REGISTRY" "$(printf '%s:%s' "$user" "$token" | base64 | tr -d '\n')" \
+  > "$HOME/.docker/config.json"
+
+echo "Building $image:$GITHUB_SHA"
+buildctl --addr unix:///run/buildkit/buildkitd.sock build \
+  --frontend dockerfile.v0 \
+  --local "context=$work/src/$context" \
+  --local "dockerfile=$work/src/$context" \
+  --opt "filename=${CC_DOCKERFILE:-Dockerfile}" \
+  --output "type=image,name=$image:$GITHUB_SHA,push=true"

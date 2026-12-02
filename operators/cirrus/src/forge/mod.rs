@@ -16,6 +16,7 @@
 //! installer's record of it (./builtin.rs), and each namespace that
 //! asks is given a place on it (./provision.rs).
 
+pub mod builder;
 pub mod builtin;
 pub mod forgejo;
 pub mod gitlab;

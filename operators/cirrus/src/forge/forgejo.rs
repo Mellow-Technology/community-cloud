@@ -377,6 +377,46 @@ impl Forgejo {
     }
 }
 
+/// A runner, as Forgejo registered it: what goes in its `.runner` file.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct RegisteredRunner {
+    pub id: String,
+    pub uuid: String,
+    pub token: String,
+}
+
+#[derive(Deserialize)]
+struct Registered {
+    runner: RegisteredRunner,
+}
+
+impl Forgejo {
+    /// Register a runner with a registration token, as forgejo-runner
+    /// register does: one request to the runner API, which speaks
+    /// Connect's JSON form. Done by Cirrus rather than the runner, so
+    /// the runner's credentials are kept in a Secret and a restarted
+    /// pod doesn't register again.
+    pub async fn register_runner(
+        &self,
+        registration_token: &str,
+        name: &str,
+        labels: &[&str],
+    ) -> Result<RegisteredRunner> {
+        let what = format!("registering the runner {name}");
+        let body = json!({ "name": name, "token": registration_token, "version": "cirrus", "labels": labels });
+        let response = self
+            .must(
+                self.http
+                    .post(format!("{}/api/actions/runner.v1.RunnerService/Register", self.base))
+                    .header("Connect-Protocol-Version", "1")
+                    .json(&body),
+                &what,
+            )
+            .await?;
+        Ok(response.json::<Registered>().await?.runner)
+    }
+}
+
 /// An error for a request Forgejo refused, with what it said.
 fn refusal(what: &str, status: StatusCode, body: &str) -> Error {
     let said = serde_json::from_str::<Value>(body)
@@ -609,6 +649,11 @@ mod live {
             .await
             .unwrap();
 
-        assert!(!admin.runner_registration_token(&org).await.unwrap().is_empty());
+        let registration = admin.runner_registration_token(&org).await.unwrap();
+        let runner = Forgejo::with_token(&url, "")
+            .register_runner(&registration, &bot, &["cc-build:host"])
+            .await
+            .unwrap();
+        assert!(!runner.uuid.is_empty() && !runner.token.is_empty());
     }
 }

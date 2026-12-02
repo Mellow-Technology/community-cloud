@@ -791,6 +791,17 @@ Meteorologist) gets, from Cirrus, acting as Forgejo's administrator:
   (`CIRRUS_INTERNAL_URL`), for every image pushed there, whatever it's
   called.
 
+It also gets a **builder**: the Deployment `cirrus-builder`, a Forgejo
+Actions runner that Cirrus registers to the organization (its
+registration is kept in `cirrus-builder-runner`), with BuildKit beside it.
+A repository's workflow runs `cc-build` on it, which builds the
+Dockerfile and pushes the image tagged with the commit. The pod runs in a
+user namespace, under the default seccomp profile, with BuildKit's runc
+told not to make a keyring or use `pivot_root`. It goes on nodes with the
+`build` role, under their `cc-buildkit` AppArmor profile, when the
+cluster has any. Otherwise it runs with AppArmor off. See
+`docs/builds.md` for the reasoning and the risk.
+
 The capabilities report's `forge` says how that went. A Forgejo source
 with no `url` uses all of this. Taking the label off leaves everything
 as it is, the organization above all, since that's code and images.

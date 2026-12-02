@@ -19,7 +19,9 @@
 //!   ServiceAccount, so its pods can pull what's pushed there;
 //! - a hook on the organization, to Cirrus inside the cluster, for
 //!   every image pushed to it, signed with the namespace's own secret
-//!   (`cirrus-forgejo-webhook`).
+//!   (`cirrus-forgejo-webhook`);
+//! - a builder, a Forgejo Actions runner with BuildKit, for its
+//!   repositories' builds (./builder.rs).
 //!
 //! It's done once, and done again only when something's missing: the
 //! token's Secret records the hook it made and the organization it's
@@ -79,7 +81,7 @@ const TEAM: &str = "cirrus";
 const TOKEN_NAME: &str = "cirrus";
 pub const TOKEN_SCOPES: [&str; 4] = ["write:repository", "write:package", "write:organization", "read:user"];
 
-const MANAGED_BY: (&str, &str) = ("app.kubernetes.io/managed-by", "cirrus");
+pub const MANAGED_BY: (&str, &str) = ("app.kubernetes.io/managed-by", "cirrus");
 
 /// What the capabilities report says about a namespace's Forgejo.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
@@ -98,6 +100,9 @@ pub struct ForgeReport {
     /// Why it isn't, when it isn't
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    /// Its builder (./builder.rs), once the rest is ready
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builds: Option<super::builder::BuildsReport>,
 }
 
 /// Fit a name in Forgejo's limit, keeping it recognisable and unique.
@@ -190,8 +195,23 @@ pub async fn ensure(client: &Client, settings: &Settings, namespace: &str) -> Fo
         Err(error) => {
             tracing::warn!(%namespace, %error, "couldn't set the namespace up on Forgejo");
             report.problem = Some(error.to_string());
+            return report;
         }
     }
+    let built = async {
+        let admin = admin_client(client, &forge).await?;
+        super::builder::ensure(client, namespace, &report.organization, &forge, &admin).await
+    };
+    report.builds = Some(match built.await {
+        Ok(builds) => builds,
+        Err(error) => {
+            tracing::warn!(%namespace, %error, "couldn't set the namespace's builder up");
+            super::builder::BuildsReport {
+                problem: Some(error.to_string()),
+                ..Default::default()
+            }
+        }
+    });
     report
 }
 
