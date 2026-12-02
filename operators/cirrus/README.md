@@ -806,7 +806,9 @@ registration is kept in `cirrus-builder-runner`), with BuildKit beside it.
 A repository's workflow runs `cc-build` on it, which builds the
 Dockerfile and pushes the image tagged with the commit. The pod runs in a
 user namespace, under the default seccomp profile, with BuildKit's runc
-told not to make a keyring or use `pivot_root`. It goes on nodes with the
+told not to make a keyring or use `pivot_root`. Its cache is limited
+to 20 GiB on the node, and BuildKit trims it to 15 GB
+(`src/forge/builder/buildkitd.toml`). It goes on nodes with the
 `build` role, under their `cc-buildkit` AppArmor profile, when the
 cluster has any. Otherwise it runs with AppArmor off. See
 `docs/builds.md` for the reasoning and the risk.
