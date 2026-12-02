@@ -24,6 +24,10 @@ run it: on your ordinary nodes, or on a node kept for builds.
   `<registry>/<organization>/<repository>:<commit>`.
 - **The rollout.** Forgejo tells Cirrus the image was pushed, and Cirrus
   rolls it out by digest.
+- **Tags.** An application can follow tags matching a pattern, such as
+  `v*`, instead of a branch. Its workflow then builds only those tags, and
+  `cc-build` pushes each one under the tag's name as well as its commit.
+  Cirrus rolls out the newest version.
 
 Each namespace has its own builder, so a build runs only that namespace's
 code, counts against that namespace's quota, and holds only that

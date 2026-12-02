@@ -769,6 +769,15 @@ When an image is pushed:
 Every ten minutes Cirrus also polls the branch's five newest commits
 for one with an image, in case a hook was lost.
 
+**Following tags.** With `tags: "v*"` (`*` matches anything, `?` one
+character), Cirrus rolls out tags instead of commits on `ref`: the
+newest matching tag that has an image.
+- "Newest" is by version: `v1.10.0` comes after `v1.9.2`, and a release
+  comes after its pre-releases.
+- A tag's image is looked for under the tag's name first (with any `/`
+  as `-`, as `cc-build` pushes it), then its commit. `imageTag` overrides
+  that, with `{ref}` as the tag's name.
+
 **The cluster's own Forgejo.** When the installer's `forgejo` package
 is installed, its record (`cc-package-forgejo` in `community-cloud`)
 says where it is and who administers it. A namespace with the label

@@ -278,20 +278,18 @@ async fn forgejo(
             continue;
         }
         let name = app.metadata.name.clone().unwrap_or_default();
-        // The commit on the branch this tag is for, among its newest
+        // The commit this image is for: among the newest on its branch,
+        // or the newest tags it follows
         let release = async {
             let access = forge::forgejo_client(&ctx.client, &app, source).await?;
-            let commits = access
-                .forgejo
-                .commits(&source.repository, &source.git_ref, PIPELINES_LOOKED_AT)
-                .await?;
-            let Some(commit) = commits
+            let candidates = forge::forgejo_candidates(&access.forgejo, source, PIPELINES_LOOKED_AT).await?;
+            let Some((git_ref, commit)) = candidates
                 .into_iter()
-                .find(|commit| forge::forgejo_tags(source, commit).contains(&pushed.tag))
+                .find(|(git_ref, commit)| forge::forgejo_tags(source, commit, git_ref).contains(&pushed.tag))
             else {
                 return Ok::<_, crate::error::Error>(None);
             };
-            match forge::forgejo_release(&ctx, &app, source, &commit).await? {
+            match forge::forgejo_release(&ctx, &app, source, &commit, &git_ref).await? {
                 Lookup::Release(release) => Ok(Some(release)),
                 Lookup::NoImage(_) => Ok(None),
             }

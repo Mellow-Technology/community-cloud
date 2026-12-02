@@ -72,6 +72,17 @@ struct Commit {
 }
 
 #[derive(Debug, Deserialize)]
+struct Tag {
+    name: String,
+    commit: TagCommit,
+}
+
+#[derive(Debug, Deserialize)]
+struct TagCommit {
+    sha: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct Hook {
     id: u64,
     #[serde(default)]
@@ -196,6 +207,18 @@ impl Forgejo {
             .await?
             .ok_or_else(|| Error::Forge(format!("{what}: there's no such repository, or the token can't see it")))?;
         Ok(commits.into_iter().map(|commit| commit.sha).collect())
+    }
+
+    /// A repository's tags, as (name, commit), the newest first as
+    /// Forgejo lists them.
+    pub async fn tags(&self, repository: &str, limit: u8) -> Result<Vec<(String, String)>> {
+        let url = format!("{}?limit={limit}", self.repo_url(repository, "/tags"));
+        let what = format!("reading the tags on {repository}");
+        let tags: Vec<Tag> = self
+            .get(url, &what)
+            .await?
+            .ok_or_else(|| Error::Forge(format!("{what}: there's no such repository, or the token can't see it")))?;
+        Ok(tags.into_iter().map(|tag| (tag.name, tag.commit.sha)).collect())
     }
 
     /// Make sure the repository has a hook at `url` for package events,
@@ -626,6 +649,20 @@ mod live {
             .unwrap();
         let commits = as_bot.commits(&format!("{org}/shop"), "main", 5).await.unwrap();
         assert_eq!(commits.len(), 1);
+
+        // A tag, and reading it back as the tag poll does
+        as_bot
+            .send(
+                as_bot
+                    .http
+                    .post(as_bot.url(&format!("/repos/{org}/shop/tags")))
+                    .json(&json!({"tag_name": "v1.0.0", "target": "main"})),
+                "making a tag",
+            )
+            .await
+            .unwrap();
+        let tags = as_bot.tags(&format!("{org}/shop"), 10).await.unwrap();
+        assert_eq!(tags, vec![("v1.0.0".to_string(), commits[0].clone())]);
 
         let first = admin
             .ensure_org_hook(&org, "http://cirrus.invalid/hooks/forgejo/x", "s1")

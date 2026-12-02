@@ -247,22 +247,19 @@ async fn sync_forgejo(ctx: &Context, app: &WebApplication, source: &ForgejoSourc
         }
     }
 
-    // The poll: the branch's newest commits, newest first, stopping at
-    // what's already running
+    // The poll: the branch's newest commits, or the newest matching
+    // tags, newest first, stopping at what's already running
     let now = Timestamp::now();
     if poll_due(status.last_checked.as_deref(), now) {
         let known = status.release.as_ref().map(|release| release.commit.clone());
         let found = async {
-            let commits = access
-                .forgejo
-                .commits(&source.repository, &source.git_ref, PIPELINES_LOOKED_AT)
-                .await?;
+            let candidates = forge::forgejo_candidates(&access.forgejo, source, PIPELINES_LOOKED_AT).await?;
             let mut passed_over = None;
-            for commit in commits {
+            for (git_ref, commit) in candidates {
                 if Some(&commit) == known.as_ref() {
                     break;
                 }
-                match forge::forgejo_release(ctx, app, source, &commit).await? {
+                match forge::forgejo_release(ctx, app, source, &commit, &git_ref).await? {
                     Lookup::Release(release) => return Ok((Some(release), passed_over)),
                     Lookup::NoImage(why) => {
                         passed_over.get_or_insert(why);

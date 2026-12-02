@@ -479,9 +479,16 @@ pub struct ForgejoSource {
     #[schemars(regex(pattern = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))]
     pub repository: String,
     /// The branch whose commits are rolled out, once an image for one
-    /// is pushed.
+    /// is pushed. Not used when tags is set.
     #[serde(rename = "ref", default = "default_ref")]
     pub git_ref: String,
+    /// Roll out tags matching this pattern instead, such as "v*" ("*"
+    /// matches anything, "?" one character): the newest such tag with an
+    /// image. An image for a tag is found under the tag's name (with
+    /// any "/" as "-") or its commit, unless imageTag says otherwise,
+    /// where "{ref}" is the tag's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<String>,
     /// A Secret in this namespace with an access token for the
     /// repository: read:repository, and write:repository to manage its
     /// webhook. Left out with the cluster's own Forgejo, the token

@@ -478,11 +478,20 @@ spec:
                         default: main
                         description: |-
                           The branch whose commits are rolled out, once an image for one
-                          is pushed.
+                          is pushed. Not used when tags is set.
                         type: string
                       repository:
                         description: The repository, as owner/name.
                         pattern: ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$
+                        type: string
+                      tags:
+                        description: |-
+                          Roll out tags matching this pattern instead, such as "v*" ("*"
+                          matches anything, "?" one character): the newest such tag with an
+                          image. An image for a tag is found under the tag's name (with
+                          any "/" as "-") or its commit, unless imageTag says otherwise,
+                          where "{ref}" is the tag's name.
+                        nullable: true
                         type: string
                       tokenSecret:
                         description: |-

@@ -1,7 +1,9 @@
 #!/bin/sh
 # Builds the repository's image for the commit pushed, and pushes it to
 # the namespace's registry tagged with the commit, which Cirrus rolls
-# out. Run by the workflow Meteorologist commits; Cirrus puts it here.
+# out. A tag pushed (v1.2.0, say) is pushed under its name too, for an
+# application following tags. Run by the workflow Meteorologist commits;
+# Cirrus puts it here.
 set -eu
 credentials=/var/run/cirrus/forgejo
 user=$(cat "$credentials/username")
@@ -20,10 +22,17 @@ mkdir -p "$HOME/.docker"
 printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$CC_REGISTRY" "$(printf '%s:%s' "$user" "$token" | base64 | tr -d '\n')" \
   > "$HOME/.docker/config.json"
 
-echo "Building $image:$GITHUB_SHA"
+# The commit always; the git tag's name too when a tag was pushed
+names="$image:$GITHUB_SHA"
+if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
+  # A / isn't allowed in an image tag; Cirrus's {ref} makes it a - too
+  names="$names,$image:$(printf '%s' "$GITHUB_REF_NAME" | tr '/' '-')"
+fi
+
+echo "Building $names"
 buildctl --addr unix:///run/buildkit/buildkitd.sock build \
   --frontend dockerfile.v0 \
   --local "context=$work/src/$context" \
   --local "dockerfile=$work/src/$context" \
   --opt "filename=${CC_DOCKERFILE:-Dockerfile}" \
-  --output "type=image,name=$image:$GITHUB_SHA,push=true"
+  --output "type=image,\"name=$names\",push=true"
