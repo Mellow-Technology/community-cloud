@@ -21,7 +21,7 @@ import { Steps } from "gui-mellow/Steps";
 import { Switch } from "gui-mellow/Switch";
 
 import { createNamespace, saveNamespaceSettings } from "@/lib/actions";
-import { CAPABILITIES } from "@/lib/capabilities";
+import { CAPABILITIES, type CapabilityId } from "@/lib/capabilities";
 import {
   pullSecretName,
   validateNamespaceForm,
@@ -37,6 +37,8 @@ import styles from "./WebApplicationForm.module.scss";
 
 export interface NamespaceSettingsFormProps {
   initial: NamespaceForm;
+  // The capabilities this cluster can offer; all of them when not said
+  capabilities?: CapabilityId[];
   // Absent when making a namespace
   existing?: {
     // Pull Secrets in the namespace that could be made defaults
@@ -54,7 +56,7 @@ export interface NamespaceSettingsFormProps {
  * @param props
  * @returns
  */
-export function NamespaceSettingsForm({ initial, existing, regions }: NamespaceSettingsFormProps) {
+export function NamespaceSettingsForm({ initial, existing, regions, capabilities }: NamespaceSettingsFormProps) {
   // The regions the nodes are in, or every region when they couldn't be listed
   const offered = regions.length > 0 ? regions : REGIONS.map((region) => region.code);
   const router = useRouter();
@@ -124,15 +126,19 @@ export function NamespaceSettingsForm({ initial, existing, regions }: NamespaceS
       body: (
         <div className={styles.fields}>
           <TextField label="Name" required placeholder="team-shop" {...text("name")} />
-          {CAPABILITIES.map((capability) => (
-            <Switch
-              key={capability.id}
-              label={capability.title}
-              description={capability.summary}
-              checked={form.capabilities[capability.id] ?? false}
-              onChange={(event) => set("capabilities", { ...form.capabilities, [capability.id]: event.target.checked })}
-            />
-          ))}
+          {CAPABILITIES.filter((capability) => capabilities === undefined || capabilities.includes(capability.id)).map(
+            (capability) => (
+              <Switch
+                key={capability.id}
+                label={capability.title}
+                description={capability.summary}
+                checked={form.capabilities[capability.id] ?? false}
+                onChange={(event) =>
+                  set("capabilities", { ...form.capabilities, [capability.id]: event.target.checked })
+                }
+              />
+            ),
+          )}
         </div>
       ),
     });

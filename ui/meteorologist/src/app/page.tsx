@@ -20,7 +20,9 @@ import { HealthBadge } from "@/components/HealthBadge";
 import { LiveRefresh } from "@/components/LiveRefresh";
 import { NoNamespaces } from "@/components/NoNamespaces";
 import { PageHeader } from "@/components/PageHeader";
-import { CAPABILITIES, hasCapability } from "@/lib/capabilities";
+import { hasCapability, offeredCapabilities } from "@/lib/capabilities";
+import { findBuiltinForgejo } from "@/lib/forgejo/builtin";
+
 import { getKube } from "@/lib/kube";
 import { isForbidden, settle } from "@/lib/kube/client";
 import { worldPaths } from "@/lib/map/geography";
@@ -37,6 +39,8 @@ import styles from "@/components/page.module.scss";
  */
 export default async function OverviewPage() {
   const kube = await getKube();
+  // Only what this cluster can do: Forgejo only with its Forgejo
+  const capabilities = offeredCapabilities({ forgejo: (await findBuiltinForgejo(kube)) !== undefined });
   const namespaces = await settle(() => reachableNamespaces(kube));
   const reached = namespaces.ok ? namespaces.value : [];
   const [apps, certificates, usage, deployable, map] = await Promise.all([
@@ -160,10 +164,12 @@ export default async function OverviewPage() {
           </Card>
           <Card title="Namespaces" href="/namespaces" footer="Namespaces →">
             {namespaces.ok
-              ? CAPABILITIES.map(
-                  (capability) =>
-                    `${namespaces.value.filter((ns) => hasCapability(ns.metadata.labels, capability)).length} with ${capability.title.toLowerCase()}`,
-                ).join(", ") + ". "
+              ? capabilities
+                  .map(
+                    (capability) =>
+                      `${namespaces.value.filter((ns) => hasCapability(ns.metadata.labels, capability)).length} with ${capability.title.toLowerCase()}`,
+                  )
+                  .join(", ") + ". "
               : ""}
             Turn on what each namespace may use.
           </Card>

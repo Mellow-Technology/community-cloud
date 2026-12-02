@@ -183,6 +183,13 @@ export function describeApplication(app: WebApplication, publicUrl: string): Rec
       url: spec.source.gitlab.url,
       ref: spec.source.gitlab.ref,
     },
+    forgejo: spec.source?.forgejo && {
+      repository: spec.source.forgejo.repository,
+      ...(spec.source.forgejo.url === undefined
+        ? { builtin: true }
+        : { connection: spec.source.forgejo.tokenSecret?.name, url: spec.source.forgejo.url }),
+      ref: spec.source.forgejo.ref,
+    },
     latestRelease: app.status?.release,
     conditions: (app.status?.conditions ?? []).map(({ type, status, reason, message }) => ({
       type,
@@ -383,6 +390,18 @@ const CHANGES_PROPERTIES: Record<string, unknown> = {
       ref: { type: "string", description: "The branch; defaults to main." },
     },
     required: ["project", "connection"],
+  },
+  forgejo: {
+    type: "object",
+    description:
+      "Roll out each image pushed to Forgejo's registry for a commit on the branch, whatever pushed it. For the cluster's own Forgejo, give only repository: the namespace's organization there, as get_capabilities' forge shows, with image.repository <forge.registry>/<organization>/<repository name>. For another Forgejo, also connection and url, as another application's forgejo shows, or ask a person.",
+    properties: {
+      repository: { type: "string", description: "owner/name, such as team-a/shop." },
+      connection: { type: "string", description: "Left out for the cluster's own Forgejo." },
+      url: { type: "string", description: "Another Forgejo's address. Left out for the cluster's own." },
+      ref: { type: "string", description: "The branch; defaults to main." },
+    },
+    required: ["repository"],
   },
 };
 
@@ -674,6 +693,10 @@ export const TOOLS: Tool[] = [
           gitlab: app.spec.source?.gitlab && {
             project: app.spec.source.gitlab.project,
             connection: app.spec.source.gitlab.tokenSecret.name,
+          },
+          forgejo: app.spec.source?.forgejo && {
+            repository: app.spec.source.forgejo.repository,
+            ...(app.spec.source.forgejo.url === undefined ? { builtin: true } : { url: app.spec.source.forgejo.url }),
           },
         })),
       });

@@ -28,7 +28,15 @@ import { NamespaceSettingsForm } from "@/components/NamespaceSettingsForm";
 import { NamespaceTabs } from "@/components/NamespaceTabs";
 import { PageHeader } from "@/components/PageHeader";
 import styles from "@/components/page.module.scss";
-import { CAPABILITIES, hasCapability } from "@/lib/capabilities";
+import { getCapability, hasCapability, offeredCapabilities } from "@/lib/capabilities";
+import { ForgejoConnections } from "@/components/ForgejoConnections";
+import {
+  BUILTIN_CONNECTION as FORGEJO_BUILTIN_CONNECTION,
+  connectionsIn as forgejoConnectionsIn,
+} from "@/lib/forgejo/connections";
+import { readCapabilities } from "@/lib/mcp/capabilities";
+import { findBuiltinForgejo } from "@/lib/forgejo/builtin";
+
 import { getPublicUrl } from "@/lib/config";
 import { SHARED_ENV, sharedValueUsers } from "@/lib/environment";
 import { BUILDS_CONFIG_MAP, buildSettingsFrom, includeUrl } from "@/lib/gitlab/builds";
@@ -85,6 +93,9 @@ export default async function NamespacePage({
   const { tab } = await searchParams;
   const selected = namespaceTab(tab);
   const kube = await getKube();
+  // Only what this cluster can do: Forgejo only with its Forgejo
+  const builtinForgejo = await findBuiltinForgejo(kube);
+  const capabilities = offeredCapabilities({ forgejo: builtinForgejo !== undefined });
   const found = await settle(() => kube.getNamespace(name));
 
   if (!found.ok) {
@@ -158,10 +169,16 @@ export default async function NamespacePage({
   // shouldn't be able to raise its own limits.
   const canChangeSettings = canLabel && limiting.size > 0;
   const connections = secrets.ok ? connectionsIn(secrets.value) : [];
+  const forgejoConnections = secrets.ok ? forgejoConnectionsIn(secrets.value) : [];
+  // Cirrus's report, for how setting the namespace up on Forgejo went
+  const report = builtinForgejo !== undefined ? await settle(() => readCapabilities(kube, name)) : undefined;
   const buildSettings = builds.ok ? buildSettingsFrom(builds.value) : undefined;
   const usedBy: Record<string, string[]> = {};
   for (const app of apps.ok ? apps.value : []) {
-    const secret = app.spec.source?.gitlab?.tokenSecret.name;
+    const forgejo = app.spec.source?.forgejo;
+    const secret =
+      app.spec.source?.gitlab?.tokenSecret.name ??
+      (forgejo === undefined ? undefined : (forgejo.tokenSecret?.name ?? FORGEJO_BUILTIN_CONNECTION));
     if (secret !== undefined) {
       (usedBy[secret] ??= []).push(app.metadata.name);
     }
@@ -187,7 +204,7 @@ export default async function NamespacePage({
                 <Grid min="300px" gap={5}>
                   <Card title="Capabilities" level={2}>
                     <DetailList
-                      items={CAPABILITIES.map((capability) => ({
+                      items={capabilities.map((capability) => ({
                         label: capability.title,
                         value: (
                           <CapabilitySwitch
@@ -323,6 +340,17 @@ export default async function NamespacePage({
             ),
             forges: (
               <>
+                {secrets.ok && (
+                  <ForgejoConnections
+                    namespace={name}
+                    builtin={builtinForgejo?.url}
+                    enabled={hasCapability(namespace.metadata.labels, getCapability("forgejo"))}
+                    canEnable={canLabel}
+                    report={report?.ok ? report.value?.forge : undefined}
+                    connections={forgejoConnections}
+                    usedBy={usedBy}
+                  />
+                )}
                 {secrets.ok ? (
                   <GitLabConnections namespace={name} connections={connections} usedBy={usedBy} />
                 ) : isForbidden(secrets.error) ? (

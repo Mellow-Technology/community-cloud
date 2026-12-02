@@ -18,7 +18,7 @@
 /**
  * A capability's name, as the rest of the app refers to it.
  */
-export type CapabilityId = "gateway" | "buckets";
+export type CapabilityId = "gateway" | "buckets" | "forgejo";
 
 /**
  * One label that turns something on for a namespace.
@@ -32,6 +32,8 @@ export type CapabilityId = "gateway" | "buckets";
  *   off breaks
  * - source: the manifest whose selector reads the label, so the next
  *   person can find it
+ * - needs: something the cluster has to have for the label to do
+ *   anything, without which it isn't offered at all
  */
 export interface Capability {
   id: CapabilityId;
@@ -41,6 +43,15 @@ export interface Capability {
   summary: string;
   explanation: string;
   source: string;
+  needs?: "forgejo";
+}
+
+/**
+ * What the cluster has that some capabilities need.
+ */
+export interface ClusterFeatures {
+  // The installer's forgejo package
+  forgejo: boolean;
 }
 
 /**
@@ -70,7 +81,31 @@ export const CAPABILITIES: readonly Capability[] = [
       "Turning it off stops new buckets and keys being made here; buckets that already exist keep their data.",
     source: "k8s/storage/SeaweedFS/SeaweedFS.yaml",
   },
+  {
+    id: "forgejo",
+    label: "community-cloud.technology/forgejo",
+    value: "true",
+    title: "Forgejo",
+    summary: "An organization on the cluster's Forgejo, which its applications deploy from.",
+    explanation:
+      "Cirrus gives the namespace an organization of its own on the cluster's Forgejo, named after it, with a " +
+      "bot that can write to it, a connection to it, and a pull Secret for its registry. Applications then " +
+      "deploy from its repositories with nothing to paste. Turning it off leaves the organization and " +
+      "everything in it.",
+    source: "operators/cirrus/src/forge/provision.rs",
+    needs: "forgejo",
+  },
 ];
+
+/**
+ * The capabilities a cluster can offer: those whose needs it has.
+ *
+ * @param features
+ * @returns
+ */
+export function offeredCapabilities(features: ClusterFeatures): Capability[] {
+  return CAPABILITIES.filter((capability) => capability.needs === undefined || features[capability.needs]);
+}
 
 /**
  * A capability by its name.

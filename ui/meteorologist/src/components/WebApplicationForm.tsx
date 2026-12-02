@@ -40,7 +40,9 @@ import { enabledCapabilities, type Capability } from "@/lib/capabilities";
 import { publisherOf } from "@/lib/dns/providers";
 import type { DnsProvider } from "@/lib/dns/types";
 import { CONNECTION_KEY, type GitLabConnection } from "@/lib/gitlab/connections";
+import type { ForgejoConnection } from "@/lib/forgejo/connections";
 import {
+  forgejoConnectionFields,
   soleConnection,
   splitList,
   validateForm,
@@ -64,6 +66,7 @@ import {
 } from "@/lib/webapp/types";
 import { ChoiceField } from "@/components/ChoiceField";
 import { FormFooter } from "@/components/FormFooter";
+import { ForgejoImagePicker } from "./ForgejoImagePicker";
 import { GitLabImagePicker } from "./GitLabImagePicker";
 import { ServiceConnections } from "./ServiceConnections";
 import type { OfferingChoice } from "@/lib/offerings/present";
@@ -89,6 +92,8 @@ export interface NamespaceChoice {
   storageQuota?: string;
   storageUsed?: string;
   gitlabConnections?: GitLabConnection[];
+  // Its Forgejo connections, the cluster's own first
+  forgejoConnections?: ForgejoConnection[];
   // Its registry credentials, and which registries each is for
   pullSecrets?: PullSecret[];
   // The DNS providers publishing its routes
@@ -168,6 +173,13 @@ export function WebApplicationForm({
       ? [...connections, { name: form.gitlabTokenSecretName, url: form.gitlabUrl }]
       : connections;
   const fromGitLab = form.imageSource === "gitlab";
+  const fromForgejo = form.imageSource === "forgejo";
+  const forgejoConnections = namespace?.forgejoConnections ?? [];
+  const forgejoChosen = forgejoConnections.find((each) => each.name === form.forgejoConnection);
+  // Whether the image comes from a forge that can say when there's a
+  // new one, and whether it's set to roll those out
+  const fromForge = fromGitLab || fromForgejo;
+  const following = (form.gitlab && fromGitLab) || (form.forgejo && fromForgejo);
 
   // GitLab is slow to list projects, so each connection's are asked for
   // as the form opens, and are there by the time anyone reaches the
@@ -299,10 +311,64 @@ export function WebApplicationForm({
             value={form.imageSource}
             onChange={(value) => set("imageSource", value)}
             options={[
+              { value: "forgejo", label: "A Forgejo repository" },
               { value: "gitlab", label: "A GitLab project" },
               { value: "other", label: "Any registry" },
             ]}
           />
+          {fromForgejo &&
+            (form.namespace === "" ? (
+              <p className={styles.note}>Choose a namespace first: its Forgejo connections are what reach Forgejo.</p>
+            ) : forgejoConnections.length === 0 ? (
+              <Alert
+                tone="primary"
+                title={`${form.namespace} has no Forgejo yet`}
+                actions={
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    href={`/namespaces/${encodeURIComponent(form.namespace)}?tab=forges`}
+                  >
+                    Set it up
+                  </Button>
+                }
+              >
+                Turn on Forgejo for the namespace, where the cluster has its own, and Cirrus gives it an organization
+                there with nothing to paste. Or add a connection to another Forgejo, with a token.
+              </Alert>
+            ) : (
+              <ForgejoImagePicker
+                key={`${form.namespace}/${form.forgejoConnection}`}
+                namespace={form.namespace}
+                connections={forgejoConnections}
+                connection={form.forgejoConnection}
+                repository={form.forgejoRepository}
+                image={form.repository}
+                error={shownErrors.forgejoConnection ?? shownErrors.forgejoRepository}
+                onConnection={(connection) =>
+                  setForm((current) => ({
+                    ...current,
+                    ...forgejoConnectionFields(connection),
+                    forgejoRepository: "",
+                  }))
+                }
+                onChoose={({ connection, repository, image }) =>
+                  setForm((current) => ({
+                    ...current,
+                    ...forgejoConnectionFields(connection),
+                    forgejoRepository: repository.fullName,
+                    forgejoRef:
+                      current.forgejoRef === DEFAULT_GITLAB_REF && repository.defaultBranch
+                        ? repository.defaultBranch
+                        : current.forgejoRef,
+                    repository: image ?? current.repository,
+                    // A first choice of repository is one to keep up to date
+                    forgejo: current.forgejoRepository === "" && !editing ? true : current.forgejo,
+                  }))
+                }
+                onImage={(image) => set("repository", image)}
+              />
+            ))}
           {fromGitLab &&
             (form.namespace === "" ? (
               <p className={styles.note}>Choose a namespace first: its GitLab connections are what reach GitLab.</p>
@@ -366,7 +432,9 @@ export function WebApplicationForm({
             hint={
               fromGitLab
                 ? "Filled in from the project's container registry. Without the tag."
-                : "Without the tag, such as ghcr.io/owner/app."
+                : fromForgejo
+                  ? `Filled in from the repository: where its image is pushed${forgejoChosen ? ` on ${forgejoChosen.registry}` : ""}. Without the tag.`
+                  : "Without the tag, such as ghcr.io/owner/app."
             }
             {...text("repository")}
           />
@@ -374,7 +442,13 @@ export function WebApplicationForm({
             label="Tag"
             required
             placeholder="latest"
-            hint={form.gitlab && fromGitLab ? "What runs until the first pipeline Cirrus hears about." : undefined}
+            hint={
+              form.gitlab && fromGitLab
+                ? "What runs until the first pipeline Cirrus hears about."
+                : form.forgejo && fromForgejo
+                  ? "What runs until Cirrus finds an image pushed for a commit on the branch."
+                  : undefined
+            }
             {...text("tag")}
           />
           {namespace?.pullSecrets === undefined ? (
@@ -682,11 +756,26 @@ export function WebApplicationForm({
         <div className={styles.fields}>
           <Switch
             label="Update automatically on image builds"
-            checked={form.gitlab && fromGitLab}
-            disabled={!fromGitLab}
-            onChange={(event) => set("gitlab", event.target.checked)}
+            checked={following}
+            disabled={!fromForge}
+            onChange={(event) => set(fromForgejo ? "forgejo" : "gitlab", event.target.checked)}
             description={
-              fromGitLab ? (
+              fromForgejo ? (
+                <>
+                  When an image for a commit on the branch below is pushed
+                  {form.forgejoRepository ? (
+                    <>
+                      {" "}
+                      to <code>{form.forgejoRepository}</code>
+                    </>
+                  ) : null}
+                  , Cirrus rolls it out, whatever pushed it.{" "}
+                  {forgejoChosen?.builtin
+                    ? "The namespace's organization tells Cirrus as it happens."
+                    : "It adds a webhook to the repository to hear about them."}{" "}
+                  It also checks every few minutes in case one is missed.
+                </>
+              ) : fromGitLab ? (
                 <>
                   When a pipeline on the branch below succeeds, Cirrus rolls out the image it built
                   {form.gitlabProject ? (
@@ -699,10 +788,28 @@ export function WebApplicationForm({
                   is missed.
                 </>
               ) : (
-                "Only for an image from a GitLab project, chosen under What it runs. Otherwise, change the tag here to roll out a new one."
+                "Only for an image from a Forgejo repository or a GitLab project, chosen under What it runs. Otherwise, change the tag here to roll out a new one."
               )
             }
           />
+          {form.forgejo && fromForgejo && (
+            <div className={styles.indented}>
+              <div className={styles.row}>
+                <TextField
+                  label="Branch"
+                  placeholder={DEFAULT_GITLAB_REF}
+                  hint="Whose commits' images are rolled out."
+                  {...text("forgejoRef")}
+                />
+                <TextField
+                  label="Image tag"
+                  placeholder="Found from the commit"
+                  hint="Only if images aren't tagged with their commit. {commit_sha}, {short_sha} and {ref} are filled in."
+                  {...text("forgejoImageTag")}
+                />
+              </div>
+            </div>
+          )}
           {form.gitlab && fromGitLab && (
             <div className={styles.indented}>
               <div className={styles.row}>

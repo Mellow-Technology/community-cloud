@@ -19,6 +19,22 @@ import { unstable_rethrow } from "next/navigation";
 
 import { TOKEN_LIFETIMES, agentNameProblem, type AgentToken } from "./agents/tokens";
 import { CAPABILITIES, capabilityLabelPatch, type CapabilityId } from "./capabilities";
+import { forgejoFor } from "./forgejo/api";
+import { findBuiltinForgejo } from "./forgejo/builtin";
+import {
+  CONNECTION_KEY as FORGEJO_CONNECTION_KEY,
+  CONNECTION_LABEL as FORGEJO_CONNECTION_LABEL,
+  FORGE_ANNOTATION,
+  REGISTRY_ANNOTATION as FORGEJO_REGISTRY_ANNOTATION,
+  URL_ANNOTATION as FORGEJO_URL_ANNOTATION,
+  connectionProblem as forgejoConnectionProblem,
+  connectionsIn as forgejoConnectionsIn,
+  imageFor as forgejoImageFor,
+  normaliseUrl as forgejoNormaliseUrl,
+  registryOf,
+  type ForgejoConnection,
+  type ForgejoRepository,
+} from "./forgejo/connections";
 import { ENV_LABEL, SHARED_ENV, appSecretName, secretChanges, sharedValueUsers, type SharedKind } from "./environment";
 import {
   credentialsData,
@@ -629,6 +645,153 @@ export async function findGitLabImages(
     // Before the first image there are no repositories, only where one will go
     const images = repositories.length > 0 ? repositories : suggested ? [suggested] : [];
     return { images, suggested };
+  });
+}
+
+/**
+ * A namespace's Forgejo connection, the token in it, and where its API
+ * is reached: inside the cluster for the cluster's own Forgejo.
+ *
+ * @param kube
+ * @param namespace
+ * @param name
+ * @returns
+ */
+async function forgejoConnectionWithToken(
+  kube: KubeClient,
+  namespace: string,
+  name: string,
+): Promise<{ connection: ForgejoConnection; token: string; apiUrl: string }> {
+  const connection = forgejoConnectionsIn(await kube.listSecrets(namespace)).find((each) => each.name === name);
+  if (connection === undefined) {
+    throw new Error(`${name} isn't a Forgejo connection in ${namespace}.`);
+  }
+  const token = await kube.readSecretValue(namespace, name, FORGEJO_CONNECTION_KEY);
+  if (token === undefined || token.trim() === "") {
+    throw new Error(`${name} has no token in it.`);
+  }
+  const builtin = connection.builtin ? await findBuiltinForgejo(kube) : undefined;
+  return { connection, token: token.trim(), apiUrl: builtin?.apiUrl ?? connection.url };
+}
+
+/**
+ * Adds a connection to a Forgejo that isn't the cluster's own, once
+ * Forgejo has said the token works. The cluster's own needs none: the
+ * namespace's Forgejo capability has Cirrus make it.
+ *
+ * @param namespace
+ * @param name
+ * @param url the Forgejo instance
+ * @param token
+ * @returns the account the token is for
+ */
+export async function createForgejoConnection(
+  namespace: string,
+  name: string,
+  url: string,
+  token: string,
+): Promise<ActionResult<{ login: string }>> {
+  const problem = forgejoConnectionProblem(name, url, token);
+  if (problem !== undefined) {
+    return { ok: false, error: problem };
+  }
+  const instance = forgejoNormaliseUrl(url);
+  const result = await run(async () => {
+    const login = await forgejoFor(instance, token.trim()).whoAmI();
+    await (
+      await getKube()
+    ).createSecret(
+      namespace,
+      name.trim(),
+      { [FORGEJO_CONNECTION_KEY]: token.trim() },
+      { ...CREATED_BY, [FORGEJO_CONNECTION_LABEL]: "true" },
+      "Opaque",
+      {
+        [FORGE_ANNOTATION]: "forgejo",
+        [FORGEJO_URL_ANNOTATION]: instance,
+        [FORGEJO_REGISTRY_ANNOTATION]: registryOf(instance),
+      },
+    );
+    return { login };
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * Removes a Forgejo connection, unless an application still updates
+ * through it. The cluster's own is Cirrus's, and stays while the
+ * namespace has the Forgejo capability.
+ *
+ * @param namespace
+ * @param name
+ * @returns
+ */
+export async function deleteForgejoConnection(namespace: string, name: string): Promise<ActionResult> {
+  const result = await run(async () => {
+    const kube = await getKube();
+    const connection = forgejoConnectionsIn(await kube.listSecrets(namespace)).find((each) => each.name === name);
+    if (connection === undefined) {
+      throw new Error(`${name} isn't a Forgejo connection in ${namespace}.`);
+    }
+    if (connection.builtin) {
+      throw new Error("The cluster's own Forgejo's connection is Cirrus's. It stays while the namespace has Forgejo.");
+    }
+    const users = (await kube.listWebApplications(namespace))
+      .filter((app) => app.spec.source?.forgejo?.tokenSecret?.name === name)
+      .map((app) => app.metadata.name);
+    if (users.length > 0) {
+      throw new Error(`${users.join(", ")} still update through ${name}. Switch them to another connection first.`);
+    }
+    await kube.deleteSecret(namespace, name);
+    return undefined;
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * The repositories a Forgejo connection's token can see, optionally
+ * only those matching a search.
+ *
+ * @param namespace
+ * @param connection
+ * @param search
+ * @returns
+ */
+export async function findForgejoRepositories(
+  namespace: string,
+  connection: string,
+  search?: string,
+): Promise<ActionResult<ForgejoRepository[]>> {
+  return run(async () => {
+    const { token, apiUrl } = await forgejoConnectionWithToken(await getKube(), namespace, connection);
+    return forgejoFor(apiUrl, token).searchRepositories(search);
+  });
+}
+
+/**
+ * A repository's images, and which of them to run: the one named after
+ * it, which Forgejo links to it, even before it's first pushed.
+ *
+ * @param namespace
+ * @param connection
+ * @param repository owner/name
+ * @returns whole image names, registry included
+ */
+export async function findForgejoImages(
+  namespace: string,
+  connection: string,
+  repository: string,
+): Promise<ActionResult<{ images: string[]; suggested: string }>> {
+  return run(async () => {
+    const found = await forgejoConnectionWithToken(await getKube(), namespace, connection);
+    const [owner, name] = repository.split("/");
+    if (!owner || !name) throw new Error("A repository is owner/name.");
+    const names = await forgejoFor(found.apiUrl, found.token).listImages(owner, name);
+    const images = names.map((image) => `${found.connection.registry}/${owner}/${image}`.toLowerCase());
+    const suggested = forgejoImageFor(found.connection, repository);
+    return { images: images.length > 0 ? images : [suggested], suggested };
   });
 }
 

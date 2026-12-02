@@ -22,7 +22,9 @@ import { ErrorNotice } from "@/components/ErrorNotice";
 import { NoNamespaces } from "@/components/NoNamespaces";
 import { PageHeader } from "@/components/PageHeader";
 import styles from "@/components/page.module.scss";
-import { CAPABILITIES, hasCapability } from "@/lib/capabilities";
+import { hasCapability, offeredCapabilities } from "@/lib/capabilities";
+import { findBuiltinForgejo } from "@/lib/forgejo/builtin";
+
 import { getKube } from "@/lib/kube";
 import { settle } from "@/lib/kube/client";
 import { acrossNamespaces, namespacesAllowing, reachableNamespaces } from "@/lib/namespace/access";
@@ -36,6 +38,8 @@ export const metadata: Metadata = { title: "Namespaces" };
 export default async function NamespacesPage({ searchParams }: { searchParams: Promise<{ system?: string }> }) {
   const showSystem = (await searchParams).system === "show";
   const kube = await getKube();
+  // Only what this cluster can do: Forgejo only with its Forgejo
+  const capabilities = offeredCapabilities({ forgejo: (await findBuiltinForgejo(kube)) !== undefined });
   const namespaces = await settle(() => reachableNamespaces(kube));
   const everything = namespaces.ok ? namespaces.value : [];
   const reached = showSystem ? everything : tenantNamespaces(everything);
@@ -68,7 +72,7 @@ export default async function NamespacesPage({ searchParams }: { searchParams: P
       />
 
       <Grid min="280px" gap={4}>
-        {CAPABILITIES.map((capability) => (
+        {capabilities.map((capability) => (
           <Card key={capability.id} title={capability.title} level={2}>
             <p>{capability.explanation}</p>
             <p className={styles.code}>
@@ -88,7 +92,7 @@ export default async function NamespacesPage({ searchParams }: { searchParams: P
             caption="Namespaces you can see"
             columns={[
               { label: "Namespace", sortable: true },
-              ...CAPABILITIES.map((capability) => capability.title),
+              ...capabilities.map((capability) => capability.title),
               { label: "Applications", numeric: true },
             ]}
             rows={reached
@@ -105,7 +109,7 @@ export default async function NamespacesPage({ searchParams }: { searchParams: P
                       </Link>
                     ),
                   },
-                  ...CAPABILITIES.map((capability) => ({
+                  ...capabilities.map((capability) => ({
                     value: hasCapability(ns.metadata.labels, capability) ? 1 : 0,
                     display: (
                       <CapabilitySwitch
