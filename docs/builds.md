@@ -33,6 +33,11 @@ Each namespace has its own builder, so a build runs only that namespace's
 code, counts against that namespace's quota, and holds only that
 namespace's token.
 
+BuildKit's cache is on the builder's node, in a directory limited to
+20 GiB. BuildKit trims it to about 15 GB itself, and sooner if the node's
+disk drops below 5 GB free, so builds stay quick without the cache
+filling the node.
+
 ## The risk
 
 A build runs whatever the repository's Dockerfile says, so anyone who can

@@ -83,6 +83,11 @@ const RUNNER_UID: i64 = 1000;
 const CC_BUILD: &str = include_str!("builder/cc-build");
 const RUNC_WRAPPER: &str = include_str!("builder/runc-nokeyring");
 const RUNNER_CONFIG: &str = include_str!("builder/config.yaml");
+const BUILDKIT_CONFIG: &str = include_str!("builder/buildkitd.toml");
+
+// The most BuildKit's cache may take of the node's disk. It trims to
+// 15 GB itself (builder/buildkitd.toml); this is the hard stop.
+pub const CACHE_LIMIT: &str = "20Gi";
 
 /// Where a builder runs, and how.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -165,6 +170,7 @@ pub fn config_map(namespace: &str) -> ConfigMap {
             ("cc-build".to_string(), CC_BUILD.to_string()),
             ("runc-nokeyring".to_string(), RUNC_WRAPPER.to_string()),
             ("config.yaml".to_string(), RUNNER_CONFIG.to_string()),
+            ("buildkitd.toml".to_string(), BUILDKIT_CONFIG.to_string()),
         ])),
         ..Default::default()
     }
@@ -196,7 +202,7 @@ fn quantities(pairs: &[(&str, &str)]) -> BTreeMap<String, Quantity> {
 
 /// The builder's Deployment.
 pub fn deployment(namespace: &str, forge: &BuiltinForgejo, placement: &Placement) -> Deployment {
-    let scripts_hash = short_hash(&format!("{CC_BUILD}{RUNC_WRAPPER}{RUNNER_CONFIG}"), 12);
+    let scripts_hash = short_hash(&format!("{CC_BUILD}{RUNC_WRAPPER}{RUNNER_CONFIG}{BUILDKIT_CONFIG}"), 12);
     let app_armor = if placement.profile {
         AppArmorProfile {
             type_: "Localhost".to_string(),
@@ -270,6 +276,8 @@ pub fn deployment(namespace: &str, forge: &BuiltinForgejo, placement: &Placement
                 name: "buildkitd".to_string(),
                 image: Some(BUILDKIT_IMAGE.to_string()),
                 args: Some(vec![
+                    "--config".into(),
+                    "/opt/cc/buildkitd.toml".into(),
                     "--addr".into(),
                     "unix:///run/buildkit/buildkitd.sock".into(),
                     "--group".into(),
@@ -337,7 +345,15 @@ pub fn deployment(namespace: &str, forge: &BuiltinForgejo, placement: &Placement
         volumes: Some(vec![
             empty_dir("socket"),
             empty_dir("tools"),
-            empty_dir("state"),
+            // BuildKit's cache, on the node's disk, limited
+            Volume {
+                name: "state".to_string(),
+                empty_dir: Some(EmptyDirVolumeSource {
+                    size_limit: Some(Quantity(CACHE_LIMIT.to_string())),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
             Volume {
                 name: "scripts".to_string(),
                 config_map: Some(ConfigMapVolumeSource {
@@ -559,6 +575,47 @@ mod tests {
             Some(vec!["SYS_ADMIN".to_string()])
         );
         assert!(buildkitd.security_context.as_ref().unwrap().privileged.is_none());
+        assert!(
+            buildkitd
+                .args
+                .as_ref()
+                .unwrap()
+                .windows(2)
+                .any(|pair| pair == ["--config", "/opt/cc/buildkitd.toml"])
+        );
+    }
+
+    #[test]
+    fn the_cache_is_limited_and_trimmed_below_the_limit() {
+        let pod = deployment(
+            "team",
+            &forge(),
+            &Placement {
+                build_nodes: false,
+                profile: false,
+            },
+        )
+        .spec
+        .unwrap()
+        .template
+        .spec
+        .unwrap();
+        let state = pod
+            .volumes
+            .unwrap()
+            .into_iter()
+            .find(|volume| volume.name == "state")
+            .unwrap();
+        assert_eq!(
+            state.empty_dir.unwrap().size_limit,
+            Some(Quantity(CACHE_LIMIT.to_string()))
+        );
+        let settings = config_map("team").data.unwrap();
+        let toml = &settings["buildkitd.toml"];
+        assert!(
+            toml.contains("gc = true") && toml.contains("maxUsedSpace = \"15GB\""),
+            "{toml}"
+        );
     }
 
     #[test]
