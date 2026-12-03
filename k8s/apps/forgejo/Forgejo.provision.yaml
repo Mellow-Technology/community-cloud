@@ -3,14 +3,18 @@
 # Two things Forgejo keeps in its database rather than in app.ini, so
 # that Forgejo.config.yaml can't set them:
 #
-# - Its first administrator, with the cluster's admin address and the
-#   password in the forgejo-admin Secret. Only while there's no
-#   administrator at all, so it never changes one that exists or adds
-#   a second. With the install page locked, nobody else could make
-#   one.
+# - Its first administrator, "forgejo-admin", with the password in the
+#   forgejo-admin Secret. Only while there's no administrator at all,
+#   so it never changes one that exists or adds a second. With the
+#   install page locked, nobody else could make one. It's for getting
+#   in when Authentik can't be; people use their own accounts.
 # - Signing in through Authentik, with the client in forgejo-oidc. Kept
 #   in step on every start Authentik can be reached on, so a client
-#   made afresh is picked up by a restart.
+#   made afresh is picked up by a restart. The members of the cluster's
+#   admin group (values.clusterAdminGroup) are Forgejo administrators,
+#   so they see every namespace's organization. Forgejo checks on each
+#   sign in, so someone taken out of the group stops being one the
+#   next time they sign in.
 #
 # Its tables are made or migrated first, which Forgejo would otherwise
 # do as it starts. Run through the image's entrypoint, which writes
@@ -51,6 +55,10 @@ data:
       --secret "$OIDC_CLIENT_SECRET"
       --auto-discover-url "$OIDC_DISCOVERY_URL"
       --scopes openid --scopes email --scopes profile
+      # Authentik puts a person's groups in "groups", with the profile
+      # scope
+      --group-claim-name groups
+      --admin-group "$OIDC_ADMIN_GROUP"
     )
 
     id="$(forgejo admin auth list --vertical-bars | awk -F '|' -v name="$OIDC_NAME" '
