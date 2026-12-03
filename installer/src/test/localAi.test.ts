@@ -31,6 +31,7 @@ import {
   chooseLocalAiCard,
   localAiInstance,
   localAiModelIds,
+  localAiRouterNode,
   routeLocalAiModels,
 } from "../cli/commands/LocalAi.ts";
 import { ADD_NODE_PIPELINE } from "../runners/addNode.ts";
@@ -509,6 +510,27 @@ describe("its checks", () => {
         ["gpu-b", ["chat-c"]],
         ["gpu-new", ["chat-b"]],
       ],
+    );
+  });
+
+  it("runs the router on the node whose llama-swap was made first, which a later node doesn't change", () => {
+    const first = { node: "gpu-b", service: "models-gpu-b", models: ["embed"], created: "2026-12-01T00:00:00Z" };
+    const later = { node: "gpu-a", service: "models-gpu-a", models: ["chat"], created: "2026-12-02T00:00:00Z" };
+    const fresh = { node: "gpu-0", service: "models-gpu-0", models: ["other"] };
+
+    assert.equal(localAiRouterNode([later, first, fresh]), "gpu-b");
+    assert.equal(localAiRouterNode([fresh]), "gpu-0");
+
+    const router = (documents: any[]) =>
+      documents.find((each) => each.kind === "Deployment" && each.metadata.name === "models").spec.template.spec;
+    assert.deepEqual(router(applied("amd")).nodeSelector, { "kubernetes.io/hostname": "gpu-1" });
+    assert.deepEqual(router(applied("nvidia-16gb", { localAiPeers: [first] })).nodeSelector, {
+      "kubernetes.io/hostname": "gpu-b",
+    });
+    // Run against a node that's been there longest itself
+    assert.deepEqual(
+      router(applied("nvidia-16gb", { localAiPeers: [later], localAiCreated: "2026-11-30T00:00:00Z" })).nodeSelector,
+      { "kubernetes.io/hostname": "gpu-1" },
     );
   });
 

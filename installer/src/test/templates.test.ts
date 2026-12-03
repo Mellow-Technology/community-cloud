@@ -36,6 +36,7 @@ const RENDERED_FOR = {
       instance: "models-gpu-1",
       volume: "models-gpu-1",
       volumeSize: "50Gi",
+      routerNode: "gpu-1",
       models: "qwen,qwen-old",
       peers: [{ node: "gpu-1", url: "http://models-gpu-1.cc-ai.svc.cluster.local", models: '["qwen","qwen-old"]' }],
     },

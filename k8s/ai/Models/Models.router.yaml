@@ -58,6 +58,12 @@ spec:
       labels:
         app: models-router
     spec:
+      # The node whose llama-swap was made first (LocalAi.ts,
+      # localAiRouterNode): every request crosses the network from here
+      # to a node, so it's kept on one known to be there and serving
+      # rather than wherever the scheduler puts it
+      nodeSelector:
+        kubernetes.io/hostname: {{ .Values.localAi.routerNode | quote }}
       volumes:
         - name: config
           configMap:

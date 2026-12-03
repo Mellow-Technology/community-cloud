@@ -306,6 +306,34 @@ export interface LocalAiPeer {
 }
 
 /**
+ * Every node's llama-swap, the one made first first. One being made in
+ * this run, with no Service yet, comes last.
+ *
+ * @param peers
+ * @returns
+ */
+function byAge(peers: LocalAiPeer[]): LocalAiPeer[] {
+  const order = (peer: LocalAiPeer) => peer.created ?? "\uffff";
+  return [...peers].sort((a, b) => order(a).localeCompare(order(b)) || a.node.localeCompare(b.node));
+}
+
+/**
+ * Where the router runs: the node whose llama-swap was made first.
+ *
+ * Its requests cross the network to every node, and a node it can't
+ * reach serves nothing through it, so it's kept on a node known to be
+ * there and serving, rather than wherever the scheduler puts it. The
+ * first node is also where the shared models are routed. Running the
+ * bundle against a later node doesn't move it.
+ *
+ * @param peers every node's llama-swap, this one's included
+ * @returns
+ */
+export function localAiRouterNode(peers: LocalAiPeer[]): string {
+  return byAge(peers)[0]!.node;
+}
+
+/**
  * Which model IDs the router sends to each node.
  *
  * llama-swap only routes a model's own ID when exactly one node has it;
@@ -320,10 +348,8 @@ export interface LocalAiPeer {
  */
 export function routeLocalAiModels(peers: LocalAiPeer[]): LocalAiPeer[] {
   const seen = new Set<string>();
-  const order = (peer: LocalAiPeer) => peer.created ?? "\uffff";
 
-  return [...peers]
-    .sort((a, b) => order(a).localeCompare(order(b)) || a.node.localeCompare(b.node))
+  return byAge(peers)
     .map((peer) => {
       const routed = peer.models.filter((id) => !seen.has(id));
       routed.forEach((id) => seen.add(id));
@@ -346,7 +372,8 @@ export function localAiTemplateValues(config: CloudConfig, context: any): Record
   const instance = localAiInstance(node);
   const models = localAiModelIds(config, card);
   const others: LocalAiPeer[] = (context.localAiPeers ?? []).filter((peer: LocalAiPeer) => peer.node !== node);
-  const peers = routeLocalAiModels([...others, { node, service: instance, models, created: context.localAiCreated }])
+  const all = [...others, { node, service: instance, models, created: context.localAiCreated }];
+  const peers = routeLocalAiModels(all)
     .sort((a, b) => a.node.localeCompare(b.node))
     .map((peer) => ({
       node: peer.node,
@@ -361,6 +388,7 @@ export function localAiTemplateValues(config: CloudConfig, context: any): Record
       instance,
       volume: context.localAiVolume ?? instance,
       volumeSize: `${card.volumeGb}Gi`,
+      routerNode: localAiRouterNode(all),
       models: models.join(","),
       peers,
     },

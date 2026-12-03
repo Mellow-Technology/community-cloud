@@ -1372,8 +1372,12 @@ one node leaves every other node's alone. It labels the node
 `ai.community-cloud.technology/local-ai`, to show which nodes serve
 models.
 
-The router, `models`, runs no models. It sends each request on to the
-node whose llama-swap has the model (llama-swap's peers), and the
+The router, `models`, runs no models. It runs on the node whose
+llama-swap was made first, and stays there as nodes are added: every
+request crosses the network from it to a node, so it's kept on one
+known to be serving rather than wherever the scheduler puts it. It
+sends each request on to the node whose llama-swap has the model
+(llama-swap's peers), and the
 `models` Service and ServiceOffering are in front of it, so
 applications connect to one address however many nodes there are. Each
 run writes its list of nodes afresh, from every node's Service, each
