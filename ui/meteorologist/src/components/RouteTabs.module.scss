@@ -1,5 +1,69 @@
+// gui-mellow's Tabs keeps its own class names to itself, so its parts
+// are reached here by their roles: the tab list, each tab and each
+// panel. Child combinators throughout, so a page's tabs never style the
+// tabs nested in them.
+
+// A page's own tabs: folder tabs, the chosen one marked across its top
+// and opening onto a panel that holds what's in it
+.page {
+  > [role="tablist"] {
+    gap: var(--gm-space-1);
+    // The line under the tabs. A shadow rather than the list's border,
+    // since it's painted under the tabs: the chosen one covers it, and
+    // the list scrolling sideways doesn't clip that.
+    border-bottom: 0;
+    box-shadow: inset 0 calc(-1 * var(--gm-border-width)) 0 var(--gm-color-border);
+  }
+
+  > [role="tablist"] > [role="tab"] {
+    border: var(--gm-border-width) solid transparent;
+    border-bottom: 0;
+    border-radius: var(--gm-radius-md) var(--gm-radius-md) 0 0;
+    transition:
+      color var(--gm-duration) var(--gm-ease),
+      background-color var(--gm-duration) var(--gm-ease);
+
+    // The marker, moved from under the label to across the top
+    &::after {
+      inset: calc(-1 * var(--gm-border-width)) calc(-1 * var(--gm-border-width)) auto;
+      height: 3px;
+      border-radius: var(--gm-radius-md) var(--gm-radius-md) 0 0;
+    }
+
+    &:hover:not(:disabled):not([aria-selected="true"]) {
+      background: var(--gm-color-surface-hover);
+    }
+
+    &[aria-selected="true"] {
+      background: var(--gm-color-surface);
+      border-color: var(--gm-color-border);
+    }
+  }
+
+  > [role="tabpanel"] {
+    // Less at phone width, where the panel's border already takes room
+    padding: clamp(var(--gm-space-4), 3vw, var(--gm-space-6));
+    background: var(--gm-color-surface);
+    border: var(--gm-border-width) solid var(--gm-color-border);
+    border-top: 0;
+    border-radius: 0 var(--gm-radius-lg) var(--gm-radius-lg);
+  }
+}
+
+// Tabs inside one of those: underlined, smaller, and close under the
+// panel's top, so they read as part of what the tab above opened
+.nested {
+  > [role="tablist"] > [role="tab"] {
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+  }
+}
+
 // Every tab's content starts the same distance under the tabs, however
-// it begins: a section's own top margin is for between sections
-.content > :first-child {
+// it begins: a section's own top margin is for between sections. Some
+// tabs' content is a form wrapping its sections, so the first of those
+// counts too.
+.content > :first-child,
+.content > :first-child > section:first-child {
   margin-block-start: 0;
 }

@@ -10,12 +10,19 @@
  *
  * The tab chosen shows as chosen straight away; its content follows
  * when the page for it arrives.
+ *
+ * Two levels, so tabs inside a tab read as inside it: a page's own tabs
+ * are folder tabs opening onto a panel that holds their content, and
+ * tabs within that panel (a namespace's Forges) are the plainer
+ * underlined ones.
  */
 import { useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
 import { Tabs } from "gui-mellow/Tabs";
 
 import styles from "./RouteTabs.module.scss";
+
+export type RouteTabsLevel = "page" | "nested";
 
 export interface RouteTab<T extends string> {
   value: T;
@@ -29,6 +36,8 @@ export interface RouteTab<T extends string> {
  * @param props.tabs each tab, and where it is
  * @param props.selected the tab this page is
  * @param props.children its content
+ * @param props.level "page" for a page's own tabs, "nested" for tabs
+ *   inside one of them
  * @returns
  */
 export function RouteTabs<T extends string>({
@@ -36,11 +45,13 @@ export function RouteTabs<T extends string>({
   tabs,
   selected,
   children,
+  level = "page",
 }: {
   label: string;
   tabs: Array<RouteTab<T>>;
   selected: T;
   children: ReactNode;
+  level?: RouteTabsLevel;
 }) {
   const router = useRouter();
   // The tab being gone to, shown as chosen until its page arrives;
@@ -51,6 +62,7 @@ export function RouteTabs<T extends string>({
 
   return (
     <Tabs<T>
+      className={level === "page" ? styles.page : styles.nested}
       label={label}
       value={chosen}
       onChange={(tab) => {

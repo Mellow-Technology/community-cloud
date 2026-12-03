@@ -78,6 +78,7 @@ import { postgresDatabase } from "@/lib/postgres";
 import { capabilityWarnings, postgresNote, type CapabilityWarning } from "@/lib/webapp/warnings";
 import styles from "./WebApplicationForm.module.scss";
 import { useAnnounce } from "@/components/StatusBar";
+import { forgeTabHref } from "@/lib/namespace/tabs";
 
 /**
  * A namespace the application could go in, with its labels so the form
@@ -325,11 +326,7 @@ export function WebApplicationForm({
                 tone="primary"
                 title={`${form.namespace} has no Forgejo yet`}
                 actions={
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    href={`/namespaces/${encodeURIComponent(form.namespace)}?tab=forges`}
-                  >
+                  <Button size="sm" variant="secondary" href={forgeTabHref(form.namespace, "forgejo")}>
                     Set it up
                   </Button>
                 }
@@ -378,11 +375,7 @@ export function WebApplicationForm({
                 tone="primary"
                 title={`${form.namespace} has no GitLab connections yet`}
                 actions={
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    href={`/namespaces/${encodeURIComponent(form.namespace)}?tab=forges`}
-                  >
+                  <Button size="sm" variant="secondary" href={forgeTabHref(form.namespace, "gitlab")}>
                     Add one
                   </Button>
                 }

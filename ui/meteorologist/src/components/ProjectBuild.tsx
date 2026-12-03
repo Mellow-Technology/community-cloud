@@ -87,7 +87,7 @@ export function ProjectBuild({
             commit&apos;s short SHA. Clear its image tag (Edit) so Cirrus finds them from the commit.
           </Alert>
         )}
-        <p className={styles.note}>Blank fields are {namespace}&apos;s, set on its Forges tab.</p>
+        <p className={styles.note}>Blank fields are {namespace}&apos;s, set on its Forges tab, under GitLab.</p>
         <BuildTabs
           build={edited}
           onChange={setEdited}

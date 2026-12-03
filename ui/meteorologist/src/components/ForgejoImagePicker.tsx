@@ -21,6 +21,7 @@ import { SelectField } from "gui-mellow/Field";
 import { findForgejoImages, findForgejoRepositories } from "@/lib/actions";
 import type { ForgejoConnection, ForgejoRepository } from "@/lib/forgejo/connections";
 import styles from "./WebApplicationForm.module.scss";
+import { forgeTabHref } from "@/lib/namespace/tabs";
 
 // How long typing has to pause before Forgejo is searched
 const SEARCH_DELAY_MS = 250;
@@ -152,13 +153,7 @@ export function ForgejoImagePicker({
           required
           value={connection}
           error={connection === "" ? error : undefined}
-          hint={
-            <>
-              {namespace !== "" && (
-                <a href={`/namespaces/${encodeURIComponent(namespace)}?tab=forges`}>Manage connections</a>
-              )}
-            </>
-          }
+          hint={<>{namespace !== "" && <a href={forgeTabHref(namespace, "forgejo")}>Manage connections</a>}</>}
           onChange={(event) => {
             const next = connections.find((each) => each.name === event.target.value);
             if (next !== undefined) onConnection(next);
