@@ -1,9 +1,9 @@
-# Language models on an AMD GPU, served from one pod by llama-swap.
-# Applied by the installer's local-ai bundle, after Models.namespace.yaml,
-# Models.volume.yaml and Models.config.yaml, and before
-# Models.service.yaml. It needs the amd bundle to have run, so the
-# cluster has "amd.com/gpu" to give it. Models.nvidia.yaml is the same
-# for an NVIDIA card.
+# Language models on one node's AMD GPU, served from one pod by
+# llama-swap. Applied by the installer's local-ai bundle, for the node
+# it's run against, after Models.namespace.yaml, Models.volume.yaml and
+# Models.config.yaml, and before Models.node.yaml and the router. It
+# needs the amd bundle to have run, so the cluster has "amd.com/gpu" to
+# give it. Models.nvidia.yaml is the same for an NVIDIA card.
 #
 # A card goes to one pod whole, so every model shares this one.
 # llama-swap is a single OpenAI-compatible endpoint in front of them:
@@ -24,10 +24,14 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: models
+  # One for each node with a card, "models-<node>", each with that
+  # card's model list. Models.router.yaml is what applications reach,
+  # and it sends each request on to the node with the model asked for.
+  name: {{ .Values.localAi.instance }}
   namespace: cc-ai
   labels:
-    app: models
+    app: models-node
+    ai.community-cloud.technology/models-node: {{ .Values.localAi.node | quote }}
 spec:
   replicas: 1
   # One GPU and a volume on one node: the old pod has to let go of both
@@ -36,23 +40,25 @@ spec:
     type: Recreate
   selector:
     matchLabels:
-      app: models
+      app: models-node
+      ai.community-cloud.technology/models-node: {{ .Values.localAi.node | quote }}
   template:
     metadata:
       labels:
-        app: models
+        app: models-node
+        ai.community-cloud.technology/models-node: {{ .Values.localAi.node | quote }}
     spec:
-      # The node the local-ai bundle was run against, which it labels:
-      # the one whose card the model list was chosen for
+      # The node the local-ai bundle was run against: the one whose
+      # card the model list was chosen for
       nodeSelector:
-        ai.community-cloud.technology/local-ai: "true"
+        kubernetes.io/hostname: {{ .Values.localAi.node | quote }}
       volumes:
         - name: config
           configMap:
-            name: models
+            name: {{ .Values.localAi.instance }}
         - name: models
           persistentVolumeClaim:
-            claimName: models
+            claimName: {{ .Values.localAi.volume }}
       containers:
         - name: llama-swap
           # llama-swap v278 with llama.cpp build b12855, for Vulkan. v278

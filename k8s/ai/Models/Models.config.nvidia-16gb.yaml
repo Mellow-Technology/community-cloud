@@ -29,7 +29,8 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: models
+  # Each node's own, "models-<node>": see Models.router.yaml
+  name: {{ .Values.localAi.instance }}
   namespace: cc-ai
 data:
   config.yaml: |
