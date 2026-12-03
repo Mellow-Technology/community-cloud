@@ -570,9 +570,12 @@ SeaweedFS, which it serves itself. People sign in through Authentik,
 which makes them an account the first time, so as with Methods who
 may use it is what's bound to the application in Authentik. The
 install makes its first administrator, `forgejo-admin`, with
-`values.adminEmail` and the password in the `forgejo-admin` Secret,
-and points its sign in at Authentik, each time it starts, from a first
-container (see `Forgejo.provision.yaml`). Git goes over HTTPS with an
+`forgejo-admin@<values.domain.git>` for an address and the password in
+the `forgejo-admin` Secret, as a way in when Authentik isn't, and
+points its sign in at Authentik, each time it starts, from a first
+container (see `Forgejo.provision.yaml`). Members of
+`values.clusterAdminGroup` are Forgejo administrators when they sign in
+through Authentik. Git goes over HTTPS with an
 access token for a password, or over SSH on port 1337 of the cluster's
 addresses, through a TCP listener on the cluster Gateway. Behind a
 router, forward 1337 as well as 80 and 443. Forgejo Actions is on, with Cirrus running each namespace's runner
@@ -724,7 +727,7 @@ The manifests currently reference `adminEmail`, `domain.main`,
 `domain.billing`, `domain.billingApi`, `domain.signing`,
 `domain.headlamp`, `domain.storage`, `domain.files`, `domain.git`, `clusterAdminGroup`,
 `projectsend.storage` and `authentik.secretKey`. `clusterAdminGroup` is the Authentik group whose
-members are cluster admins through Headlamp or kubectl, `k8s-admins`
+members are cluster admins through Headlamp or kubectl, and Forgejo administrators, `k8s-admins`
 unless it's set; it has to start with `k8s-`, which preflight checks.
 `authentik.secretKey` signs Authentik's sessions: keep it, since a new
 one signs everybody out. Unlike

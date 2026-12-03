@@ -88,8 +88,13 @@ spec:
           env:
             - name: ADMIN_USERNAME
               value: "forgejo-admin"
+            # An address of its own rather than the cluster admin's.
+            # The admin's Authentik account has that address, and
+            # Forgejo won't give it a second account: signing in
+            # through Authentik would ask for this one's password, to
+            # link the two, instead of making the admin an account.
             - name: ADMIN_EMAIL
-              value: {{ .Values.adminEmail | quote }}
+              value: {{ printf "forgejo-admin@%s" .Values.domain.git | quote }}
             - name: ADMIN_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -97,6 +102,10 @@ spec:
                   key: password
             - name: OIDC_NAME
               value: "authentik"
+            # Its members are Forgejo administrators, the same group
+            # that administers the cluster
+            - name: OIDC_ADMIN_GROUP
+              value: {{ .Values.clusterAdminGroup | quote }}
             # Its slug is the "forgejo" in this address
             - name: OIDC_DISCOVERY_URL
               value: {{ printf "https://%s/application/o/forgejo/.well-known/openid-configuration" .Values.domain.auth | quote }}

@@ -208,9 +208,14 @@ It signs in through Authentik with OpenID Connect, and makes an
 account for whoever Authentik lets through, named after their
 Authentik username. Someone whose name or address is already an
 account's is asked to sign in to that account to link the two. Sign up
-is otherwise off. The first administrator, `forgejo-admin`, is made
-with `values.adminEmail` and the password in the `forgejo-admin`
-Secret. Both of those live in Forgejo's database rather than its
+is otherwise off. Members of `values.clusterAdminGroup` are Forgejo
+administrators, checked each time they sign in, so they see every
+namespace's organization. The first administrator, `forgejo-admin`, is
+for getting in without Authentik: it's made with an address of its own,
+`forgejo-admin@<values.domain.git>`, since one shared with the cluster
+admin's Authentik account would have Forgejo ask for `forgejo-admin`'s
+password instead of making them an account, and the password in the
+`forgejo-admin` Secret. Both of those live in Forgejo's database rather than its
 app.ini, so a first container makes them before Forgejo starts: the
 administrator only while there's none, and the sign in kept in step
 with the `forgejo-oidc` client every time.

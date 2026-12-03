@@ -75,6 +75,38 @@ describe("Forgejo's sign in", () => {
       .map((each: any) => each.valueFrom.secretKeyRef.name);
     assert.deepEqual([...new Set(refs)], [FORGEJO.authentik!.secret]);
   });
+
+  it("makes the cluster's admins Forgejo's, from the groups Authentik sends with the profile scope", async () => {
+    const provision = (await pod()).initContainers[0];
+    assert.equal(envValue(provision, "OIDC_ADMIN_GROUP"), "k8s-admins");
+
+    const script = (await render("Forgejo.provision.yaml"))[0].data["provision.sh"];
+    assert.match(script, /--group-claim-name groups/);
+    assert.match(script, /--admin-group "\$OIDC_ADMIN_GROUP"/);
+
+    const blueprint = renderInstallerFile(await loadFixtureConfig(), FORGEJO.authentik!.blueprint, {
+      templateNamespace: "cc-office",
+    });
+    assert.ok(blueprint.includes("goauthentik.io/providers/oauth2/scope-profile"));
+  });
+
+  it("follows values.clusterAdminGroup", async () => {
+    const base = await loadFixtureConfig();
+    const config = await loadFixtureConfig({ values: { ...base.getConfig().values, clusterAdminGroup: "k8s-ops" } });
+    const rendered = parseAllDocuments(
+      renderInstallerFile(config, "embed://apps/forgejo/Forgejo.yaml", { templateNamespace: "cc-office" }),
+    ).map((document) => document.toJS());
+    const deployment = rendered.find((document: any) => document?.kind === "Deployment");
+    assert.equal(envValue(deployment.spec.template.spec.initContainers[0], "OIDC_ADMIN_GROUP"), "k8s-ops");
+  });
+
+  it("gives its own administrator an address no one signs in to Authentik with", async () => {
+    const base = await loadFixtureConfig();
+    const provision = (await pod()).initContainers[0];
+    const address = envValue(provision, "ADMIN_EMAIL");
+    assert.equal(address, "forgejo-admin@git.example.test");
+    assert.notEqual(address, base.getConfig().values.adminEmail);
+  });
 });
 
 describe("Forgejo's pod", () => {
