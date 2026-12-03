@@ -2,6 +2,7 @@
  * @file
  * The Forges tab's own tabs, Forgejo and GitLab, each an address of its
  * own (RouteTabs): ?forge= on the Forges tab (lib/namespace/tabs.ts).
+ * Nested ones, so they read as inside Forges.
  */
 import type { ReactNode } from "react";
 
@@ -26,6 +27,7 @@ export function ForgeTabs({
 }) {
   return (
     <RouteTabs
+      level="nested"
       label="Forges"
       selected={selected}
       tabs={FORGE_TABS.map((forge) => ({
