@@ -16,6 +16,13 @@
 # the bundle has been run against that node again, which writes this
 # too; llama-swap reloads it without a restart. A node that's down
 # answers 502 for its own models, and the others carry on.
+#
+# A node sends no response headers until it has something to send:
+# for a request that isn't streamed, that's the whole answer, and for
+# a model that isn't loaded, not before it is. The router waits 60
+# seconds for them unless told otherwise, then answers 502 while the
+# node carries on. So it waits as long as a node waits for a model to
+# start (healthCheckTimeout in the model lists), an hour.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -30,6 +37,8 @@ data:
       {{ .node }}:
         proxy: {{ .url }}
         models: {{ .models }}
+        timeouts:
+          responseHeader: 3600
 {{ end }}
 ---
 apiVersion: apps/v1

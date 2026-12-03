@@ -484,7 +484,12 @@ describe("its checks", () => {
     assert.deepEqual(routerConfig.peers["gpu-2"], {
       proxy: "http://models-gpu-2.cc-ai.svc.cluster.local",
       models: ["gemma", "gemma-old"],
+      // As long as a node waits for a model to start: an answer that
+      // isn't streamed sends no headers until it's done
+      timeouts: { responseHeader: 3600 },
     });
+    const nodeList = parse(documents.find((each) => each.kind === "ConfigMap").data["config.yaml"]);
+    assert.equal(routerConfig.peers["gpu-1"].timeouts.responseHeader, nodeList.healthCheckTimeout);
     assert.ok(!routerConfig.peers["gpu-1"].models.includes("stale"));
     // Nothing for the other node is applied, only the router's list
     assert.ok(!documents.some((each) => each.metadata?.name === "models-gpu-2"));
