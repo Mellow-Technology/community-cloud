@@ -1,15 +1,21 @@
-# Where the model servers in Models.yaml keep the weights they download,
-# so a restart, or a model being swapped back in, doesn't fetch them
-# again. On the node-local SSD class, which ties the Deployment to the
-# node it's first scheduled on: the one with a card.
+# Where a node's model servers (Models.yaml, Models.nvidia.yaml) keep
+# the weights they download, so a restart, or a model being swapped
+# back in, doesn't fetch them again. One for each node with a card, on
+# the node-local SSD class, so it's made on that node and stays there.
+#
+# Called "models-<node>", except the one made before there could be
+# more than one node: that's "models", and the node it's on keeps
+# using it rather than fetching everything again.
 #
 # Sized for a handful of quantised models. A 120B MoE at 4 bits is
 # about 65 GB on its own, so grow it before adding more of those.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: models
+  name: {{ .Values.localAi.volume }}
   namespace: cc-ai
+  labels:
+    ai.community-cloud.technology/models-node: {{ .Values.localAi.node | quote }}
 spec:
   accessModes:
   - ReadWriteOnce

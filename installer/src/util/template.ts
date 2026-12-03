@@ -491,6 +491,12 @@ export function buildTemplateValues(config: CloudConfig, context?: any) {
   // so that a plugin can build its values out of them
   Object.assign(values, buildPluginValues(built));
 
+  // What one command has worked out for the files it applies, such as
+  // which node they're for, last so it means what that command meant
+  if (context?.templateValues !== undefined) {
+    Object.assign(values, context.templateValues);
+  }
+
   return built;
 }
 

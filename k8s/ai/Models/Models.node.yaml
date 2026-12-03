@@ -1,0 +1,29 @@
+# The Service in front of one node's llama-swap, "models-<node>", which
+# Models.router.yaml sends that node's models on to. Not what
+# applications connect to: that's the "models" Service, in front of the
+# router.
+#
+# Its label and annotation are how the local-ai bundle finds every
+# node's llama-swap when it writes the router's list of them. The
+# annotation is the model IDs and aliases this node's list has, as
+# written by the bundle: the router is told them rather than asking, as
+# it leaves aliases out of what it asks for.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.localAi.instance }}
+  namespace: cc-ai
+  labels:
+    ai.community-cloud.technology/models-node: {{ .Values.localAi.node | quote }}
+  annotations:
+    ai.community-cloud.technology/models: {{ .Values.localAi.models | quote }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      protocol: TCP
+      targetPort: http
+  selector:
+    app: models-node
+    ai.community-cloud.technology/models-node: {{ .Values.localAi.node | quote }}
+  type: ClusterIP

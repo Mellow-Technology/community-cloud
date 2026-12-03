@@ -1,11 +1,14 @@
 /**
  * @file
- * Language models on the cluster's own GPU: llama-swap in front of
- * llama.cpp, in cc-ai, offered to cc-office as the "models"
- * ServiceOffering. What it runs is k8s/ai/Models/; this applies it.
+ * Language models on the cluster's own GPUs: llama-swap in front of
+ * llama.cpp on each node with a card, and one more llama-swap in front
+ * of those, in cc-ai, offered to cc-office as the "models"
+ * ServiceOffering. What runs is k8s/ai/Models/; this applies it.
  *
- * Run against the node with the card. What that card is decides what
- * goes on it, from what the gpu bundle's commands find on the node:
+ * Run against a node with a card, and that node gets a llama-swap of
+ * its own, "models-<node>", with the model list for its card. What the
+ * card is decides the list, from what the gpu bundle's commands find on
+ * the node:
  *
  * - an AMD Ryzen AI Max, or another AMD GPU with 64 GB or more to use:
  *   llama.cpp for Vulkan, and Models.config.yaml's large models
@@ -18,21 +21,29 @@
  * node with more than one NVIDIA card, the pod is given one of them and
  * can't say which, so the smallest decides.
  *
- * The node is labelled, and the Deployment asks for that label, so the
- * pod lands on the card its models were chosen for. The label is taken
- * off any other node, as one pod serves the models. Its volume is
- * node-local and stays where it was first made, so moving the models
- * to another node means deleting the volume, and the weights on it,
- * first: that's checked for and explained rather than left as a pod
- * that never schedules.
+ * Every node's llama-swap is left as it is by a run against another.
+ * Applications reach them all through the router, Models.router.yaml: a
+ * llama-swap with no models, which sends each request on to the node
+ * with the model asked for. Its list of nodes is written from every
+ * node's Service each time this runs, so running it against a node adds
+ * that node, and brings the router up to date with its models.
  *
+ * Before there could be more than one, there was one llama-swap,
+ * "models", on whichever node this was last run against, with its
+ * weights on the volume "models". Running this against that node moves
+ * it over: the old Deployment goes, and the node's own llama-swap keeps
+ * the volume, and the weights on it. Run against any other node first,
+ * it stops and says to run it against that one, rather than leave the
+ * old llama-swap there with nothing sending it requests.
+ *
+ * A node's volume is node-local, so its llama-swap stays on that node.
  * The files go in together, in the order they need each other: the
- * namespace, the volume the weights are kept on, the model list
- * llama-swap reads, llama-swap itself, and the Service and
- * ServiceOffering in front of it. Applying them again is how a change
- * to any of them reaches the cluster. A change to the model list alone
- * is picked up without a restart, as llama-swap watches it; anything
- * else in the Deployment restarts the pod, and the models loaded in it.
+ * namespace, the node's volume, its model list, its llama-swap and its
+ * Service, then the router and the Service and ServiceOffering in front
+ * of it. Applying them again is how a change to any of them reaches the
+ * cluster. A change to a node's model list alone is picked up without a
+ * restart, as llama-swap watches it; anything else in a Deployment
+ * restarts that pod, and the models loaded in it.
  *
  * Not part of an install, and no package: run it by name. It wants the
  * card offered to pods, which is the amd or the nvidia bundle's doing,
@@ -40,19 +51,24 @@
  * models. Both are asked about first, so a cluster missing either is
  * told which bundle to run.
  *
- * The pod is ready once llama-swap answers, not once a model is: a
- * model is fetched and loaded the first time it's asked for, or at
- * startup for the ones it preloads, and a first fetch can take many
- * minutes. So the check at the end asks llama-swap which models it
- * has, which is what shows the model list reached it.
+ * A llama-swap is ready once it answers, not once a model is: a model
+ * is fetched and loaded the first time it's asked for, or at startup
+ * for the ones it preloads, and a first fetch can take many minutes. So
+ * the check at the end asks the router which of this node's models it
+ * has, which shows the model list reached the node and the node reached
+ * the router.
  *
  * Requires:
  * - the node with the card as the one it's run against
  * - the card offered to pods (the amd or the nvidia bundle)
  * - Cirrus's ServiceOffering resource (the cirrus bundle)
  */
-import { CommandPurpose, CommandScope, CommandSpec, CommandTarget, OutputType } from "./Command.ts";
+import { createHash } from "node:crypto";
+import { parse, parseAllDocuments } from "yaml";
+
+import { CommandOutput, CommandPurpose, CommandScope, CommandSpec, CommandTarget, OutputType } from "./Command.ts";
 import { getClusterNodeName } from "./K3s.ts";
+import { readRecordsOfKind } from "./output.ts";
 import CloudConfig from "../../util/CloudConfig.ts";
 import { buildKubeEnv } from "../../util/kube.ts";
 import { getWaitSeconds, quoteForShell } from "../../util/shell.ts";
@@ -60,11 +76,27 @@ import { renderInstallerFile } from "../../util/template.ts";
 import { GpuVendor, type VideoDevice } from "../../util/types.ts";
 
 export const LOCAL_AI_NAMESPACE = "cc-ai";
-const DEPLOYMENT = "models";
-const VOLUME = "models";
 
-// On the node serving the models. Both Deployments select on it.
+// The router, and the Service and ServiceOffering in front of it
+export const LOCAL_AI_ROUTER = "models";
+
+// The one llama-swap and volume there were before each node had its
+// own. The volume is kept by the node it's on.
+const LEGACY_DEPLOYMENT = "models";
+const LEGACY_VOLUME = "models";
+// What the old Deployment's pods are labelled, and the router's aren't
+const LEGACY_APP = "models";
+
+// On every node serving models, to see which they are
 export const LOCAL_AI_LABEL = "ai.community-cloud.technology/local-ai";
+
+// On a node's llama-swap, its Service and its volume: which node
+export const LOCAL_AI_NODE_LABEL = "ai.community-cloud.technology/models-node";
+// On a node's Service: its model IDs and aliases, for the router
+export const LOCAL_AI_MODELS_ANNOTATION = "ai.community-cloud.technology/models";
+
+// A Service's name is a DNS label
+const MAX_NAME = 63;
 
 // What the "models" ServiceOffering is, which only Cirrus defines
 const SERVICE_OFFERING_CRD = "serviceofferings.community-cloud.technology";
@@ -111,6 +143,8 @@ function manifests(config: string, deployment: string): string[] {
     "embed://ai/Models/Models.volume.yaml",
     `embed://ai/Models/${config}`,
     `embed://ai/Models/${deployment}`,
+    "embed://ai/Models/Models.node.yaml",
+    "embed://ai/Models/Models.router.yaml",
     "embed://ai/Models/Models.service.yaml",
   ];
 }
@@ -211,6 +245,109 @@ function chosen(context: any): LocalAiCard {
   return card;
 }
 
+/**
+ * What a node's llama-swap, its Service and its model list are called:
+ * "models-<node>", shortened with a hash where that's too long to be a
+ * Service's name.
+ *
+ * @param node its name in the cluster
+ * @returns
+ */
+export function localAiInstance(node: string): string {
+  const name = `models-${node}`;
+  if (name.length <= MAX_NAME) return name;
+
+  const hash = createHash("sha256").update(node).digest("hex").slice(0, 8);
+  const room = MAX_NAME - "models-".length - hash.length - 1;
+  return `models-${node.slice(0, room).replace(/-+$/, "")}-${hash}`;
+}
+
+/**
+ * The model IDs and aliases in a card's model list, which is what the
+ * router is told the node has.
+ *
+ * @param config
+ * @param card
+ * @returns
+ */
+export function localAiModelIds(config: CloudConfig, card: LocalAiCard): string[] {
+  const list = card.manifests.find((path) => path.includes("Models.config"))!;
+  // The list doesn't depend on which node it's for, so any name will
+  // do to render it
+  const rendered = renderInstallerFile(config, list, { templateValues: { localAi: { instance: "models" } } });
+  const map = parse(parseAllDocuments(rendered)[0]!.toJS().data["config.yaml"]);
+
+  return Object.entries<any>(map.models ?? {}).flatMap(([id, model]) => [id, ...(model?.aliases ?? [])]);
+}
+
+/**
+ * Another node's llama-swap, as the router is told about it.
+ */
+export interface LocalAiPeer {
+  node: string;
+  service: string;
+  models: string[];
+}
+
+/**
+ * The values this node's files are rendered with: its names, and every
+ * node's llama-swap for the router, this one's included.
+ *
+ * @param config
+ * @param context
+ * @returns
+ */
+export function localAiTemplateValues(config: CloudConfig, context: any): Record<string, any> {
+  const card = chosen(context);
+  const node = getClusterNodeName(context);
+  const instance = localAiInstance(node);
+  const models = localAiModelIds(config, card);
+  const others: LocalAiPeer[] = (context.localAiPeers ?? []).filter((peer: LocalAiPeer) => peer.node !== node);
+  const peers = [...others, { node, service: instance, models }]
+    .sort((a, b) => a.node.localeCompare(b.node))
+    .map((peer) => ({
+      node: peer.node,
+      url: `http://${peer.service}.${LOCAL_AI_NAMESPACE}.svc.cluster.local`,
+      // A YAML flow sequence, which JSON is
+      models: JSON.stringify(peer.models),
+    }));
+
+  return {
+    localAi: {
+      node,
+      instance,
+      volume: context.localAiVolume ?? instance,
+      models: models.join(","),
+      peers,
+    },
+  };
+}
+
+/**
+ * Read what the survey printed: the other nodes' llama-swaps, whether
+ * the one from before is still there, and which volume this node has.
+ *
+ * @param output
+ * @param context
+ * @returns
+ */
+function readSurvey(output: CommandOutput, context: any): Record<string, any> {
+  const node = getClusterNodeName(context);
+  const peers: LocalAiPeer[] = readRecordsOfKind(output, "peer")
+    .filter(([peer, service]) => peer && service && peer !== node)
+    .map(([peer, service, models]) => ({
+      node: peer!,
+      service: service!,
+      models: (models ?? "").split(",").filter((id) => id !== ""),
+    }));
+
+  return {
+    localAiPeers: peers,
+    localAiLegacy: readRecordsOfKind(output, "legacy").length > 0,
+    localAiVolume: readRecordsOfKind(output, "volume")[0]?.[0] ?? localAiInstance(node),
+  };
+}
+
 export const LocalAiCommands: CommandSpec[] = [
   /**
    * Decide what goes on the card, from what the gpu bundle's commands
@@ -276,99 +413,158 @@ export const LocalAiCommands: CommandSpec[] = [
   },
 
   /**
-   * Check the volume, if there is one, is on this node.
+   * Find every other node's llama-swap, for the router, and what's
+   * left from before each node had its own.
    *
-   * It's node-local, and stays on the node it was first made on, so a
-   * pod sent anywhere else would wait for it forever.
+   * The old llama-swap is moved over by running this against the node
+   * it's on, which keeps its volume. Run against another node, that
+   * would leave it serving nothing, as the Service in front of it goes
+   * to the router: so that stops here, saying which node to run it
+   * against first.
    */
   {
-    name: "require-local-ai-volume-here",
+    name: "survey-local-ai",
     purpose: CommandPurpose.Require,
-    description: "Check the models' volume, if it's been made, is on this node",
+    description: "Find the other nodes' models, and any from before each node had its own",
     runOn: CommandTarget.ControlPlane,
     scope: CommandScope.EachNode,
     env: buildKubeEnv,
     command: (_config: CloudConfig, context: any) => {
-      const node = getClusterNodeName(context);
+      const node = quoteForShell(getClusterNodeName(context));
+      const label = LOCAL_AI_NODE_LABEL.replace(/\./g, "\\.");
+      const annotation = LOCAL_AI_MODELS_ANNOTATION.replace(/\./g, "\\.");
       return [
-        `on=$(kubectl -n ${LOCAL_AI_NAMESPACE} get pvc ${VOLUME} -o jsonpath='{.metadata.annotations.volume\\.kubernetes\\.io/selected-node}' 2>/dev/null)`,
-        `if [ -z "$on" ]; then echo "The models' volume isn't made yet, and will be on ${node}"`,
-        `elif [ "$on" = ${quoteForShell(node)} ]; then echo "The models' volume is on ${node}"`,
-        `else echo "The models' volume is on $on, and can't move to ${node}: it's node-local. To move the models, delete it, and the weights on it, with: kubectl -n ${LOCAL_AI_NAMESPACE} delete deployment ${DEPLOYMENT} && kubectl -n ${LOCAL_AI_NAMESPACE} delete pvc ${VOLUME}" >&2; exit 1`,
+        `node=${node}`,
+        `legacy=$(kubectl -n ${LOCAL_AI_NAMESPACE} get deployment ${LEGACY_DEPLOYMENT} -o jsonpath='{.spec.selector.matchLabels.app}' 2>/dev/null)`,
+        `on=$(kubectl -n ${LOCAL_AI_NAMESPACE} get pvc ${LEGACY_VOLUME} -o jsonpath='{.metadata.annotations.volume\\.kubernetes\\.io/selected-node}' 2>/dev/null)`,
+        `if [ "$legacy" = ${LEGACY_APP} ]; then`,
+        `  if [ -n "$on" ] && [ "$on" != "$node" ]; then`,
+        `    echo "The models are still served the way they were before each node had its own, from $on. Run local-ai against $on first, which moves them over and keeps the weights already fetched, then against $node." >&2`,
+        "    exit 1",
+        "  fi",
+        `  echo "legacy|${LEGACY_DEPLOYMENT}"`,
         "fi",
+        `[ "$on" = "$node" ] && echo "volume|${LEGACY_VOLUME}"`,
+        `kubectl -n ${LOCAL_AI_NAMESPACE} get service -l ${LOCAL_AI_NODE_LABEL} -o jsonpath='{range .items[*]}peer|{.metadata.labels.${label}}|{.metadata.name}|{.metadata.annotations.${annotation}}{"\\n"}{end}'`,
       ];
     },
+    output: OutputType.Raw,
+    saveToContext: (output: CommandOutput, context: any) => readSurvey(output, context),
+  },
+
+  /**
+   * Take away the one llama-swap from before each node had its own, so
+   * this node's can have the card and the volume.
+   */
+  {
+    name: "retire-legacy-local-ai",
+    description: "Remove the llama-swap from before each node had its own, keeping its volume",
+    runOn: CommandTarget.ControlPlane,
+    scope: CommandScope.EachNode,
+    env: buildKubeEnv,
+    skipWhen: (_config: CloudConfig, context: any) => context.localAiLegacy !== true,
+    command: [
+      `kubectl -n ${LOCAL_AI_NAMESPACE} delete deployment ${LEGACY_DEPLOYMENT} --ignore-not-found`,
+      // Its pod has to let go of the card and the volume first
+      `kubectl -n ${LOCAL_AI_NAMESPACE} wait --for=delete pod -l app=${LEGACY_APP} --timeout=300s 2>/dev/null || true`,
+      `echo "Removed the old llama-swap; its volume, ${LEGACY_VOLUME}, stays with its node"`,
+    ],
     output: OutputType.Raw,
   },
 
   /**
-   * Label this node as the one serving the models, and no other.
+   * Label this node as one serving models. Nothing selects on it: it's
+   * for seeing which nodes do.
    */
   {
     name: "label-local-ai-node",
-    description: "Label this node as the one serving the models",
+    description: "Label this node as one serving models",
     runOn: CommandTarget.ControlPlane,
     scope: CommandScope.EachNode,
     env: buildKubeEnv,
-    command: (_config: CloudConfig, context: any) => {
-      const node = getClusterNodeName(context);
-      return [
-        `for other in $(kubectl get nodes -l ${LOCAL_AI_LABEL} -o jsonpath='{.items[*].metadata.name}'); do`,
-        `  [ "$other" = ${quoteForShell(node)} ] || kubectl label node "$other" ${LOCAL_AI_LABEL}-`,
-        "done",
-        `kubectl label node ${quoteForShell(node)} ${LOCAL_AI_LABEL}=true --overwrite`,
-      ];
-    },
+    command: (_config: CloudConfig, context: any) =>
+      `kubectl label node ${quoteForShell(getClusterNodeName(context))} ${LOCAL_AI_LABEL}=true --overwrite`,
     output: OutputType.Raw,
   },
 
   /**
-   * Apply the card's files, as one, over standard input.
+   * Apply this node's files and the router's, as one, over standard
+   * input.
    */
   {
     name: "apply-local-ai",
-    description: `Apply the models, llama-swap and their volume in ${LOCAL_AI_NAMESPACE}`,
+    description: `Apply this node's models and llama-swap, and the router in front of every node's, in ${LOCAL_AI_NAMESPACE}`,
     runOn: CommandTarget.ControlPlane,
     scope: CommandScope.EachNode,
     env: buildKubeEnv,
     command: "kubectl apply -f -",
-    stdin: (config: CloudConfig, context: any) =>
-      chosen(context)
-        .manifests.map((path) => renderInstallerFile(config, path))
-        .join("\n---\n"),
+    stdin: (config: CloudConfig, context: any) => {
+      const templateValues = localAiTemplateValues(config, context);
+      return chosen(context)
+        .manifests.map((path) => renderInstallerFile(config, path, { templateValues }))
+        .join("\n---\n");
+    },
     output: OutputType.Raw,
   },
 
   /**
-   * Wait for llama-swap to be up, which an unchanged Deployment
-   * already is.
+   * Wait for this node's llama-swap and the router to be up, which
+   * unchanged Deployments already are.
    */
   {
     name: "wait-for-local-ai",
     purpose: CommandPurpose.Settle,
-    description: "Wait for llama-swap to be running",
+    description: "Wait for this node's llama-swap and the router to be running",
     runOn: CommandTarget.ControlPlane,
+    scope: CommandScope.EachNode,
     env: buildKubeEnv,
-    command: (_config: CloudConfig, context: any) =>
-      `kubectl -n ${LOCAL_AI_NAMESPACE} rollout status deployment/${DEPLOYMENT} --timeout=${Math.max(1, getWaitSeconds(context, ROLLOUT_TIMEOUT_SECONDS))}s`,
+    command: (_config: CloudConfig, context: any) => {
+      const timeout = Math.max(1, getWaitSeconds(context, ROLLOUT_TIMEOUT_SECONDS));
+      const instance = localAiInstance(getClusterNodeName(context));
+      return [
+        `kubectl -n ${LOCAL_AI_NAMESPACE} rollout status deployment/${instance} --timeout=${timeout}s`,
+        `kubectl -n ${LOCAL_AI_NAMESPACE} rollout status deployment/${LOCAL_AI_ROUTER} --timeout=${timeout}s`,
+      ];
+    },
     output: OutputType.Raw,
   },
 
   /**
-   * Ask llama-swap which models it has, through the API server, so
-   * nothing has to be reachable from where this runs.
+   * Ask the router which of this node's models it has, through the API
+   * server, so nothing has to be reachable from where this runs.
+   *
+   * The router reads its list of nodes from a ConfigMap, which takes the
+   * kubelet up to a minute or so to update in its pod, so this asks
+   * again for a while before calling it missing.
    */
   {
     name: "verify-local-ai-models",
     purpose: CommandPurpose.Verify,
-    description: "Check llama-swap answers and lists its models",
+    description: "Check the router lists this node's models",
     runOn: CommandTarget.ControlPlane,
+    scope: CommandScope.EachNode,
     env: buildKubeEnv,
-    command: [
-      `models=$(kubectl get --raw /api/v1/namespaces/${LOCAL_AI_NAMESPACE}/services/${DEPLOYMENT}:http/proxy/v1/models 2>/dev/null | grep -o '"id":"[^"]*"' | cut -d'"' -f4 | paste -sd ' ' -)`,
-      `[ -n "$models" ] || { echo "llama-swap isn't answering, or lists no models. Look at its logs: kubectl -n ${LOCAL_AI_NAMESPACE} logs deployment/${DEPLOYMENT}" >&2; exit 1; }`,
-      `echo "llama-swap has: $models"`,
-    ],
+    command: (_config: CloudConfig, context: any) => {
+      const node = getClusterNodeName(context);
+      const instance = localAiInstance(node);
+      const proxy = (service: string) =>
+        `kubectl get --raw /api/v1/namespaces/${LOCAL_AI_NAMESPACE}/services/${service}:http/proxy/v1/models 2>/dev/null | grep -o '"id":"[^"]*"' | cut -d'"' -f4`;
+      return [
+        `own=$(${proxy(instance)} | paste -sd ' ' -)`,
+        `[ -n "$own" ] || { echo "${node}'s llama-swap isn't answering, or lists no models. Look at its logs: kubectl -n ${LOCAL_AI_NAMESPACE} logs deployment/${instance}" >&2; exit 1; }`,
+        `tries=${Math.max(1, Math.min(40, Math.floor(getWaitSeconds(context, 120) / 3)))}`,
+        "routed=",
+        'while [ "$tries" -gt 0 ]; do',
+        `  routed=$(${proxy(LOCAL_AI_ROUTER)} | grep ${quoteForShell(`^${node}/`)} | paste -sd ' ' -)`,
+        '  [ -n "$routed" ] && break',
+        "  tries=$((tries - 1))",
+        '  [ "$tries" -gt 0 ] && sleep 3',
+        "done",
+        `[ -n "$routed" ] || { echo "${node}'s llama-swap has $own, but the router doesn't list them. Look at its logs: kubectl -n ${LOCAL_AI_NAMESPACE} logs deployment/${LOCAL_AI_ROUTER}" >&2; exit 1; }`,
+        `echo "${node}'s llama-swap has: $own"`,
+        'echo "The router has: $routed"',
+      ];
+    },
     output: OutputType.Raw,
   },
 ];

@@ -492,8 +492,10 @@ Enabled under `packages` in the configuration: `cert-manager`,
 - **Local models** on a node's GPU (`k8s/ai/Models/`), in `cc-ai`: an AMD
   Ryzen AI Max (gfx1151), or an NVIDIA card with 8 GB or 16 GB
 - llama-swap in front of llama.cpp servers (Vulkan on AMD, CUDA on
-  NVIDIA), one OpenAI-compatible endpoint for every model, loading and
-  unloading them to fit the GPU
+  NVIDIA) on each node with a card, loading and unloading models to fit
+  its GPU, and a router llama-swap in front of every node's: one
+  OpenAI-compatible endpoint for every model on every node
+  (`Models.router.yaml`)
 - A model list for each card's memory, as a ConfigMap
   (`Models.config.yaml`, `Models.config.nvidia-8gb.yaml`,
   `Models.config.nvidia-16gb.yaml`); weights are kept on its volume
@@ -503,8 +505,9 @@ Enabled under `packages` in the configuration: `cert-manager`,
   host's network or IPC
 - Offered to `cc-office` as the `models` ServiceOffering, at `/v1`
   (`Models.service.yaml`)
-- Applied by the `local-ai` bundle, run by name against the node with
-  the card, which chooses the model list: `run-bundle local-ai`
+- Applied by the `local-ai` bundle, run by name against each node with
+  a card, which chooses that node's model list and adds it to the
+  router: `run-bundle local-ai`
 
 ---
 

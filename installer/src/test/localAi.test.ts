@@ -1,12 +1,15 @@
 /**
  * @file
- * The local-ai bundle: the models in k8s/ai/Models/, applied as one, on
- * whichever card the node it's run against has.
+ * The local-ai bundle: the models in k8s/ai/Models/, applied as one, for
+ * the node it's run against, with the router in front of every node's.
  *
  * What matters is that the card decides the models, that everything for
  * that card goes in, in an order where each file finds what it needs,
- * and that a node that can't serve them is told why before anything is
- * applied. Its checks are run for real against a stand-in kubectl.
+ * that each node's llama-swap is its own and the router knows them all,
+ * that the one from before each node had its own is moved over without
+ * losing its weights, and that a node that can't serve them is told why
+ * before anything is applied. Its checks are run for real against a
+ * stand-in kubectl.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -21,9 +24,13 @@ import { CommandPurpose, CommandScope, CommandTarget, getCommandScope } from "..
 import {
   LOCAL_AI_CARDS,
   LOCAL_AI_LABEL,
+  LOCAL_AI_MODELS_ANNOTATION,
   LOCAL_AI_NAMESPACE,
+  LOCAL_AI_NODE_LABEL,
   LocalAiCommands,
   chooseLocalAiCard,
+  localAiInstance,
+  localAiModelIds,
 } from "../cli/commands/LocalAi.ts";
 import { ADD_NODE_PIPELINE } from "../runners/addNode.ts";
 import { INSTALL_PIPELINE } from "../runners/install.ts";
@@ -106,8 +113,8 @@ function runAgainst(name: string, answers: string[], context: any = onNode()) {
  * @param cardName
  * @returns
  */
-function applied(cardName: string): any[] {
-  return parseAllDocuments(command("apply-local-ai").stdin(CONFIG, onNode(cardName)))
+function applied(cardName: string, more: any = {}): any[] {
+  return parseAllDocuments(command("apply-local-ai").stdin(CONFIG, { ...onNode(cardName), ...more }))
     .map((document) => document.toJS())
     .filter((document) => document !== null);
 }
@@ -149,12 +156,20 @@ describe("the local-ai bundle", () => {
       LocalAiCommands.filter((spec) => (spec.purpose ?? CommandPurpose.Apply) === CommandPurpose.Apply).map(
         (spec) => spec.name,
       ),
-      ["label-local-ai-node", "apply-local-ai"],
+      ["retire-legacy-local-ai", "label-local-ai-node", "apply-local-ai"],
     );
   });
 
   it("acts on the node it's run against, not whichever the cluster step lands on", () => {
-    for (const name of ["require-local-ai-gpu", "require-local-ai-volume-here", "label-local-ai-node", "apply-local-ai"]) {
+    for (const name of [
+      "require-local-ai-gpu",
+      "survey-local-ai",
+      "retire-legacy-local-ai",
+      "label-local-ai-node",
+      "apply-local-ai",
+      "wait-for-local-ai",
+      "verify-local-ai-models",
+    ]) {
       assert.equal(command(name).runOn, CommandTarget.ControlPlane, name);
       assert.equal(getCommandScope(command(name)), CommandScope.EachNode, name);
     }
@@ -265,12 +280,49 @@ describe("what it applies", () => {
         }
       });
 
-      it("asks for the card its models were chosen for, on the node that's labelled", () => {
+      it("asks for the card its models were chosen for, on the node it's run against", () => {
         const pod = deployment.spec.template.spec;
         const container = pod.containers[0];
 
         assert.equal(container.resources.limits[LOCAL_AI_CARDS[cardName as "amd"].resource], "1");
-        assert.equal(pod.nodeSelector[LOCAL_AI_LABEL], "true");
+        assert.deepEqual(pod.nodeSelector, { "kubernetes.io/hostname": "gpu-1" });
+      });
+
+      it("gives the node a llama-swap, model list, volume and Service of its own", () => {
+        const service = documents.find((each) => each.kind === "Service");
+        const volume = documents.find((each) => each.kind === "PersistentVolumeClaim");
+        const pod = deployment.spec.template.spec;
+
+        assert.equal(deployment.metadata.name, "models-gpu-1");
+        assert.equal(config.metadata.name, "models-gpu-1");
+        assert.equal(volume.metadata.name, "models-gpu-1");
+        assert.equal(pod.volumes.find((each: any) => each.name === "config").configMap.name, "models-gpu-1");
+        assert.equal(pod.volumes.find((each: any) => each.name === "models").persistentVolumeClaim.claimName, "models-gpu-1");
+        assert.equal(service.metadata.name, "models-gpu-1");
+        assert.deepEqual(service.spec.selector, deployment.spec.selector.matchLabels);
+        assert.deepEqual(deployment.spec.template.metadata.labels, deployment.spec.selector.matchLabels);
+        assert.equal(service.metadata.labels[LOCAL_AI_NODE_LABEL], "gpu-1");
+        assert.equal(
+          service.metadata.annotations[LOCAL_AI_MODELS_ANNOTATION],
+          localAiModelIds(CONFIG, LOCAL_AI_CARDS[cardName as "amd"]).join(","),
+        );
+      });
+
+      it("puts the router in front of it, and the models Service in front of the router", () => {
+        const router = documents.find((each) => each.kind === "Deployment" && each.metadata.name === "models");
+        const routerConfig = parse(
+          documents.find((each) => each.kind === "ConfigMap" && each.metadata.name === "models").data["config.yaml"],
+        );
+        const front = documents.find((each) => each.kind === "Service" && each.metadata.name === "models");
+
+        assert.deepEqual(front.spec.selector, router.spec.selector.matchLabels);
+        assert.notDeepEqual(front.spec.selector, deployment.spec.selector.matchLabels);
+        assert.deepEqual(routerConfig.models, {});
+        assert.deepEqual(Object.keys(routerConfig.peers), ["gpu-1"]);
+        assert.equal(routerConfig.peers["gpu-1"].proxy, "http://models-gpu-1.cc-ai.svc.cluster.local");
+        assert.deepEqual(routerConfig.peers["gpu-1"].models, localAiModelIds(CONFIG, LOCAL_AI_CARDS[cardName as "amd"]));
+        assert.match(router.spec.template.spec.containers[0].image, /:v\d+-cpu-b\d+-non-root@sha256:[0-9a-f]{64}$/);
+        assert.equal(router.spec.template.spec.containers[0].resources.limits["nvidia.com/gpu"], undefined);
       });
 
       it("pins its image by tag and digest", () => {
@@ -349,45 +401,143 @@ describe("its checks", () => {
     assert.match(run.stderr, /cirrus bundle/);
   });
 
-  it("goes ahead where there's no volume yet, or it's on this node", () => {
-    assert.equal(runAgainst("require-local-ai-volume-here", ['  *"get pvc"*) exit 1 ;;']).status, 0);
-    assert.equal(runAgainst("require-local-ai-volume-here", [`  *"get pvc"*) printf 'gpu-1' ;;`]).status, 0);
-  });
-
-  it("explains how to move the models where the volume is on another node", () => {
-    const run = runAgainst("require-local-ai-volume-here", [`  *"get pvc"*) printf 'gpu-2' ;;`]);
-
-    assert.notEqual(run.status, 0);
-    assert.match(run.stderr, /on gpu-2/);
-    assert.match(run.stderr, /delete pvc models/);
-  });
-
-  it("labels this node and takes the label off the one that had it", () => {
-    const run = runAgainst("label-local-ai-node", [`  *"get nodes"*) printf 'gpu-2 gpu-1' ;;`]);
+  it("finds nothing to move, and gives the node a volume of its own, on a cluster new to it", () => {
+    const run = runAgainst("survey-local-ai", ['  *"get deployment"*) exit 1 ;;', '  *"get pvc"*) exit 1 ;;', '  *"get service"*) ;;']);
+    const saved = command("survey-local-ai").saveToContext({ stdout: run.stdout }, onNode());
 
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.calls, new RegExp(`label node gpu-2 ${LOCAL_AI_LABEL}-`));
-    assert.doesNotMatch(run.calls, new RegExp(`label node gpu-1 ${LOCAL_AI_LABEL}-`));
-    assert.match(run.calls, new RegExp(`label node gpu-1 ${LOCAL_AI_LABEL}=true`));
+    assert.deepEqual(saved, { localAiPeers: [], localAiLegacy: false, localAiVolume: "models-gpu-1" });
   });
 
-  it("names the models llama-swap lists", () => {
+  it("moves the old llama-swap over on its own node, keeping its volume", () => {
+    const run = runAgainst("survey-local-ai", [
+      `  *"get deployment"*) printf 'models' ;;`,
+      `  *"get pvc"*) printf 'gpu-1' ;;`,
+      '  *"get service"*) ;;',
+    ]);
+    const saved = command("survey-local-ai").saveToContext({ stdout: run.stdout }, onNode());
+
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(saved.localAiLegacy, true);
+    assert.equal(saved.localAiVolume, "models");
+    assert.equal(command("retire-legacy-local-ai").skipWhen(CONFIG, { ...onNode(), ...saved }), false);
+    assert.equal(command("retire-legacy-local-ai").skipWhen(CONFIG, onNode()), true);
+
+    const volume = applied("amd", saved).find((each) => each.kind === "PersistentVolumeClaim");
+    const pod = applied("amd", saved).find((each) => each.kind === "Deployment").spec.template.spec;
+    assert.equal(volume.metadata.name, "models");
+    assert.equal(pod.volumes.find((each: any) => each.name === "models").persistentVolumeClaim.claimName, "models");
+  });
+
+  it("stops before anything changes when the old llama-swap is on another node, saying which to run it against", () => {
+    const run = runAgainst("survey-local-ai", [
+      `  *"get deployment"*) printf 'models' ;;`,
+      `  *"get pvc"*) printf 'gpu-2' ;;`,
+      '  *"get service"*) ;;',
+    ]);
+
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /from gpu-2\. Run local-ai against gpu-2 first/);
+  });
+
+  it("isn't fooled by the router, which is called models too", () => {
+    const run = runAgainst("survey-local-ai", [
+      `  *"get deployment"*) printf 'models-router' ;;`,
+      `  *"get pvc"*) printf 'gpu-2' ;;`,
+      '  *"get service"*) ;;',
+    ]);
+    const saved = command("survey-local-ai").saveToContext({ stdout: run.stdout }, onNode());
+
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(saved.localAiLegacy, false);
+    assert.equal(saved.localAiVolume, "models-gpu-1");
+  });
+
+  it("finds the other nodes' llama-swaps, and tells the router about every one", () => {
+    const run = runAgainst("survey-local-ai", [
+      '  *"get deployment"*) exit 1 ;;',
+      '  *"get pvc"*) exit 1 ;;',
+      `  *"get service"*) printf 'peer|gpu-2|models-gpu-2|gemma,gemma-old\\npeer|gpu-1|models-gpu-1|stale\\n' ;;`,
+    ]);
+    const saved = command("survey-local-ai").saveToContext({ stdout: run.stdout }, onNode());
+
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.calls, new RegExp(`get service -l ${LOCAL_AI_NODE_LABEL.replace(/\./g, "\\.")}`));
+    assert.deepEqual(saved.localAiPeers, [{ node: "gpu-2", service: "models-gpu-2", models: ["gemma", "gemma-old"] }]);
+
+    const documents = applied("nvidia-16gb", saved);
+    const routerConfig = parse(
+      documents.find((each) => each.kind === "ConfigMap" && each.metadata.name === "models").data["config.yaml"],
+    );
+    assert.deepEqual(Object.keys(routerConfig.peers), ["gpu-1", "gpu-2"]);
+    assert.deepEqual(routerConfig.peers["gpu-2"], {
+      proxy: "http://models-gpu-2.cc-ai.svc.cluster.local",
+      models: ["gemma", "gemma-old"],
+    });
+    assert.ok(!routerConfig.peers["gpu-1"].models.includes("stale"));
+    // Nothing for the other node is applied, only the router's list
+    assert.ok(!documents.some((each) => each.metadata?.name === "models-gpu-2"));
+  });
+
+  it("names each node's llama-swap after it, short enough to be a Service's name", () => {
+    assert.equal(localAiInstance("gpu-1"), "models-gpu-1");
+
+    const long = `gpu-${"a".repeat(60)}`;
+    assert.ok(localAiInstance(long).length <= 63);
+    assert.match(localAiInstance(long), /^models-gpu-a+-[0-9a-f]{8}$/);
+    assert.equal(localAiInstance(long), localAiInstance(long));
+    assert.notEqual(localAiInstance(long), localAiInstance(`${long}b`));
+  });
+
+  it("tells the router a model's aliases, as it leaves them out of what it asks a node for", () => {
+    assert.ok(localAiModelIds(CONFIG, LOCAL_AI_CARDS.amd).includes("qwen3.6"));
+  });
+
+  it("labels this node, and leaves the others' labels alone", () => {
+    const run = runAgainst("label-local-ai-node", []);
+
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.calls, new RegExp(`label node gpu-1 ${LOCAL_AI_LABEL}=true`));
+    assert.doesNotMatch(run.calls, new RegExp(`${LOCAL_AI_LABEL}-`));
+  });
+
+  it("names this node's models, and what the router has of them", () => {
     const run = runAgainst("verify-local-ai-models", [
-      `  *"get --raw"*) printf '%s' '{"data":[{"id":"qwen3-embedding","name":"Qwen3 Embedding"},{"id":"gemma-4"}]}' ;;`,
+      `  *"models-gpu-1:http"*) printf '%s' '{"data":[{"id":"qwen3-embedding","name":"Qwen3 Embedding"},{"id":"gemma-4"}]}' ;;`,
+      `  *"models:http"*) printf '%s' '{"data":[{"id":"gpu-2/other"},{"id":"gpu-1/qwen3-embedding"},{"id":"gpu-1/gemma-4"}]}' ;;`,
     ]);
 
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /llama-swap has: qwen3-embedding gemma-4/);
+    assert.match(run.stdout, /gpu-1's llama-swap has: qwen3-embedding gemma-4/);
+    assert.match(run.stdout, /The router has: gpu-1\/qwen3-embedding gpu-1\/gemma-4/);
   });
 
-  it("fails, pointing at the logs, when llama-swap doesn't answer", () => {
+  it("fails, pointing at the node's logs, when its llama-swap doesn't answer", () => {
     const run = runAgainst("verify-local-ai-models", ['  *"get --raw"*) exit 1 ;;']);
 
     assert.notEqual(run.status, 0);
-    assert.match(run.stderr, /logs deployment\/models/);
+    assert.match(run.stderr, /logs deployment\/models-gpu-1/);
+  });
+
+  it("fails, pointing at the router's logs, when the router doesn't list the node's models", () => {
+    const run = runAgainst(
+      "verify-local-ai-models",
+      [
+        `  *"models-gpu-1:http"*) printf '%s' '{"data":[{"id":"gemma-4"}]}' ;;`,
+        `  *"models:http"*) printf '%s' '{"data":[{"id":"gpu-2/other"}]}' ;;`,
+      ],
+      { ...onNode(), noWaiting: true },
+    );
+
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /router doesn't list them/);
+    assert.match(run.stderr, /logs deployment\/models$/m);
   });
 
   it("doesn't wait on the rollout when told not to", () => {
-    assert.match(command("wait-for-local-ai").command(CONFIG, { noWaiting: true }), /--timeout=1s/);
+    const lines = command("wait-for-local-ai").command(CONFIG, { ...onNode(), noWaiting: true });
+
+    assert.match(lines[0], /deployment\/models-gpu-1 --timeout=1s/);
+    assert.match(lines[1], /deployment\/models --timeout=1s/);
   });
 });

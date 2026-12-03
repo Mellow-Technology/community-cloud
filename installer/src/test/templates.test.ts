@@ -24,7 +24,22 @@ import { loadFixtureConfig } from "./helpers.ts";
 // The namespace the manifests are rendered for. Some of what they read
 // is configured per namespace — mail — and every application the
 // binary carries runs in cc-office, which the fixture gives mail.
-const RENDERED_FOR = { templateNamespace: "cc-office" };
+//
+// And what a command works out for the files it applies, rather than
+// the configuration saying: here, which node the local-ai bundle's
+// models are for (see LocalAi.ts).
+const RENDERED_FOR = {
+  templateNamespace: "cc-office",
+  templateValues: {
+    localAi: {
+      node: "gpu-1",
+      instance: "models-gpu-1",
+      volume: "models-gpu-1",
+      models: "qwen,qwen-old",
+      peers: [{ node: "gpu-1", url: "http://models-gpu-1.cc-ai.svc.cluster.local", models: '["qwen","qwen-old"]' }],
+    },
+  },
+};
 
 /**
  * Follow a dotted path into the values.
