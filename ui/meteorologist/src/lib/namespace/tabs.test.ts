@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { namespaceTab, namespaceTabHref } from "./tabs";
+import { forgeTab, forgeTabHref, namespaceTab, namespaceTabHref } from "./tabs";
 
 describe("namespace tabs", () => {
   test("reads the tab from ?tab=, General for anything else", () => {
@@ -22,5 +22,19 @@ describe("namespace tabs", () => {
     expect(namespaceTabHref("team", "applications")).toBe("/namespaces/team/applications");
     expect(namespaceTabHref("team", "storage")).toBe("/namespaces/team/storage");
     expect(namespaceTabHref("team", "forges")).toBe("/namespaces/team?tab=forges");
+  });
+});
+
+describe("forge tabs", () => {
+  test("reads the forge from ?forge=, Forgejo for anything else", () => {
+    expect(forgeTab("gitlab")).toBe("gitlab");
+    expect(forgeTab("forgejo")).toBe("forgejo");
+    expect(forgeTab(undefined)).toBe("forgejo");
+    expect(forgeTab("github")).toBe("forgejo");
+  });
+
+  test("knows where each forge is, Forgejo being the Forges tab itself", () => {
+    expect(forgeTabHref("team a", "forgejo")).toBe("/namespaces/team%20a?tab=forges");
+    expect(forgeTabHref("team", "gitlab")).toBe("/namespaces/team?tab=forges&forge=gitlab");
   });
 });

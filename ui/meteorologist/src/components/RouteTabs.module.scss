@@ -1,5 +1,8 @@
 // Every tab's content starts the same distance under the tabs, however
-// it begins: a section's own top margin is for between sections
-.content > :first-child {
+// it begins: a section's own top margin is for between sections. Some
+// tabs' content is a form wrapping its sections, so the first of those
+// counts too.
+.content > :first-child,
+.content > :first-child > section:first-child {
   margin-block-start: 0;
 }

@@ -21,6 +21,7 @@ import { PROJECT_PAGE, type GitLabConnection, type GitLabProject } from "@/lib/g
 import { projectsFor } from "@/lib/gitlab/projects";
 import { matchProjects, mergeProjects } from "@/lib/gitlab/search";
 import styles from "./WebApplicationForm.module.scss";
+import { forgeTabHref } from "@/lib/namespace/tabs";
 
 // How long typing has to pause before GitLab is searched, for a
 // listing too long to have every project in it
@@ -170,9 +171,7 @@ export function GitLabImagePicker({
         hint={
           <>
             A token kept in {namespace || "the namespace"}.{" "}
-            {namespace !== "" && (
-              <a href={`/namespaces/${encodeURIComponent(namespace)}?tab=forges`}>Manage connections</a>
-            )}
+            {namespace !== "" && <a href={forgeTabHref(namespace, "gitlab")}>Manage connections</a>}
           </>
         }
         onChange={(event) => {
