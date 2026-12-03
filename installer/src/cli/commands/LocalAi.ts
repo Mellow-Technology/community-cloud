@@ -98,6 +98,10 @@ export const LOCAL_AI_MODELS_ANNOTATION = "ai.community-cloud.technology/models"
 // A Service's name is a DNS label
 const MAX_NAME = 63;
 
+// What a node's volume is made on (Models.volume.yaml): TopoLVM, which
+// says on each node how much room each of its device classes has
+const VOLUME_CLASS = "cc-local-ssd-fast";
+
 // What the "models" ServiceOffering is, which only Cirrus defines
 const SERVICE_OFFERING_CRD = "serviceofferings.community-cloud.technology";
 
@@ -127,6 +131,9 @@ export interface LocalAiCard {
   bundle: string;
   // In the order they're applied: each needs the ones before it
   manifests: string[];
+  // The volume for its weights, in GiB: room for the model list twice
+  // over, as a model replaced is left on it until someone clears it
+  volumeGb: number;
 }
 
 /**
@@ -155,18 +162,24 @@ export const LOCAL_AI_CARDS: Record<LocalAiCard["name"], LocalAiCard> = {
     resource: "amd.com/gpu",
     bundle: "amd",
     manifests: manifests("Models.config.yaml", "Models.yaml"),
+    // About 130 GB of weights, gpt-oss 120B's 65 GB the most of them
+    volumeGb: 250,
   },
   "nvidia-16gb": {
     name: "nvidia-16gb",
     resource: "nvidia.com/gpu",
     bundle: "nvidia",
     manifests: manifests("Models.config.nvidia-16gb.yaml", "Models.nvidia.yaml"),
+    // About 26 GB: two 12 GB chat models and the small two
+    volumeGb: 50,
   },
   "nvidia-8gb": {
     name: "nvidia-8gb",
     resource: "nvidia.com/gpu",
     bundle: "nvidia",
     manifests: manifests("Models.config.nvidia-8gb.yaml", "Models.nvidia.yaml"),
+    // About 7 GB: a 9B chat model and the small two
+    volumeGb: 25,
   },
 };
 
@@ -287,6 +300,36 @@ export interface LocalAiPeer {
   node: string;
   service: string;
   models: string[];
+  // When its Service was made, which decides who keeps a model's plain
+  // name when two nodes have it
+  created?: string;
+}
+
+/**
+ * Which model IDs the router sends to each node.
+ *
+ * llama-swap only routes a model's own ID when exactly one node has it;
+ * otherwise only "<node>/<model>" works. So a model on several nodes,
+ * as the embedding and reranking models are on every card's list, is
+ * routed to the node that's had a llama-swap longest, and left off the
+ * others': its plain ID goes on working as nodes are added, and the
+ * others' copies of it go unused. A node made in this run comes last.
+ *
+ * @param peers every node's llama-swap
+ * @returns each node's, in the order they were made, with what's routed to it
+ */
+export function routeLocalAiModels(peers: LocalAiPeer[]): LocalAiPeer[] {
+  const seen = new Set<string>();
+  const order = (peer: LocalAiPeer) => peer.created ?? "\uffff";
+
+  return [...peers]
+    .sort((a, b) => order(a).localeCompare(order(b)) || a.node.localeCompare(b.node))
+    .map((peer) => {
+      const routed = peer.models.filter((id) => !seen.has(id));
+      routed.forEach((id) => seen.add(id));
+      return { ...peer, models: routed };
+    })
+    .filter((peer) => peer.models.length > 0);
 }
 
 /**
@@ -303,7 +346,7 @@ export function localAiTemplateValues(config: CloudConfig, context: any): Record
   const instance = localAiInstance(node);
   const models = localAiModelIds(config, card);
   const others: LocalAiPeer[] = (context.localAiPeers ?? []).filter((peer: LocalAiPeer) => peer.node !== node);
-  const peers = [...others, { node, service: instance, models }]
+  const peers = routeLocalAiModels([...others, { node, service: instance, models, created: context.localAiCreated }])
     .sort((a, b) => a.node.localeCompare(b.node))
     .map((peer) => ({
       node: peer.node,
@@ -317,6 +360,7 @@ export function localAiTemplateValues(config: CloudConfig, context: any): Record
       node,
       instance,
       volume: context.localAiVolume ?? instance,
+      volumeSize: `${card.volumeGb}Gi`,
       models: models.join(","),
       peers,
     },
@@ -333,16 +377,19 @@ export function localAiTemplateValues(config: CloudConfig, context: any): Record
  */
 function readSurvey(output: CommandOutput, context: any): Record<string, any> {
   const node = getClusterNodeName(context);
-  const peers: LocalAiPeer[] = readRecordsOfKind(output, "peer")
-    .filter(([peer, service]) => peer && service && peer !== node)
-    .map(([peer, service, models]) => ({
+  const all: LocalAiPeer[] = readRecordsOfKind(output, "peer")
+    .filter(([peer, service]) => peer && service)
+    .map(([peer, service, models, created]) => ({
       node: peer!,
       service: service!,
       models: (models ?? "").split(",").filter((id) => id !== ""),
+      created: created || undefined,
     }));
 
   return {
-    localAiPeers: peers,
+    localAiPeers: all.filter((peer) => peer.node !== node),
+    // This node's, if it's had one before, so it keeps its place
+    localAiCreated: all.find((peer) => peer.node === node)?.created,
     localAiLegacy: readRecordsOfKind(output, "legacy").length > 0,
     localAiVolume: readRecordsOfKind(output, "volume")[0]?.[0] ?? localAiInstance(node),
   };
@@ -445,11 +492,56 @@ export const LocalAiCommands: CommandSpec[] = [
         `  echo "legacy|${LEGACY_DEPLOYMENT}"`,
         "fi",
         `[ "$on" = "$node" ] && echo "volume|${LEGACY_VOLUME}"`,
-        `kubectl -n ${LOCAL_AI_NAMESPACE} get service -l ${LOCAL_AI_NODE_LABEL} -o jsonpath='{range .items[*]}peer|{.metadata.labels.${label}}|{.metadata.name}|{.metadata.annotations.${annotation}}{"\\n"}{end}'`,
+        `kubectl -n ${LOCAL_AI_NAMESPACE} get service -l ${LOCAL_AI_NODE_LABEL} -o jsonpath='{range .items[*]}peer|{.metadata.labels.${label}}|{.metadata.name}|{.metadata.annotations.${annotation}}|{.metadata.creationTimestamp}{"\\n"}{end}'`,
       ];
     },
     output: OutputType.Raw,
     saveToContext: (output: CommandOutput, context: any) => readSurvey(output, context),
+  },
+
+  /**
+   * Check there's room on this node's disks for its volume.
+   *
+   * A claim bigger than the room left doesn't fail, it waits, and the
+   * pod with it: found here rather than by the rollout timing out. A
+   * volume already made has its room. One made before but still
+   * waiting, with a size this card doesn't ask for, never had anything
+   * on it, and is replaced by the step after.
+   */
+  {
+    name: "require-local-ai-room",
+    purpose: CommandPurpose.Require,
+    description: "Check this node's disks have room for its models' volume",
+    runOn: CommandTarget.ControlPlane,
+    scope: CommandScope.EachNode,
+    env: buildKubeEnv,
+    command: (_config: CloudConfig, context: any) => {
+      const node = getClusterNodeName(context);
+      const volume = context.localAiVolume ?? localAiInstance(node);
+      const size = chosen(context).volumeGb;
+      return [
+        `volume=${quoteForShell(volume)}`,
+        `phase=$(kubectl -n ${LOCAL_AI_NAMESPACE} get pvc "$volume" -o jsonpath='{.status.phase}' 2>/dev/null)`,
+        `asked=$(kubectl -n ${LOCAL_AI_NAMESPACE} get pvc "$volume" -o jsonpath='{.spec.resources.requests.storage}' 2>/dev/null)`,
+        `if [ "$phase" = Bound ]; then echo "The models' volume, $volume, is made already, with $asked"; exit 0; fi`,
+        `class=$(kubectl get storageclass ${VOLUME_CLASS} -o jsonpath='{.parameters.topolvm\\.io/device-class}' 2>/dev/null)`,
+        `free=$([ -n "$class" ] && kubectl get node ${quoteForShell(node)} -o jsonpath="{.metadata.annotations.capacity\\.topolvm\\.io/$class}" 2>/dev/null)`,
+        `if [ -z "$free" ]; then`,
+        `  echo "Couldn't tell how much room ${node}'s disks have for ${VOLUME_CLASS}, so going ahead"`,
+        `elif [ "$free" -lt ${size * 1024 ** 3} ]; then`,
+        `  echo "${node} has $((free / 1073741824)) GiB free for ${VOLUME_CLASS}, and its models' volume needs ${size} GiB. Free some, or give the node another disk." >&2`,
+        "  exit 1",
+        "else",
+        `  echo "${node} has $((free / 1073741824)) GiB free for ${VOLUME_CLASS}, and its models' volume needs ${size} GiB"`,
+        "fi",
+        `[ -n "$phase" ] && [ "$asked" != ${size}Gi ] && echo "waiting|$volume|$asked"`,
+        "true",
+      ];
+    },
+    output: OutputType.Raw,
+    saveToContext: (output: CommandOutput) => ({
+      localAiWaitingVolume: readRecordsOfKind(output, "waiting")[0]?.[0],
+    }),
   },
 
   /**
@@ -468,6 +560,26 @@ export const LocalAiCommands: CommandSpec[] = [
       // Its pod has to let go of the card and the volume first
       `kubectl -n ${LOCAL_AI_NAMESPACE} wait --for=delete pod -l app=${LEGACY_APP} --timeout=300s 2>/dev/null || true`,
       `echo "Removed the old llama-swap; its volume, ${LEGACY_VOLUME}, stays with its node"`,
+    ],
+    output: OutputType.Raw,
+  },
+
+  /**
+   * Replace this node's volume where it was made the wrong size and
+   * never found room: it has nothing on it, and its size can't be
+   * changed while it waits. Its llama-swap goes with it, as it holds
+   * on to it.
+   */
+  {
+    name: "replace-waiting-local-ai-volume",
+    description: "Replace this node's models' volume, which was never made, at the size its card needs",
+    runOn: CommandTarget.ControlPlane,
+    scope: CommandScope.EachNode,
+    env: buildKubeEnv,
+    skipWhen: (_config: CloudConfig, context: any) => context.localAiWaitingVolume === undefined,
+    command: (_config: CloudConfig, context: any) => [
+      `kubectl -n ${LOCAL_AI_NAMESPACE} delete deployment ${localAiInstance(getClusterNodeName(context))} --ignore-not-found`,
+      `kubectl -n ${LOCAL_AI_NAMESPACE} delete pvc ${quoteForShell(context.localAiWaitingVolume)} --ignore-not-found --timeout=120s`,
     ],
     output: OutputType.Raw,
   },

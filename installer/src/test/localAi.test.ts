@@ -31,6 +31,7 @@ import {
   chooseLocalAiCard,
   localAiInstance,
   localAiModelIds,
+  routeLocalAiModels,
 } from "../cli/commands/LocalAi.ts";
 import { ADD_NODE_PIPELINE } from "../runners/addNode.ts";
 import { INSTALL_PIPELINE } from "../runners/install.ts";
@@ -156,7 +157,7 @@ describe("the local-ai bundle", () => {
       LocalAiCommands.filter((spec) => (spec.purpose ?? CommandPurpose.Apply) === CommandPurpose.Apply).map(
         (spec) => spec.name,
       ),
-      ["retire-legacy-local-ai", "label-local-ai-node", "apply-local-ai"],
+      ["retire-legacy-local-ai", "replace-waiting-local-ai-volume", "label-local-ai-node", "apply-local-ai"],
     );
   });
 
@@ -164,7 +165,9 @@ describe("the local-ai bundle", () => {
     for (const name of [
       "require-local-ai-gpu",
       "survey-local-ai",
+      "require-local-ai-room",
       "retire-legacy-local-ai",
+      "replace-waiting-local-ai-volume",
       "label-local-ai-node",
       "apply-local-ai",
       "wait-for-local-ai",
@@ -406,7 +409,12 @@ describe("its checks", () => {
     const saved = command("survey-local-ai").saveToContext({ stdout: run.stdout }, onNode());
 
     assert.equal(run.status, 0, run.stderr);
-    assert.deepEqual(saved, { localAiPeers: [], localAiLegacy: false, localAiVolume: "models-gpu-1" });
+    assert.deepEqual(saved, {
+      localAiPeers: [],
+      localAiCreated: undefined,
+      localAiLegacy: false,
+      localAiVolume: "models-gpu-1",
+    });
   });
 
   it("moves the old llama-swap over on its own node, keeping its volume", () => {
@@ -457,13 +465,16 @@ describe("its checks", () => {
     const run = runAgainst("survey-local-ai", [
       '  *"get deployment"*) exit 1 ;;',
       '  *"get pvc"*) exit 1 ;;',
-      `  *"get service"*) printf 'peer|gpu-2|models-gpu-2|gemma,gemma-old\\npeer|gpu-1|models-gpu-1|stale\\n' ;;`,
+      `  *"get service"*) printf 'peer|gpu-2|models-gpu-2|gemma,gemma-old|2026-12-02T00:00:00Z\\npeer|gpu-1|models-gpu-1|stale|2026-12-03T00:00:00Z\\n' ;;`,
     ]);
     const saved = command("survey-local-ai").saveToContext({ stdout: run.stdout }, onNode());
 
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.calls, new RegExp(`get service -l ${LOCAL_AI_NODE_LABEL.replace(/\./g, "\\.")}`));
-    assert.deepEqual(saved.localAiPeers, [{ node: "gpu-2", service: "models-gpu-2", models: ["gemma", "gemma-old"] }]);
+    assert.deepEqual(saved.localAiPeers, [
+      { node: "gpu-2", service: "models-gpu-2", models: ["gemma", "gemma-old"], created: "2026-12-02T00:00:00Z" },
+    ]);
+    assert.equal(saved.localAiCreated, "2026-12-03T00:00:00Z");
 
     const documents = applied("nvidia-16gb", saved);
     const routerConfig = parse(
@@ -477,6 +488,123 @@ describe("its checks", () => {
     assert.ok(!routerConfig.peers["gpu-1"].models.includes("stale"));
     // Nothing for the other node is applied, only the router's list
     assert.ok(!documents.some((each) => each.metadata?.name === "models-gpu-2"));
+  });
+
+  it("routes a model on several nodes to the one that's had a llama-swap longest, by its own name", () => {
+    const routed = routeLocalAiModels([
+      { node: "gpu-new", service: "models-gpu-new", models: ["chat-b", "embed", "rerank"] },
+      { node: "gpu-b", service: "models-gpu-b", models: ["chat-c", "embed"], created: "2026-12-03T00:00:00Z" },
+      { node: "gpu-a", service: "models-gpu-a", models: ["chat-a", "embed", "rerank"], created: "2026-12-01T00:00:00Z" },
+    ]);
+
+    assert.deepEqual(
+      routed.map((peer) => [peer.node, peer.models]),
+      [
+        ["gpu-a", ["chat-a", "embed", "rerank"]],
+        ["gpu-b", ["chat-c"]],
+        ["gpu-new", ["chat-b"]],
+      ],
+    );
+  });
+
+  it("leaves a node out of the router when every model it has is another's already", () => {
+    const routed = routeLocalAiModels([
+      { node: "gpu-a", service: "models-gpu-a", models: ["embed"], created: "2026-12-01T00:00:00Z" },
+      { node: "gpu-b", service: "models-gpu-b", models: ["embed"], created: "2026-12-02T00:00:00Z" },
+    ]);
+
+    assert.deepEqual(routed.map((peer) => peer.node), ["gpu-a"]);
+  });
+
+  it("keeps the embedding and reranking models on the first node in the router's list, not on both", () => {
+    const amdIds = localAiModelIds(CONFIG, LOCAL_AI_CARDS.amd);
+    const documents = applied("nvidia-16gb", {
+      localAiPeers: [{ node: "gpu-0", service: "models-gpu-0", models: amdIds, created: "2026-12-01T00:00:00Z" }],
+    });
+    const routerConfig = parse(
+      documents.find((each) => each.kind === "ConfigMap" && each.metadata.name === "models").data["config.yaml"],
+    );
+    const service = documents.find((each) => each.kind === "Service" && each.metadata.name === "models-gpu-1");
+
+    assert.ok(routerConfig.peers["gpu-0"].models.includes("qwen3-embedding"));
+    assert.ok(!routerConfig.peers["gpu-1"].models.includes("qwen3-embedding"));
+    assert.ok(!routerConfig.peers["gpu-1"].models.includes("bge-reranker"));
+    // Its own record keeps everything, for when the first node goes
+    assert.match(service.metadata.annotations[LOCAL_AI_MODELS_ANNOTATION], /qwen3-embedding/);
+  });
+
+  it("sizes each card's volume for its model list", () => {
+    const size = (cardName: string) =>
+      applied(cardName).find((each) => each.kind === "PersistentVolumeClaim").spec.resources.requests.storage;
+
+    assert.equal(size("amd"), "250Gi");
+    assert.equal(size("nvidia-16gb"), "50Gi");
+    assert.equal(size("nvidia-8gb"), "25Gi");
+  });
+
+  it("goes ahead where the node has room for its volume", () => {
+    const run = runAgainst(
+      "require-local-ai-room",
+      [
+        '  *"get pvc"*) exit 1 ;;',
+        `  *"get storageclass"*) printf 'ssd' ;;`,
+        `  *"get node gpu-1"*) printf '241067622400' ;;`,
+      ],
+      onNode("nvidia-16gb"),
+    );
+
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /gpu-1 has 224 GiB free for cc-local-ssd-fast, and its models' volume needs 50 GiB/);
+    assert.match(run.calls, /capacity\\\.topolvm\\\.io\/ssd/);
+  });
+
+  it("stops before anything changes where the node hasn't room", () => {
+    const run = runAgainst(
+      "require-local-ai-room",
+      [
+        '  *"get pvc"*) exit 1 ;;',
+        `  *"get storageclass"*) printf 'ssd' ;;`,
+        `  *"get node gpu-1"*) printf '241067622400' ;;`,
+      ],
+      onNode("amd"),
+    );
+
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /224 GiB free .* needs 250 GiB/);
+  });
+
+  it("doesn't count room for a volume that's made already", () => {
+    const run = runAgainst("require-local-ai-room", [
+      `  *"jsonpath={.status.phase}"*) printf 'Bound' ;;`,
+      `  *"get pvc"*) printf '250Gi' ;;`,
+    ]);
+
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /made already, with 250Gi/);
+    assert.doesNotMatch(run.calls, /get node/);
+  });
+
+  it("replaces a volume still waiting at a size the card doesn't ask for", () => {
+    const answers = [
+      `  *"jsonpath={.status.phase}"*) printf 'Pending' ;;`,
+      `  *"get pvc"*) printf '250Gi' ;;`,
+      `  *"get storageclass"*) printf 'ssd' ;;`,
+      `  *"get node gpu-1"*) printf '241067622400' ;;`,
+    ];
+    const run = runAgainst("require-local-ai-room", answers, onNode("nvidia-16gb"));
+    const saved = command("require-local-ai-room").saveToContext({ stdout: run.stdout });
+
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(saved.localAiWaitingVolume, "models-gpu-1");
+    assert.equal(command("replace-waiting-local-ai-volume").skipWhen(CONFIG, saved), false);
+    assert.equal(command("replace-waiting-local-ai-volume").skipWhen(CONFIG, {}), true);
+
+    const replaced = runAgainst("replace-waiting-local-ai-volume", [], { ...onNode("nvidia-16gb"), ...saved });
+    assert.match(replaced.calls, /delete deployment models-gpu-1/);
+    assert.match(replaced.calls, /delete pvc models-gpu-1/);
+
+    const same = runAgainst("require-local-ai-room", answers, onNode("amd"));
+    assert.notEqual(same.status, 0, "250 GiB doesn't fit either");
   });
 
   it("names each node's llama-swap after it, short enough to be a Service's name", () => {

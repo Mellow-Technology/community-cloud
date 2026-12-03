@@ -7,8 +7,10 @@
 # more than one node: that's "models", and the node it's on keeps
 # using it rather than fetching everything again.
 #
-# Sized for a handful of quantised models. A 120B MoE at 4 bits is
-# about 65 GB on its own, so grow it before adding more of those.
+# Sized for the card's model list (LocalAi.ts, volumeGb): 250 GiB for
+# the AMD list, where a 120B MoE at 4 bits is about 65 GB on its own,
+# and much less for the NVIDIA ones. Grow it before adding more models;
+# it can grow but never shrink.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -21,6 +23,6 @@ spec:
   - ReadWriteOnce
   resources:
     requests:
-      storage: 250Gi
+      storage: {{ .Values.localAi.volumeSize }}
   storageClassName: cc-local-ssd-fast
   volumeMode: Filesystem

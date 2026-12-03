@@ -1379,10 +1379,12 @@ applications connect to one address however many nodes there are. Each
 run writes its list of nodes afresh, from every node's Service, each
 with the model IDs and aliases on that node. So:
 
-- A model on only one node is asked for by its own name, as with one
-  node. One on two or more nodes, as when two have the same card, has
-  to be asked for as `<node>/<model>`. `GET /v1/models` lists
-  everything as `<node>/<model>`.
+- A model is asked for by its own name, as with one node, and
+  `GET /v1/models` lists everything as `<node>/<model>`. llama-swap
+  only routes a plain name to one node, so a model on several, like
+  the embedding and reranking models every card's list has, is routed
+  to the node that's had a llama-swap longest. Its plain name keeps
+  working as nodes are added; the other nodes' copies go unused.
 - A model added to a node's list is reachable through the router once
   the bundle has run against that node again.
 - A node that's down answers 502 for its own models; the others carry
@@ -1396,7 +1398,12 @@ starts for the ones it preloads, so the bundle doesn't wait for any.
 Running it again is how a change to any of them reaches the cluster. A
 change to a node's model list is picked up without a restart; anything
 else in its Deployment restarts the pod. A node's volume is node-local,
-so its llama-swap stays on that node.
+so its llama-swap stays on that node. It's sized for the card's list:
+250 GiB for the AMD one, 50 GiB for 16 GB NVIDIA cards and 25 GiB for
+8 GB ones. The bundle checks the node's disks have that much free
+before applying anything, rather than leaving a claim that never
+binds. A volume made before at a size the card doesn't ask for, and
+still waiting for room, holds nothing, so the bundle replaces it.
 
 Before each node had its own, there was one llama-swap, `models`, with
 its weights on the volume `models`. Running the bundle against the node
