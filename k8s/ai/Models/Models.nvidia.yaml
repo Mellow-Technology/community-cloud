@@ -54,11 +54,11 @@ spec:
             claimName: models
       containers:
         - name: llama-swap
-          # llama-swap v278 with llama.cpp build b12855, for CUDA 12: the
+          # llama-swap v279 with llama.cpp build b12973, for CUDA 12: the
           # same release as Models.yaml's Vulkan image. CUDA 12 rather
           # than 13 for the older drivers it still runs on. Tag and
           # digest, so the image can't change under the tag.
-          image: ghcr.io/mostlygeek/llama-swap:v278-cuda-b12855@sha256:e1a441d69bde1208790ed2b068d9ee4aeca5c2e0e13de3cf74a2db1aeccafdb1
+          image: ghcr.io/mostlygeek/llama-swap:v279-cuda-b12973@sha256:bd0c8986639d588dd3437d94bc5f371dc57e569177542440e3088cfa40247369
           # The ConfigMap's directory rather than a subPath of it, so an
           # edit reaches the file, and -watch-config reloads it without
           # a restart
