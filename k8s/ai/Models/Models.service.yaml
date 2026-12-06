@@ -1,7 +1,7 @@
-# How the models are reached, whichever card serves them: the Service
-# in front of llama-swap, and the "models" ServiceOffering applications
-# connect through. Shared by Models.yaml (AMD) and Models.nvidia.yaml
-# (NVIDIA), whose Deployments are both called "models".
+# How the models are reached, however many nodes serve them: the
+# Service in front of the router (Models.router.yaml), which sends each
+# request on to the node with the model, and the "models"
+# ServiceOffering applications connect through.
 apiVersion: v1
 kind: Service
 metadata:
@@ -14,7 +14,7 @@ spec:
       protocol: TCP
       targetPort: http
   selector:
-    app: models
+    app: models-router
   type: ClusterIP
 ---
 # How applications find it: pick "Local models" when connecting, and
@@ -36,10 +36,11 @@ metadata:
 spec:
   title: Local models
   description: >-
-    Language models on the cluster's GPU, behind one OpenAI-compatible
+    Language models on the cluster's GPUs, behind one OpenAI-compatible
     API: chat, coding, vision, embeddings and reranking. GET /models
-    lists them; the first request for one that isn't loaded waits while
-    it loads.
+    lists them, as <node>/<model>; a model on only one node can be asked
+    for by its own name. The first request for one that isn't loaded
+    waits while it loads.
   protocol: http
   service:
     name: models

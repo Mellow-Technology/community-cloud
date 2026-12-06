@@ -1,0 +1,105 @@
+# The one address for every node's models: a llama-swap that runs no
+# models of its own, and sends each request on to the node whose
+# llama-swap has the model asked for (llama-swap's "peers"). It's what
+# the "models" Service and ServiceOffering in Models.service.yaml are in
+# front of, so applications connect to one place however many nodes
+# have cards.
+#
+# Each node is a peer named after it. A model on one node is asked for
+# by its own ID, as before; one on two or more has to be asked for as
+# "<node>/<model>", and GET /v1/models lists everything that way.
+# Requests go to the node as they came, with the model's own ID.
+#
+# The peers are written by the local-ai bundle from every node's
+# Service (Models.node.yaml), each with the model IDs and aliases its
+# list has. So a model added to a node's list is reachable here once
+# the bundle has been run against that node again, which writes this
+# too; llama-swap reloads it without a restart. A node that's down
+# answers 502 for its own models, and the others carry on.
+#
+# A node sends no response headers until it has something to send:
+# for a request that isn't streamed, that's the whole answer, and for
+# a model that isn't loaded, not before it is. The router waits 60
+# seconds for them unless told otherwise, then answers 502 while the
+# node carries on. So it waits as long as a node waits for a model to
+# start (healthCheckTimeout in the model lists), an hour.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: models
+  namespace: cc-ai
+data:
+  config.yaml: |
+    logToStdout: proxy
+    models: {}
+    peers:
+{{ range .Values.localAi.peers }}
+      {{ .node }}:
+        proxy: {{ .url }}
+        models: {{ .models }}
+        timeouts:
+          responseHeader: 3600
+{{ end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: models
+  namespace: cc-ai
+  labels:
+    app: models-router
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: models-router
+  template:
+    metadata:
+      labels:
+        app: models-router
+    spec:
+      # The node whose llama-swap was made first (LocalAi.ts,
+      # localAiRouterNode): every request crosses the network from here
+      # to a node, so it's kept on one known to be there and serving
+      # rather than wherever the scheduler puts it
+      nodeSelector:
+        kubernetes.io/hostname: {{ .Values.localAi.routerNode | quote }}
+      volumes:
+        - name: config
+          configMap:
+            name: models
+      containers:
+        - name: llama-swap
+          # The same llama-swap release as the nodes', in its CPU build
+          # and as a user rather than root: it needs no card, and runs
+          # nothing but itself. Tag and digest, so the image can't
+          # change under the tag.
+          image: ghcr.io/mostlygeek/llama-swap:v278-cpu-b12855-non-root@sha256:e9e6c6d9c6e5fa7f76690657b42a4f9e6e92a7b6b379a2660cc74172bef38384
+          # The ConfigMap's directory rather than a subPath of it, so a
+          # node added to it reaches the file, and -watch-config reloads
+          # it without a restart
+          args: ["-config", "/config/config.yaml", "-watch-config", "-listen", ":8080"]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            limits:
+              cpu: "1"
+              memory: 256Mi
+            requests:
+              cpu: 50m
+              memory: 64Mi
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true

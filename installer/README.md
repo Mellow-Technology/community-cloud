@@ -1337,11 +1337,12 @@ None of this has run on AMD hardware yet.
 
 #### Local models
 
-The `local-ai` bundle serves language models from a node's GPU:
-llama-swap in front of llama.cpp's servers, in `cc-ai`, as one
-OpenAI-compatible endpoint that `cc-office`'s applications find as the
-`models` ServiceOffering. What it runs is `k8s/ai/Models/`. Run it
-against the node with the card:
+The `local-ai` bundle serves language models from the cluster's GPUs:
+llama-swap in front of llama.cpp's servers on each node with a card,
+and one more llama-swap, the router, in front of those, in `cc-ai`, as
+one OpenAI-compatible endpoint that `cc-office`'s applications find as
+the `models` ServiceOffering. What it runs is `k8s/ai/Models/`. Run it
+against each node with a card:
 
 ```sh
 community-cloud run-bundle local-ai <gpu-node> cc.config.json
@@ -1364,20 +1365,58 @@ files, not measured: none of them has run on a card yet.
 
 It's no part of an install. It needs the card offered to pods, by the
 `amd` or the `nvidia` bundle, and Cirrus for the ServiceOffering, and
-checks for both before applying anything. It labels the node
-`ai.community-cloud.technology/local-ai`, which the Deployment selects
-on, and takes the label off any other. Then it applies the namespace,
-the volume the weights are kept on, the model list, llama-swap and its
-Service, waits for llama-swap to be running and asks it which models it
-has. A model is fetched the first time it's asked for, or as llama-swap
+checks for both before applying anything. Each node gets its own
+`models-<node>`: a llama-swap pinned to it, its model list, a volume
+on that node for the weights, and a Service. Running the bundle against
+one node leaves every other node's alone. It labels the node
+`ai.community-cloud.technology/local-ai`, to show which nodes serve
+models.
+
+The router, `models`, runs no models. It runs on the node whose
+llama-swap was made first, and stays there as nodes are added: every
+request crosses the network from it to a node, so it's kept on one
+known to be serving rather than wherever the scheduler puts it. It
+sends each request on to the node whose llama-swap has the model
+(llama-swap's peers), and the
+`models` Service and ServiceOffering are in front of it, so
+applications connect to one address however many nodes there are. Each
+run writes its list of nodes afresh, from every node's Service, each
+with the model IDs and aliases on that node. So:
+
+- A model is asked for by its own name, as with one node, and
+  `GET /v1/models` lists everything as `<node>/<model>`. llama-swap
+  only routes a plain name to one node, so a model on several, like
+  the embedding and reranking models every card's list has, is routed
+  to the node that's had a llama-swap longest. Its plain name keeps
+  working as nodes are added; the other nodes' copies go unused.
+- A model added to a node's list is reachable through the router once
+  the bundle has run against that node again.
+- A node that's down answers 502 for its own models; the others carry
+  on.
+
+The bundle then waits for the node's llama-swap and the router to be
+running, and asks the router which of the node's models it has. A
+model is fetched the first time it's asked for, or as llama-swap
 starts for the ones it preloads, so the bundle doesn't wait for any.
 
 Running it again is how a change to any of them reaches the cluster. A
-change to the model list is picked up without a restart; anything else
-in the Deployment restarts the pod. The volume is node-local and stays
-on the node it was first made on, so moving the models to another node
-means deleting it, and the weights, first; the bundle says how. Most
-clusters don't have it, so a check-up of everything leaves it out:
+change to a node's model list is picked up without a restart; anything
+else in its Deployment restarts the pod. A node's volume is node-local,
+so its llama-swap stays on that node. It's sized for the card's list:
+250 GiB for the AMD one, 50 GiB for 16 GB NVIDIA cards and 25 GiB for
+8 GB ones. The bundle checks the node's disks have that much free
+before applying anything, rather than leaving a claim that never
+binds. A volume made before at a size the card doesn't ask for, and
+still waiting for room, holds nothing, so the bundle replaces it.
+
+Before each node had its own, there was one llama-swap, `models`, with
+its weights on the volume `models`. Running the bundle against the node
+it's on moves it over: the old Deployment is removed, and the node's
+own llama-swap keeps that volume, so nothing is fetched again. Run
+against another node first, the bundle stops and says which node to
+run it against.
+
+Most clusters don't have it, so a check-up of everything leaves it out:
 `community-cloud doctor cc.config.json --bundle local-ai -n <gpu-node>`
 asks about it.
 
