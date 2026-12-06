@@ -1353,7 +1353,7 @@ models for it:
 
 | The node's GPU | Runs | Model list |
 |---|---|---|
-| AMD Ryzen AI Max, or an AMD GPU with 64 GB or more to use | llama.cpp for Vulkan (`Models.yaml`) | `Models.config.yaml`: Qwen3.8 Flash-Next by default, gpt-oss 120B and others |
+| AMD Ryzen AI Max, or an AMD GPU with 64 GB or more to use | llama.cpp for Vulkan (`Models.yaml`) | `Models.config.yaml`: Qwen4 35B-A3B by default (also answering to `qwen3.8-flash` and `qwen3.6`), gpt-oss 120B and others |
 | NVIDIA, 16 GB or more | llama.cpp for CUDA (`Models.nvidia.yaml`) | `Models.config.nvidia-16gb.yaml`: Qwen3.8 27B at 3 bits by default, or gpt-oss 20B, taking turns |
 | NVIDIA, 8 GB, or anything from 7.5 GB to under 15 | llama.cpp for CUDA (`Models.nvidia.yaml`) | `Models.config.nvidia-8gb.yaml`: Qwen3.5 9B |
 

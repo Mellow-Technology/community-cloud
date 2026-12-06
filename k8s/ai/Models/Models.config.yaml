@@ -13,10 +13,10 @@
 # says what it takes from the "gpu" pool, in MiB, and any set that fits
 # the pool may be loaded at once. Asking for one that doesn't fit stops
 # whichever loaded ones cost least to bring back (evict_cost). As set
-# out here, the small models and qwen3.8-flash stay loaded, about
-# 60 GB, with room beside them for inkling-2-mini or gemma-4;
-# gpt-oss-120b needs most of the card, so asking for it stops
-# qwen3.8-flash and the others until they're asked for again.
+# out here, the small models and qwen4 stay loaded, about 52 GB,
+# with room beside them for inkling-2-mini or gemma-4; gpt-oss-120b
+# needs most of the card, so asking for it stops qwen4 and the others
+# until they're asked for again.
 #
 # The flags and figures are from community measurements on gfx1151 in
 # 2026: none of it has run on cleverswing yet.
@@ -48,44 +48,48 @@ data:
         -ngl 999 -fa on --load-mode none --cache-ram 0 --jinja
 
     models:
-      "qwen3.8-flash":
-        name: Qwen3.8 Flash-Next
+      "qwen4":
+        name: Qwen4 35B-A3B
         description: >-
           The default, for chat, coding and tool use, and it reads
-          images. A mixture of experts with 6B active, so quick for
+          images. A mixture of experts with 3B active, so quick for
           its size. The first request after it starts waits while it
           loads.
-        # Clients set up for the model it replaced still find it
+        # Clients set up for the models it replaced still find it
         aliases:
+          - qwen3.8-flash
           - qwen3.6
-        # 177B in all: 125B of transformer, a 51B n-gram table and 4B
-        # for multi-token prediction. ISTA-DASLab's 3-bit GSQ-RCO
-        # build, which scores about as well as BF16, splits it in two:
-        # the transformer (47 GB) goes on the GPU, and the n-gram
-        # table (28.8 GB) stays on disk, read a few rows a token as
-        # they're needed (-lm mmap -lzm on, after the macro's load
-        # mode none). So the table lives in the page cache, not the
-        # GPU, and what isn't cached is read from the NVMe.
+        # 35B of transformer, a 20B n-gram table and a layer for
+        # multi-token prediction. Unsloth's 8-bit build splits it in
+        # two: the transformer (40.5 GB) goes on the GPU, and the
+        # n-gram table (21.8 GB, per_layer_token_embd) stays on disk,
+        # read a few rows a token as they're needed (-lm mmap -lzm on,
+        # after the macro's load mode none). So the table lives in the
+        # page cache, not the GPU, and what isn't cached is read from
+        # the NVMe.
+        #
+        # Multi-token prediction (--spec-type draft-mtp) is left off
+        # until it's been measured here.
         #
         # Four conversations at once with 32K each. -hf fetches the
         # second shard and the image projector beside it.
         cmd: |
           ${server}
           -lm mmap -lzm on
-          -hf ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF:IQ3_XXS
+          -hf unsloth/Qwen4-35B-A3B-GGUF:UD-Q8_K_XL
           --ctx-size 131072 --parallel 4
-        # 47 GB of weights and the 0.9 GB projector; attention on
-        # only one layer in four keeps the cache small, though it
-        # isn't measured yet, so this is generous
+        # 40.5 GB of weights and the 0.9 GB projector; its linear and
+        # sparse attention keep the cache small, though it isn't
+        # measured yet, so this is generous
         capacities:
-          gpu: 56000
+          gpu: 48000
         evict_cost: 50
 
       "gpt-oss-120b":
         name: gpt-oss 120B
         description: >-
           The most capable here, for harder reasoning and coding, with
-          tool calls. Loading it stops qwen3.8-flash for a while, and the
+          tool calls. Loading it stops qwen4 for a while, and the
           first request waits a minute or more while it loads.
         cmd: |
           ${server}
@@ -100,7 +104,7 @@ data:
         name: Inkling 2 Mini
         description: >-
           Coding and agent work with tools, and it reads images. On
-          trial beside qwen3.8-flash, to see which should be the default.
+          trial beside qwen4, to see which should be the default.
         # A looped mixture of experts: 26.4B in all, 3.4B active, with
         # its middle layers run three times, so about 5.4B read per
         # token. Not measured on
@@ -175,4 +179,4 @@ data:
         preload:
           - qwen3-embedding
           - bge-reranker
-          - qwen3.8-flash
+          - qwen4
