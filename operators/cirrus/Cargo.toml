@@ -4,7 +4,7 @@ version = "0.15.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Runs web applications on Community Cloud: their workloads, what they depend on, and their rollouts"
-license = "LGPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 publish = false
 default-run = "cirrus"
 

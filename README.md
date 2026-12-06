@@ -107,9 +107,9 @@ community-cloud/
 │   ├── storage/        # TopoLVM, SeaweedFS, StorageClasses
 │   └── values.example.yaml
 ├── operators/          # Community Cloud's own operators
-│   └── cirrus/         # Cirrus (Rust): runs WebApplications, rolls out GitLab pipelines, publishes DNS
+│   └── cirrus/         # Cirrus (Rust, AGPL): runs WebApplications, rolls out GitLab pipelines, publishes DNS
 ├── ui/                 # Community Cloud's own interfaces
-│   └── meteorologist/  # Meteorologist (Next.js): applications and namespaces, as whoever signed in
+│   └── meteorologist/  # Meteorologist (Next.js, AGPL): applications and namespaces, as whoever signed in
 ├── headlamp/           # Community Cloud's Headlamp plugins (LGPL)
 │   └── plugins/        # cc-cumulus-theme, cc-storage-explorer
 ├── scripts/release/    # Tagging releases of the installer, Cirrus and Meteorologist
@@ -127,7 +127,7 @@ community-cloud/
 | `cc.config.json` | The cluster's configuration — nodes, networking, storage, packages, registries. Gitignored, since it holds secrets. See the [installer README](./installer/README.md#configuration) |
 | `Vagrantfile` | Local dev environment — 3 Ubuntu 24.04 VMs with 3x 25GB disks each |
 | `.gitignore` | Ignored files — `*.config.json` among them |
-| `LICENSE.md` | License information. MIT, except `installer/` and `headlamp/`, which are LGPL-3.0-or-later |
+| `LICENSE.md` | License information. MIT, except `installer/` and `headlamp/`, which are LGPL-3.0-or-later, and `ui/meteorologist/` and `operators/cirrus/`, which are AGPL-3.0-or-later |
 | `headlamp/plugins/` | Community Cloud's own Headlamp plugins |
 | `docs/index.md` | Documentation index |
 
