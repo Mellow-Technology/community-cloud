@@ -3,23 +3,32 @@
 ## License
 
 Community Cloud is licensed under the [MIT License](https://opensource.org/licenses/MIT),
-with two exceptions.
+with these exceptions.
 
 ### The installer and the Headlamp plugins are LGPL
 
 Everything under [`installer/`](./installer) and everything under
 [`headlamp/`](./headlamp) is licensed under the **GNU Lesser General
 Public License, version 3 or later** (LGPL-3.0-or-later). Each carries
-its own copy of both licence texts:
+its own copy of both licence texts.
+
+`headlamp/LICENSE.md` also lists the third-party files under it that keep
+their own licences — two typefaces under the SIL Open Font License, and
+the scaffolding each plugin was generated from, which is Apache-2.0.
+
+### Meteorologist and Cirrus are AGPL
+
+Everything under [`ui/meteorologist/`](./ui/meteorologist) and everything
+under [`operators/cirrus/`](./operators/cirrus) is licensed under the
+**GNU Affero General Public License, version 3 or later**
+(AGPL-3.0-or-later). Each carries its own copy of the licence text.
 
 | Directory | Licence |
 |---|---|
 | [`installer/`](./installer) | [`installer/LICENSE.md`](./installer/LICENSE.md) |
 | [`headlamp/`](./headlamp) | [`headlamp/LICENSE.md`](./headlamp/LICENSE.md) |
-
-`headlamp/LICENSE.md` also lists the third-party files under it that keep
-their own licences — two typefaces under the SIL Open Font License, and
-the scaffolding each plugin was generated from, which is Apache-2.0.
+| [`ui/meteorologist/`](./ui/meteorologist) | [`ui/meteorologist/LICENSE.md`](./ui/meteorologist/LICENSE.md) |
+| [`operators/cirrus/`](./operators/cirrus) | [`operators/cirrus/LICENSE.md`](./operators/cirrus/LICENSE.md) |
 
 Everything else in this repository — the Kubernetes manifests under
 `k8s/`, the documentation, and the rest — is MIT, as below.

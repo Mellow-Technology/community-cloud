@@ -3,7 +3,7 @@
   "version": "0.24.0",
   "private": true,
   "description": "Community Cloud's web interface",
-  "license": "LGPL-3.0-or-later",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "dev": "next dev --port 3000",

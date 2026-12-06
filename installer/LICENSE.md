@@ -36,10 +36,11 @@ texts are here, under the names the FSF asks for:
 This applies to `installer/` only. The Headlamp plugins under
 `headlamp/` are separately LGPL-3.0-or-later on the same terms, and carry
 their own copies of these texts: see
-[`../headlamp/LICENSE.md`](../headlamp/LICENSE.md). The rest of the
-repository — the Kubernetes manifests under `k8s/`, the documentation,
-everything else — stays under the MIT License in
-[`../LICENSE.md`](../LICENSE.md).
+[`../headlamp/LICENSE.md`](../headlamp/LICENSE.md). Meteorologist and
+Cirrus, under `ui/meteorologist/` and `operators/cirrus/`, are
+AGPL-3.0-or-later. The rest of the repository — the Kubernetes
+manifests under `k8s/`, the documentation, everything else — stays
+under the MIT License in [`../LICENSE.md`](../LICENSE.md).
 
 ## Why not Affero
 
