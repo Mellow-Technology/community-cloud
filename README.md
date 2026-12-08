@@ -110,10 +110,12 @@ community-cloud/
 │   └── cirrus/         # Cirrus (Rust, AGPL): runs WebApplications, rolls out GitLab pipelines, publishes DNS
 ├── ui/                 # Community Cloud's own interfaces
 │   └── meteorologist/  # Meteorologist (Next.js, AGPL): applications and namespaces, as whoever signed in
+├── images/             # Images built here for others' software
+│   └── llama-swap-gufo/ # llama-swap for Vulkan with Gufo beside llama.cpp, for Strix Halo (CC-102)
 ├── headlamp/           # Community Cloud's Headlamp plugins (LGPL)
 │   └── plugins/        # cc-cumulus-theme, cc-storage-explorer
 ├── scripts/release/    # Tagging releases of the installer, Cirrus and Meteorologist
-├── .github/workflows/  # Builds and images for the installer, Cirrus and Meteorologist
+├── .github/workflows/  # Builds and images for the installer, Cirrus, Meteorologist and llama-swap-gufo
 ├── docs/               # Documentation
 ├── Vagrantfile
 ├── LICENSE.md
