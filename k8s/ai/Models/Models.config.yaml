@@ -68,8 +68,15 @@ data:
         # page cache, not the GPU, and what isn't cached is read from
         # the NVMe.
         #
-        # Multi-token prediction (--spec-type draft-mtp) is left off
-        # until it's been measured here.
+        # Multi-token prediction (--spec-type draft-mtp): the model's
+        # own prediction layer (blk.40.nextn, in the first shard)
+        # drafts tokens ahead and the model checks them, so answers
+        # are the model's own, only quicker. Gufo's engine measured it on
+        # Strix Halo at a little over plain speed for a short prompt,
+        # and over three times with 8K or more of context; llama.cpp on
+        # Vulkan isn't measured yet. The repository's separate MTP/
+        # file isn't fetched: -hf only looks beside the model, and the
+        # layer is already in it.
         #
         # Four conversations at once with 32K each. -hf fetches the
         # second shard and the image projector beside it.
@@ -78,9 +85,11 @@ data:
           -lm mmap -lzm on
           -hf unsloth/Qwen4-35B-A3B-GGUF:UD-Q8_K_XL
           --ctx-size 131072 --parallel 4
+          --spec-type draft-mtp
         # 40.5 GB of weights and the 0.9 GB projector; its linear and
-        # sparse attention keep the cache small, though it isn't
-        # measured yet, so this is generous
+        # sparse attention keep the cache small, and drafting adds a
+        # little to it, though none of it is measured yet, so this is
+        # generous
         capacities:
           gpu: 48000
         evict_cost: 50
