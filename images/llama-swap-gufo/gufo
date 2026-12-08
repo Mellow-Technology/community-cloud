@@ -1,0 +1,23 @@
+#!/bin/sh
+# Gufo, run with what its own image would have given it.
+#
+# Its environment is kept to its own process rather than set for the
+# whole container, so llama-server and llama-swap don't pick up Gufo's
+# locales and certificates.
+#
+# Gufo asks for no limit on locked memory: with one, GPU work can stall
+# for seconds while the kernel moves pages (Gufo's install guide). A
+# container's limit is the runtime's, 8 MiB under K3s, and lifting it
+# takes CAP_SYS_RESOURCE, which Models.yaml gives this container. Without
+# it Gufo still runs, and says why it may stall.
+set -eu
+
+set -a
+. /opt/gufo/gufo.env
+set +a
+
+if ! ulimit -l unlimited 2>/dev/null; then
+  echo "gufo: locked memory stays limited to $(ulimit -l) KiB, so GPU work may stall; give the container CAP_SYS_RESOURCE" >&2
+fi
+
+exec "$(cat /opt/gufo/gufo.path)" "$@"
