@@ -431,10 +431,12 @@ describe("the models manifests", async () => {
     );
   });
 
+  // llama-swap's own image, or ours with Gufo beside llama.cpp
+  // (images/llama-swap-gufo), tagged by what it's built from
   it("run an image pinned exactly", () => {
     assert.match(
       pod.containers[0].image,
-      /^ghcr\.io\/mostlygeek\/llama-swap:v\d+-vulkan-b\d+@sha256:[0-9a-f]{64}$/,
+      /^ghcr\.io\/(mostlygeek\/llama-swap|mellow-technology\/llama-swap-gufo):v\d+-vulkan-b\d+(-gufo[\d.]+)?@sha256:[0-9a-f]{64}$/,
     );
   });
 
