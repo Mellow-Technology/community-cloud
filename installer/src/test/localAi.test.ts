@@ -330,7 +330,7 @@ describe("what it applies", () => {
       });
 
       it("pins its image by tag and digest", () => {
-        assert.match(deployment.spec.template.spec.containers[0].image, /:v\d+-[a-z0-9]+-b\d+@sha256:[0-9a-f]{64}$/);
+        assert.match(deployment.spec.template.spec.containers[0].image, /:v\d+-[a-z0-9]+-b\d+(-gufo[\d.]+)?@sha256:[0-9a-f]{64}$/);
       });
 
       it("has a model list llama-swap can read, whose models fit the pool and are all preloaded or known", () => {
@@ -339,7 +339,7 @@ describe("what it applies", () => {
 
         for (const [id, model] of Object.entries<any>(swap.models)) {
           assert.ok(model.capacities.gpu <= pool, `${id} takes more than the pool`);
-          assert.match(model.cmd, /\$\{(server|cpu)\}/, id);
+          assert.match(model.cmd, /\$\{(server|cpu|gufo)\}/, id);
         }
         for (const id of swap.hooks.on_startup.preload) {
           assert.ok(id in swap.models, `${id} is preloaded but not listed`);

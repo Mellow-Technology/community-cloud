@@ -47,6 +47,15 @@ data:
         llama-server --host 127.0.0.1 --port ${PORT}
         -ngl 999 -fa on --load-mode none --cache-ram 0 --jinja
 
+      # Gufo's server (see Models.yaml), for the models it runs faster.
+      # Its prompt cache is Gufo's own, not the llama.cpp one turned
+      # off above, and it's the point of Gufo for coding agents, so it
+      # stays on, in 4 GiB: by default it takes half the node's free
+      # RAM, and the pod's limit is 24G.
+      "gufo": >-
+        gufo serve --host 127.0.0.1 --port ${PORT} llm
+        --cache-ram-bytes 4294967296
+
     models:
       "qwen4":
         name: Qwen4 35B-A3B
@@ -93,6 +102,36 @@ data:
         capacities:
           gpu: 48000
         evict_cost: 50
+
+      "qwen4-gufo":
+        name: Qwen4 35B-A3B (Gufo)
+        description: >-
+          qwen4 on Gufo, on trial to see whether it should serve
+          qwen4: the same model in 4-bit, reported to write about
+          twice as fast. Loading it stops qwen4, and the other way
+          round.
+        # Gufo runs Qwen4 only in 4-bit so far (unsloth's UD-Q4_K_XL,
+        # 37.1 GB with the image projector), installed into
+        # GUFO_MODELS_DIR on first use; install runs before each
+        # start, and resumes a download that was cut off. Gufo reports
+        # 58 tok/s plain and 82 with the model's own MTP head on Strix
+        # Halo, against about 30 from llama.cpp here at 8-bit. Four
+        # conversations at once with 32K each, as qwen4. Folded (>-)
+        # to one line: the newlines of a | block would reach sh and
+        # end the command.
+        cmd: >-
+          sh -c 'gufo model install qwen4-35b-a3b-q4 &&
+          exec ${gufo}
+          --model qwen4-35b-a3b-q4 --speculative mtp
+          --sessions 4 --context 32768
+          --served-model-name qwen4-gufo'
+        checkEndpoint: /ready
+        # 37.1 GB of weights and a session cache that isn't measured
+        # yet. With qwen4 (48000) and the small models it's more than
+        # the pool, so the two swap rather than share.
+        capacities:
+          gpu: 44000
+        evict_cost: 40
 
       "gpt-oss-120b":
         name: gpt-oss 120B

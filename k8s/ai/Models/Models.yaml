@@ -18,6 +18,11 @@
 # this chip and needs nothing from ROCm: only the card's /dev/dri
 # render node, which the device plugin passes in with /dev/kfd.
 #
+# Gufo, an engine written for this chip alone, is in the image beside
+# llama.cpp (images/llama-swap-gufo): a model Gufo serves names it as
+# its command in Models.config.yaml, and every other model keeps
+# llama-server. Gufo uses ROCm, through /dev/kfd.
+#
 # vLLM isn't in this image. A model served by vLLM would need it in
 # this same container, since another container in the pod can't be
 # given the card too: see "AMD GPUs" in the installer's README.
@@ -61,16 +66,24 @@ spec:
             claimName: {{ .Values.localAi.volume }}
       containers:
         - name: llama-swap
-          # llama-swap v279 with llama.cpp build b12973, for Vulkan:
-          # b12969 is the first build that runs Qwen4. v278 was the
-          # first with the sysfs monitor, which reads the GPU's use,
-          # memory, temperature and power straight from the kernel, so
-          # the Performance page has them without rocm-smi in the
-          # image. Tag and digest, so the image can't change under the
-          # tag. It runs
-          # as root: the card's device nodes keep the host's render
-          # group, whose number differs from host to host.
-          image: ghcr.io/mostlygeek/llama-swap:v279-vulkan-b12973@sha256:5a85d2f7f81abc6b55c0228d87beac17b6a4fc97d0b41a7dc209b16c05661c88
+          # llama-swap v279 with llama.cpp build b12973, for Vulkan,
+          # and Gufo 0.40.0, built from images/llama-swap-gufo by its
+          # workflow. b12969 is the first llama.cpp build that runs
+          # Qwen4. v278 was the first llama-swap with the sysfs
+          # monitor, which reads the GPU's use, memory, temperature and
+          # power straight from the kernel, so the Performance page has
+          # them without rocm-smi in the image. Tag and digest, so the
+          # image can't change under the tag. It runs as root: the
+          # card's device nodes keep the host's render group, whose
+          # number differs from host to host.
+          image: ghcr.io/mellow-technology/llama-swap-gufo:v279-vulkan-b12973-gufo0.40.0@sha256:54421c6cfc37bb7f3309bf05fc224692a6a1e91ae558d50c7cde9bc5caba961f
+          # Gufo asks for no limit on locked memory, or GPU work can
+          # stall while the kernel moves pages. The runtime's limit is
+          # 8 MiB, and lifting it takes this capability; the image's
+          # gufo wrapper lifts it for Gufo alone.
+          securityContext:
+            capabilities:
+              add: ["SYS_RESOURCE"]
           # The ConfigMap's directory rather than a subPath of it, so an
           # edit reaches the file, and -watch-config reloads it without
           # a restart. Models already running aren't stopped by a reload
@@ -86,6 +99,9 @@ spec:
               value: /models/llama.cpp
             - name: HF_HOME
               value: /models/huggingface
+            # And where Gufo keeps what it installs
+            - name: GUFO_MODELS_DIR
+              value: /models/gufo
             # For gated models only; nothing in Models.config.yaml needs it
             - name: HF_TOKEN
               valueFrom:
