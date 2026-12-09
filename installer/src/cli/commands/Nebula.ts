@@ -25,6 +25,21 @@
  * node on its mesh IPv4 address. So hosts are created asking for one,
  * and a host found without one, enrolled or not, is given one.
  *
+ * Every node is given the cluster's tag (NebulaNetwork.ts), whose
+ * settings keep the mesh off the cluster's own addresses: a new host
+ * is created with it, and one already registered without it is given
+ * it, keeping its other tags and settings.
+ *
+ * Nodes at the same site talk over their LAN rather than out and back
+ * through the internet. Each host is given `preferred_ranges`: the
+ * private networks the node itself is on (192.168.1.0/24, say), found
+ * on its own interfaces, so of the addresses a peer advertises Nebula
+ * picks the one on a LAN the two share. Nodes at other sites have no
+ * address in those ranges and are reached as before. Two sites that
+ * happen to use the same private range only cost a handshake that
+ * fails over to the next address: Nebula checks every peer's
+ * certificate, so it can't end up talking to the wrong machine.
+ *
  * Setting the network up in the first place is NebulaNetwork.ts, and
  * the network and role lookups from there are reused so both bundles
  * agree on what they're pointing at.
@@ -36,7 +51,7 @@
  *
  * Requires:
  * - an API key with the hosts:create, hosts:enroll, hosts:list,
- *   hosts:update, roles:list and networks:list scopes
+ *   hosts:update, roles:list, networks:list and tags:read scopes
  * - a Debian or Ubuntu node, since dnclient comes from an apt repository
  * - sudo
  */
@@ -44,12 +59,15 @@ import { CommandPurpose, CommandSpec, OutputType, WebCommandSpec } from "./Comma
 import CloudConfig from "../../util/CloudConfig.ts";
 import { APT_LOCK_TIMEOUT_SECONDS } from "./BasePackages.ts";
 import { getWaitSeconds, quoteForShell, waitUntil } from "../../util/shell.ts";
+import { asRegularExpressions, InterfaceKind } from "../../util/interfaces.ts";
+import { getClusterCidr, SERVICE_CIDR } from "../../util/clusterNetwork.ts";
 import {
   DEFINED_API_URL,
   usesNebula,
   DEFINED_API_ERRORS,
   buildApiHeaders,
   findNetworkCommand,
+  getClusterTag,
   getDefaultRoleName,
   getRoleID,
   listRolesCommand,
@@ -66,6 +84,9 @@ const SERVICE = "dnclient";
 
 // How long to wait for the mesh interface to come up after enrolling
 const READY_TIMEOUT_SECONDS = 60;
+
+// The most tags Defined Networking lets a host have
+const MAX_HOST_TAGS = 15;
 
 // How many hosts to ask for when looking for an existing registration.
 // This is the API's maximum, and a network with more hosts than this
@@ -84,6 +105,8 @@ const HOST_PAGE_SIZE = 500;
  * - staticAddresses: how other hosts reach this one, as host:port.
  *   Required for a lighthouse.
  * - isLighthouse / isRelay: a host can be one or the other, not both
+ * - preferredRanges: the LAN ranges to prefer peers' addresses in,
+ *   instead of the ones found on the node; [] for none
  */
 interface NodeNebulaConfig {
   role?: string;
@@ -91,6 +114,7 @@ interface NodeNebulaConfig {
   staticAddresses?: string[];
   isLighthouse?: boolean;
   isRelay?: boolean;
+  preferredRanges?: string[];
 }
 
 /**
@@ -200,6 +224,9 @@ const findHostCommand: WebCommandSpec = {
       nebulaHostID: existing.id,
       nebulaHostName: existing.name,
       nebulaIPAddresses: existing.ipAddresses,
+      // All of it, for giving it the cluster's tag: editing a host
+      // resets whatever the edit leaves out
+      nebulaHost: existing,
     };
   },
 };
@@ -245,6 +272,7 @@ const createHostCommand: WebCommandSpec = {
       name: getHostName(context),
       networkID: context.nebulaNetworkID,
       roleID,
+      tags: [getClusterTag(config)],
       ...(ipv4Cidr !== undefined ? { ipAddresses: [ipv4Cidr] } : {}),
       ...(listenPort !== undefined ? { listenPort } : {}),
       ...(staticAddresses !== undefined ? { staticAddresses } : {}),
@@ -295,6 +323,266 @@ const createEnrollmentCodeCommand: WebCommandSpec = {
 
   saveToContext: {
     nebulaEnrollmentCode: "parsed.data.code",
+  },
+};
+
+/**
+ * What a registered host's edit should send to give it the cluster's
+ * tag: everything it has now, since the API resets what an edit leaves
+ * out, with the tag added to its others. Nothing when it has the tag.
+ *
+ * @param host
+ * @param tag
+ * @returns
+ */
+export function buildTaggedHost(host: any, tag: string): Record<string, unknown> | undefined {
+  const tags: string[] = Array.isArray(host?.tags) ? host.tags : [];
+  if (tags.includes(tag)) {
+    return undefined;
+  }
+  if (tags.length >= MAX_HOST_TAGS) {
+    throw new Error(
+      `The host "${host.name}" already has ${tags.length} tags, the most Defined Networking allows, so it can't be given ${tag}. Remove one at https://admin.defined.net and run this again.`,
+    );
+  }
+
+  return {
+    name: host.name,
+    roleID: host.roleID ?? null,
+    staticAddresses: Array.isArray(host.staticAddresses) ? host.staticAddresses : [],
+    listenPort: typeof host.listenPort === "number" ? host.listenPort : 0,
+    tags: [...tags, tag],
+    configOverrides: Array.isArray(host.configOverrides) ? host.configOverrides : [],
+  };
+}
+
+/**
+ * Give a host registered without the cluster's tag the tag, so it gets
+ * the cluster's Nebula settings. Hosts created before the tag existed
+ * are the ones this finds. dnclient picks the change up with its next
+ * configuration.
+ */
+const tagHostCommand: WebCommandSpec = {
+  name: "tag-nebula-host",
+  description: "Give the host the cluster's tag",
+  url: (_config: CloudConfig, context: any) => `${DEFINED_API_URL}/v3/hosts/${context.nebulaHostID}`,
+  method: "PUT",
+  headers: buildApiHeaders,
+  explainStatus: DEFINED_API_ERRORS,
+
+  // Only a host that was found rather than just made: one made here
+  // was made with the tag
+  skipWhen: (config: CloudConfig, context: any) =>
+    context.nebulaHost === undefined || buildTaggedHost(context.nebulaHost, getClusterTag(config)) === undefined,
+
+  body: (config: CloudConfig, context: any) => buildTaggedHost(context.nebulaHost, getClusterTag(config)),
+
+  saveToContext: (output: any, _context: any, config: CloudConfig) => {
+    console.log(`Gave ${output.parsed?.data?.name ?? "the host"} the tag ${getClusterTag(config)}`);
+    return { nebulaHost: output.parsed?.data };
+  },
+};
+
+/**
+ * Check the node's host has the cluster's tag, so it has the cluster's
+ * Nebula settings. Doctor runs this too, so a tag taken off a host in
+ * the admin panel is noticed.
+ */
+const verifyHostTagCommand: WebCommandSpec = {
+  name: "verify-nebula-host-tag",
+  purpose: CommandPurpose.Verify,
+  description: "Verify the host has the cluster's tag",
+  url: (_config: CloudConfig, context: any) => `${DEFINED_API_URL}/v2/hosts/${context.nebulaHostID}`,
+  headers: buildApiHeaders,
+  explainStatus: DEFINED_API_ERRORS,
+  skipWhen: (_config: CloudConfig, context: any) => context.nebulaHostID === undefined,
+  saveToContext: (output: any, _context: any, config: CloudConfig) => {
+    const host = output.parsed?.data;
+    const tag = getClusterTag(config);
+    const tags: string[] = Array.isArray(host?.tags) ? host.tags : [];
+    if (!tags.includes(tag)) {
+      throw new Error(
+        `The host "${host?.name}" doesn't have the tag ${tag}, so Nebula may carry the cluster's own addresses. Run the nebula bundle on this node to give it the tag.`,
+      );
+    }
+    console.log(`${host.name} has ${tag}`);
+    return {};
+  },
+};
+
+// The private IPv4 ranges a LAN can be on
+const PRIVATE_RANGES = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"];
+
+/**
+ * An IPv4 address as a number, or undefined for one that isn't.
+ *
+ * @param address
+ * @returns
+ */
+function ipv4ToNumber(address: string): number | undefined {
+  const parts = address.split(".");
+  if (parts.length !== 4) return undefined;
+  let value = 0;
+  for (const part of parts) {
+    const octet = Number(part);
+    if (!/^\d{1,3}$/.test(part) || octet > 255) return undefined;
+    value = value * 256 + octet;
+  }
+  return value;
+}
+
+/**
+ * A CIDR as its first address and size, or undefined for one that
+ * isn't IPv4.
+ *
+ * @param cidr
+ * @returns
+ */
+function parseCidr(cidr: string): { start: number; bits: number } | undefined {
+  const [address, length] = cidr.split("/");
+  const start = address !== undefined ? ipv4ToNumber(address) : undefined;
+  const bits = Number(length);
+  if (start === undefined || !Number.isInteger(bits) || bits < 0 || bits > 32) return undefined;
+  const size = 2 ** (32 - bits);
+  return { start: start - (start % size), bits };
+}
+
+// Whether one range lies inside another
+function within(inner: { start: number; bits: number }, outer: { start: number; bits: number }): boolean {
+  return inner.bits >= outer.bits && inner.start - (inner.start % 2 ** (32 - outer.bits)) === outer.start;
+}
+
+// Whether two ranges share any address
+function overlaps(one: { start: number; bits: number }, other: { start: number; bits: number }): boolean {
+  return within(one, other) || within(other, one);
+}
+
+/**
+ * The LAN ranges a node is on, from its interfaces' addresses: private
+ * IPv4 networks on its network cards (not the mesh, not Cilium's, not
+ * Docker's), as network/length. Anything overlapping the cluster's own
+ * pod or Service ranges, or the mesh's, is left out.
+ *
+ * @param lines "interface address/length", one per line, as the node reports them
+ * @param excluded ranges that are never a LAN here
+ * @returns
+ */
+export function findLanRanges(lines: string, excluded: string[]): string[] {
+  const local = asRegularExpressions(InterfaceKind.Local).map((pattern) => new RegExp(pattern));
+  const private_ = PRIVATE_RANGES.map(parseCidr) as { start: number; bits: number }[];
+  const never = excluded.map(parseCidr).filter((range) => range !== undefined) as { start: number; bits: number }[];
+  const found = new Set<string>();
+
+  for (const line of lines.split("\n")) {
+    const [name, cidr] = line.trim().split(/\s+/);
+    if (name === undefined || cidr === undefined || !local.some((pattern) => pattern.test(name))) continue;
+    const range = parseCidr(cidr);
+    if (range === undefined || range.bits < 8 || range.bits > 30) continue;
+    if (!private_.some((allowed) => within(range, allowed))) continue;
+    if (never.some((other) => overlaps(range, other))) continue;
+    const start = range.start;
+    found.add(`${[24, 16, 8, 0].map((shift) => Math.floor(start / 2 ** shift) % 256).join(".")}/${range.bits}`);
+  }
+
+  return [...found].sort();
+}
+
+/**
+ * The ranges this node's host should prefer peers' addresses in: what
+ * the configuration says for the node, or the LANs found on it.
+ *
+ * @param context
+ * @returns
+ */
+export function getPreferredRanges(context: any): string[] {
+  const { preferredRanges } = getNodeNebulaConfig(context);
+  if (Array.isArray(preferredRanges)) return preferredRanges;
+  return Array.isArray(context.nebulaLanRanges) ? context.nebulaLanRanges : [];
+}
+
+/**
+ * The host's own overrides with preferred_ranges set to these, or
+ * taken out when there are none. Its other overrides stay as they are.
+ *
+ * @param existing
+ * @param ranges
+ * @returns
+ */
+export function withPreferredRanges(existing: unknown, ranges: string[]): any[] {
+  const kept = (Array.isArray(existing) ? existing : []).filter((override: any) => override?.key !== "preferred_ranges");
+  return ranges.length > 0 ? [...kept, { key: "preferred_ranges", value: ranges }] : kept;
+}
+
+// What the host has for preferred_ranges now, in order
+function currentPreferredRanges(existing: unknown): string[] | undefined {
+  const found = (Array.isArray(existing) ? existing : []).find((override: any) => override?.key === "preferred_ranges");
+  return Array.isArray(found?.value) ? [...found.value].sort() : undefined;
+}
+
+/**
+ * Find the private networks the node is on, from its own interfaces.
+ */
+const findLanRangesCommand: CommandSpec = {
+  name: "find-nebula-lan-ranges",
+  purpose: CommandPurpose.Inspect,
+  description: "Find the LANs the node is on, for Nebula to prefer",
+  command: "ip -o -4 addr show | awk '{ print $2, $4 }'",
+  output: OutputType.Raw,
+  saveToContext: (output: any, context: any, config: CloudConfig) => {
+    const excluded = [
+      getClusterCidr(config),
+      SERVICE_CIDR,
+      ...(Array.isArray(context.nebulaNetworkCidrs) ? context.nebulaNetworkCidrs : []),
+    ];
+    const ranges = findLanRanges(String(output.parsed ?? ""), excluded);
+    console.log(ranges.length > 0 ? `On ${ranges.join(", ")}` : "On no private LAN");
+    return { nebulaLanRanges: ranges };
+  },
+};
+
+/**
+ * Read the overrides set on this host itself.
+ */
+const getHostOverridesCommand: WebCommandSpec = {
+  name: "get-nebula-host-overrides",
+  purpose: CommandPurpose.Inspect,
+  description: "Read the Nebula settings set on the host itself",
+  url: (_config: CloudConfig, context: any) => `${DEFINED_API_URL}/v1/hosts/${context.nebulaHostID}/config-overrides`,
+  headers: buildApiHeaders,
+  explainStatus: DEFINED_API_ERRORS,
+  skipWhen: (_config: CloudConfig, context: any) => context.nebulaHostID === undefined,
+  saveToContext: (output: any) => {
+    const overrides = output.parsed?.data?.overrides;
+    return { nebulaHostOverrides: Array.isArray(overrides) ? overrides : [] };
+  },
+};
+
+/**
+ * Have the host prefer peers' addresses on the LANs it's on, so nodes
+ * at the same site talk directly. Only preferred_ranges changes: the
+ * API replaces the whole list, so the host's other overrides are sent
+ * back as they were.
+ */
+const setPreferredRangesCommand: WebCommandSpec = {
+  name: "set-nebula-preferred-ranges",
+  description: "Have the host prefer peers on the LANs it shares with them",
+  url: (_config: CloudConfig, context: any) => `${DEFINED_API_URL}/v1/hosts/${context.nebulaHostID}/config-overrides`,
+  method: "PUT",
+  headers: buildApiHeaders,
+  explainStatus: DEFINED_API_ERRORS,
+  skipWhen: (_config: CloudConfig, context: any) => {
+    if (context.nebulaHostID === undefined || !Array.isArray(context.nebulaHostOverrides)) return true;
+    const wanted = [...getPreferredRanges(context)].sort();
+    const current = currentPreferredRanges(context.nebulaHostOverrides);
+    return current === undefined ? wanted.length === 0 : JSON.stringify(current) === JSON.stringify(wanted);
+  },
+  body: (_config: CloudConfig, context: any) => ({
+    overrides: withPreferredRanges(context.nebulaHostOverrides, getPreferredRanges(context)),
+  }),
+  saveToContext: (output: any, context: any) => {
+    const ranges = getPreferredRanges(context);
+    console.log(ranges.length > 0 ? `Prefers peers on ${ranges.join(", ")}` : "Prefers no range");
+    return { nebulaHostOverrides: output.parsed?.data?.overrides ?? [] };
   },
 };
 
@@ -363,6 +651,15 @@ const ENROLMENT_COMMANDS: CommandSpec[] = [
   createHostCommand,
   createEnrollmentCodeCommand,
   addIPv4AddressCommand,
+
+  // The cluster's settings, on a host registered before it had them
+  tagHostCommand,
+  verifyHostTagCommand,
+
+  // Nodes at the same site talk over their LAN
+  findLanRangesCommand,
+  getHostOverridesCommand,
+  setPreferredRangesCommand,
 
   /**
    * Install dnclient from the Defined Networking apt repository.

@@ -50,13 +50,10 @@ import {
   signsInThroughAuthentik,
 } from "./ClusterSignIn.ts";
 import { usesNebula } from "./NebulaNetwork.ts";
+import { DEFAULT_CLUSTER_CIDR } from "../../util/clusterNetwork.ts";
 
 // Where the install script comes from
 const K3S_INSTALL_URL = "https://get.k3s.io";
-
-// The pod CIDR. Cilium hands out pod IPs from its own pool, so this
-// wants to agree with clusterPoolIPv4PodCIDRList in the Cilium values.
-const DEFAULT_CLUSTER_CIDR = "10.42.0.0/16";
 
 // How long to wait for a freshly installed node to come up before
 // giving up on it
