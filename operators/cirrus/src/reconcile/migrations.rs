@@ -109,6 +109,7 @@ pub fn build(app: &WebApplication, image: &str, env_from: &[String], env: &[EnvV
                     restart_policy: Some("Never".to_string()),
                     image_pull_secrets: workload::pull_secrets(app),
                     node_selector: super::region::node_selector(app),
+                    security_context: Some(workload::pod_security_context()),
                     ..Default::default()
                 }),
             },
@@ -241,6 +242,8 @@ mod tests {
         assert_eq!(pod.restart_policy.as_deref(), Some("Never"));
         assert_eq!(pod.containers[0].command.as_ref().unwrap()[0], "bin/migrate");
         assert_eq!(pod.containers[0].image.as_deref(), Some("r@sha256:1"));
+        let profile = pod.security_context.unwrap().seccomp_profile.unwrap();
+        assert_eq!(profile.type_, "RuntimeDefault");
     }
 
     #[test]
