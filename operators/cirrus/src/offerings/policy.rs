@@ -22,6 +22,14 @@
 //! namespace rules. Its own egress policy should stop it too; denying
 //! it at both ends means one policy being wrong isn't enough.
 //!
+//! An offering's `backends` get a policy each, on their pods, that lets
+//! in only the offering's own pods (any port), the node and Prometheus:
+//! not their namespace and not the Gateway. A router's workers, say,
+//! can then be reached only through the router. Several offerings
+//! naming the same backend each add their own pods, so it's reachable
+//! from each of them and nothing else. Policies only ever select pods
+//! in their own namespace, so an offering can't close anyone else's.
+//!
 //! Anything that selects a pod closes it to everything the policies
 //! don't list, so this is all-or-nothing for those pods: every port,
 //! not only the offering's. Policies add up, so several offerings of
@@ -36,6 +44,7 @@ use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
 use serde_json::{Value, json};
 
 use crate::forge::builder::BUILDER;
+use crate::naming::short_hash;
 use crate::resources::Kind;
 
 pub const CILIUM_NETWORK_POLICY: Kind = Kind {
@@ -52,6 +61,18 @@ const NAMESPACE_LABEL: &str = "k8s:io.kubernetes.pod.namespace";
 /// The policy's name, beside the offering's in its namespace.
 pub fn policy_name(offering: &str) -> String {
     format!("cirrus-offering-{offering}")
+}
+
+/// A backend's policy's name: the offering's, and a hash of the pods it
+/// covers, so the same backend named again keeps its policy and a
+/// changed one gets a new one.
+pub fn backend_policy_name(offering: &str, pods: &BTreeMap<String, String>) -> String {
+    let key = pods
+        .iter()
+        .map(|(label, value)| format!("{label}={value}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("cirrus-offering-{offering}-backend-{}", short_hash(&key, 8))
 }
 
 /// Where the cluster's Prometheus is, so the pods it scrapes stay
@@ -104,6 +125,55 @@ fn namespace_endpoints(namespace: &str) -> Value {
     })
 }
 
+// Prometheus, wherever the cluster runs it
+fn scraper_endpoints(scraper: &Scraper) -> Value {
+    json!({
+        "matchLabels": {
+            NAMESPACE_LABEL: scraper.namespace,
+            "app.kubernetes.io/name": "prometheus",
+        },
+    })
+}
+
+/// The policy for one of an offering's backends: its pods let in only
+/// the offering's own (`parent`, the labels its Service picks them by),
+/// on any port, and the node and Prometheus.
+pub fn backend_policy(
+    name: &str,
+    namespace: &str,
+    owner: OwnerReference,
+    parent: &BTreeMap<String, String>,
+    pods: &BTreeMap<String, String>,
+    scraper: &Scraper,
+) -> Value {
+    let mut from_parent: serde_json::Map<String, Value> = parent
+        .iter()
+        .map(|(label, value)| (label.clone(), json!(value)))
+        .collect();
+    from_parent.insert(NAMESPACE_LABEL.to_string(), json!(namespace));
+    json!({
+        "apiVersion": CILIUM_NETWORK_POLICY.api_version(),
+        "kind": CILIUM_NETWORK_POLICY.kind,
+        "metadata": {
+            "name": backend_policy_name(name, pods),
+            "namespace": namespace,
+            "ownerReferences": [owner],
+            "labels": { "app.kubernetes.io/managed-by": "cirrus" },
+        },
+        "spec": {
+            "description": format!(
+                "A backend of the ServiceOffering {name}: only its pods, the kubelet and Prometheus may reach it. Written by Cirrus."
+            ),
+            "endpointSelector": { "matchLabels": pods },
+            "ingress": [
+                { "fromEndpoints": [{ "matchLabels": from_parent }] },
+                { "fromEntities": ["host"] },
+                { "fromEndpoints": [scraper_endpoints(scraper)] },
+            ],
+        },
+    })
+}
+
 /// The policy for an offering, as the object to apply.
 #[allow(clippy::too_many_arguments)]
 pub fn policy(
@@ -119,14 +189,7 @@ pub fn policy(
     let mut ingress = vec![
         json!({ "fromEndpoints": [namespace_endpoints(namespace)] }),
         json!({ "fromEntities": ["ingress", "host"] }),
-        json!({
-            "fromEndpoints": [{
-                "matchLabels": {
-                    NAMESPACE_LABEL: scraper.namespace,
-                    "app.kubernetes.io/name": "prometheus",
-                },
-            }],
-        }),
+        json!({ "fromEndpoints": [scraper_endpoints(scraper)] }),
     ];
 
     let mut shared: Vec<&str> = share_with
@@ -341,6 +404,48 @@ mod tests {
                 json!([{ "key": "app.kubernetes.io/name", "operator": "NotIn", "values": ["cirrus-builder"] }])
             );
         }
+    }
+
+    #[test]
+    fn a_backend_lets_in_only_its_offerings_pods_the_kubelet_and_prometheus() {
+        let parent = BTreeMap::from([("app".to_string(), "models-router".to_string())]);
+        let pods = BTreeMap::from([("app".to_string(), "models-node".to_string())]);
+        let made = backend_policy("models", "cc-ai", owner(), &parent, &pods, &scraper());
+        assert_eq!(made["metadata"]["name"], backend_policy_name("models", &pods));
+        assert_eq!(made["metadata"]["namespace"], "cc-ai");
+        assert_eq!(made["metadata"]["ownerReferences"][0]["kind"], "ServiceOffering");
+        assert_eq!(
+            made["spec"]["endpointSelector"],
+            json!({ "matchLabels": { "app": "models-node" } })
+        );
+        assert_eq!(
+            made["spec"]["ingress"],
+            json!([
+                { "fromEndpoints": [{ "matchLabels": {
+                    "app": "models-router",
+                    "k8s:io.kubernetes.pod.namespace": "cc-ai",
+                } }] },
+                { "fromEntities": ["host"] },
+                { "fromEndpoints": [{ "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "community-cloud",
+                    "app.kubernetes.io/name": "prometheus",
+                } }] },
+            ])
+        );
+    }
+
+    #[test]
+    fn a_backends_policy_is_named_for_its_offering_and_its_pods() {
+        let nodes = BTreeMap::from([("app".to_string(), "models-node".to_string())]);
+        let one = BTreeMap::from([
+            ("app".to_string(), "models-node".to_string()),
+            ("node".to_string(), "a".to_string()),
+        ]);
+        let name = backend_policy_name("models", &nodes);
+        assert!(name.starts_with("cirrus-offering-models-backend-"), "{name}");
+        assert_eq!(name, backend_policy_name("models", &nodes.clone()));
+        assert_ne!(name, backend_policy_name("models", &one));
+        assert_ne!(name, backend_policy_name("other", &nodes));
     }
 
     #[test]

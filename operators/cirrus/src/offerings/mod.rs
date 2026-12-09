@@ -24,6 +24,11 @@
 //! describe, and anything else is taken as given, with a `schema` URL
 //! for one of its own. A connection gets them as <NAME>_APIS.
 //!
+//! An offering can name its `backends`: pods in its namespace that
+//! only its own pods should reach, such as the workers behind a
+//! router. Cirrus keeps everyone else from them, its namespace too
+//! (policy.rs).
+//!
 //! Each offering also gets a binding Secret, `<name>-binding`, with
 //! the Service Binding Specification's well-known entries (type,
 //! provider, host, port, uri, apis, and whatever's in `secret`), named in
@@ -100,6 +105,28 @@ pub struct ServiceOfferingSpec {
     /// becomes <NAME>_REGION.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: BTreeMap<String, String>,
+
+    /// Pods in this namespace that only this offering's own pods may
+    /// reach: the workers behind a router, say. Everyone else is kept
+    /// from them, this namespace and the Gateway included, so they're
+    /// for what's never reached any other way. Several offerings may
+    /// name the same pods; each of their pods may reach them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub backends: Vec<BackendSpec>,
+}
+
+/// Pods an offering keeps to itself: by a Service in its namespace, or
+/// by their labels, which also covers pods added later, such as one
+/// per node.
+#[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendSpec {
+    /// A Service in this namespace, whose pods these are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    /// The pods' labels, all of which they have to have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selector: Option<BTreeMap<String, String>>,
 }
 
 /// The Service an offering is, and which of its ports.
@@ -388,6 +415,21 @@ mod tests {
         .unwrap();
         assert_eq!(spec.apis.len(), 2);
         assert_eq!(spec.apis[1].schema.as_deref(), Some("https://example.com/openapi.json"));
+    }
+
+    #[test]
+    fn backends_are_read_by_service_or_by_labels() {
+        let spec: ServiceOfferingSpec = serde_json::from_value(serde_json::json!({
+            "title": "Models",
+            "service": {"name": "models"},
+            "backends": [{"selector": {"app": "models-node"}}, {"service": "cache"}],
+        }))
+        .unwrap();
+        assert_eq!(
+            spec.backends[0].selector,
+            Some(BTreeMap::from([("app".to_string(), "models-node".to_string())]))
+        );
+        assert_eq!(spec.backends[1].service.as_deref(), Some("cache"));
     }
 
     #[test]

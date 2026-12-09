@@ -18,7 +18,7 @@ use futures::StreamExt;
 use k8s_openapi::api::core::v1::{Secret, Service};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-use kube::api::{Api, ListParams, Patch, PatchParams};
+use kube::api::{Api, DynamicObject, ListParams, Patch, PatchParams};
 use kube::runtime::controller::{Action, Controller};
 use kube::runtime::reflector::ObjectRef;
 use kube::runtime::watcher;
@@ -169,11 +169,32 @@ pub fn consumers(namespace: &str, name: &str, share_with: &[String], apps: &[Web
     found
 }
 
-/// Write the offering's CiliumNetworkPolicy, or take it away when
-/// there's nothing it could cover, and say how that went: whether it's
-/// in force, why, and anything a person should know. Failing here never
-/// fails the reconcile: the offering works without its policy, as it
-/// did before there was one, and NetworkPolicy says so.
+// What NetworkPolicy says: whether it's in force, why, and more for a
+// person to read
+type Outcome = (bool, &'static str, String);
+
+// How writing one policy went, as NetworkPolicy would say it
+fn written(result: Result<DynamicObject>, what: &str) -> Outcome {
+    match result {
+        Err(Error::MissingService(message)) => (
+            false,
+            "NoCilium",
+            format!("{message} Any pod in the cluster can reach it."),
+        ),
+        Err(error) => (false, "NotWritten", format!("couldn't write {what}: {error}")),
+        Ok(object) => match policy::enforced(&object.data["status"]) {
+            Ok(true) => (true, "Enforced", String::new()),
+            Ok(false) => (false, "Pending", format!("Cilium hasn't taken {what} yet")),
+            Err(problem) => (false, "Refused", format!("{what}: {problem}")),
+        },
+    }
+}
+
+/// Write the offering's CiliumNetworkPolicy and its backends', or take
+/// them away when there's nothing they could cover, and say how that
+/// went. Failing here never fails the reconcile: the offering works
+/// without its policies, as it did before there were any, and
+/// NetworkPolicy says so.
 async fn network_policy(
     ctx: &Context,
     offering: &ServiceOffering,
@@ -181,7 +202,7 @@ async fn network_policy(
     name: &str,
     service: &Service,
     port: i32,
-) -> (bool, &'static str, String) {
+) -> Outcome {
     let remove = || async {
         if let Err(error) = resources::delete_dynamic(
             &ctx.client,
@@ -193,6 +214,7 @@ async fn network_policy(
         {
             tracing::warn!(%error, namespace, offering = name, "couldn't remove the offering's network policy");
         }
+        prune_backends(ctx, offering, namespace, name, &[]).await;
     };
 
     if !ctx.settings.offering_policies {
@@ -221,33 +243,99 @@ async fn network_policy(
     let owner = offering
         .controller_owner_ref(&())
         .expect("an offering from the API has a uid");
+    let scraper = Scraper {
+        namespace: ctx.settings.prometheus_namespace.clone(),
+    };
     let object = policy::policy(
         name,
         namespace,
-        owner,
+        owner.clone(),
         &pods,
         &target,
         &protocol,
         &offering.spec.share_with,
-        &Scraper {
-            namespace: ctx.settings.prometheus_namespace.clone(),
-        },
+        &scraper,
     );
-    match resources::apply_dynamic(&ctx.client, &CILIUM_NETWORK_POLICY, object).await {
-        Err(Error::MissingService(message)) => (
-            false,
-            "NoCilium",
-            format!("{message} Any pod in the cluster can reach it."),
-        ),
-        Err(error) => {
-            tracing::warn!(%error, namespace, offering = name, "couldn't write the offering's network policy");
-            (false, "NotWritten", format!("couldn't write its policy: {error}"))
+    let applied = resources::apply_dynamic(&ctx.client, &CILIUM_NETWORK_POLICY, object).await;
+    if let Err(error) = &applied {
+        tracing::warn!(%error, namespace, offering = name, "couldn't write the offering's network policy");
+    }
+    let own = written(applied, "its policy");
+
+    // Its backends', each letting in only the pods just found
+    let mut kept = Vec::new();
+    let mut backends: Outcome = (true, "Enforced", String::new());
+    for backend in &offering.spec.backends {
+        let found = match (&backend.selector, &backend.service) {
+            (Some(selector), _) if !selector.is_empty() => Ok(selector.clone()),
+            (_, Some(backend_service)) => match Api::<Service>::namespaced(ctx.client.clone(), namespace)
+                .get_opt(backend_service)
+                .await
+            {
+                Ok(Some(found)) => policy::selector(&found)
+                    .ok_or_else(|| format!("the backend Service {backend_service} doesn't pick its pods by label")),
+                Ok(None) => Err(format!("there's no backend Service {backend_service} in {namespace}")),
+                Err(error) => Err(format!("couldn't read the backend Service {backend_service}: {error}")),
+            },
+            _ => Err("a backend needs a service or a selector".to_string()),
+        };
+        let outcome = match found {
+            Err(problem) => (false, "NoBackend", problem),
+            Ok(backend_pods) => {
+                let object = policy::backend_policy(name, namespace, owner.clone(), &pods, &backend_pods, &scraper);
+                kept.push(policy::backend_policy_name(name, &backend_pods));
+                let applied = resources::apply_dynamic(&ctx.client, &CILIUM_NETWORK_POLICY, object).await;
+                if let Err(error) = &applied {
+                    tracing::warn!(%error, namespace, offering = name, "couldn't write a backend's network policy");
+                }
+                written(applied, "a backend's policy")
+            }
+        };
+        if backends.0 && !outcome.0 {
+            backends = outcome;
         }
-        Ok(written) => match policy::enforced(&written.data["status"]) {
-            Ok(true) => (true, "Enforced", String::new()),
-            Ok(false) => (false, "Pending", "Cilium hasn't taken its policy yet".to_string()),
-            Err(problem) => (false, "Refused", problem),
-        },
+    }
+    prune_backends(ctx, offering, namespace, name, &kept).await;
+
+    if own.0 { backends } else { own }
+}
+
+/// Delete the offering's backend policies that aren't in `kept`: those
+/// for backends it no longer names, or names differently.
+async fn prune_backends(ctx: &Context, offering: &ServiceOffering, namespace: &str, name: &str, kept: &[String]) {
+    let Some(uid) = offering.metadata.uid.as_deref() else {
+        return;
+    };
+    let prefix = format!("{}-backend-", policy::policy_name(name));
+    let api = CILIUM_NETWORK_POLICY.api(&ctx.client, namespace);
+    let found = match api
+        .list(&ListParams::default().labels("app.kubernetes.io/managed-by=cirrus"))
+        .await
+    {
+        Ok(found) => found.items,
+        // No Cilium, so nothing to remove
+        Err(error) if resources::is_not_found(&error) => return,
+        Err(error) => {
+            tracing::warn!(%error, namespace, offering = name, "couldn't list its backends' network policies");
+            return;
+        }
+    };
+    for stale in found {
+        let stale_name = stale.name_any();
+        let owned = stale
+            .metadata
+            .owner_references
+            .iter()
+            .flatten()
+            .any(|owner| owner.uid == uid);
+        if owned
+            && stale_name.starts_with(&prefix)
+            && !kept.contains(&stale_name)
+            && let Err(error) =
+                resources::delete_dynamic(&ctx.client, &CILIUM_NETWORK_POLICY, namespace, &stale_name).await
+        {
+            tracing::warn!(%error, namespace, offering = name, policy = stale_name, "couldn't remove a backend's network policy");
+        }
     }
 }
 

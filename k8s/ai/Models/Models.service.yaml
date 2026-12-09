@@ -29,6 +29,12 @@ spec:
 # 0.16 and later also keep other namespaces' pods from reaching the
 # router, with a CiliumNetworkPolicy (operators/cirrus/README.md, "Who
 # can reach it").
+#
+# Each GPU node's llama-swap (Models.yaml, Models.nvidia.yaml) is a
+# backend: only the router may reach them, so nothing gets round it by
+# calling models-<node> directly, from cc-ai or anywhere else. By
+# label, so a node added later is covered too. backends needs Cirrus
+# 0.16 or later, whose CRD has it.
 apiVersion: community-cloud.technology/v1alpha1
 kind: ServiceOffering
 metadata:
@@ -54,3 +60,6 @@ spec:
     - name: rerank
   shareWith:
     - cc-office
+  backends:
+    - selector:
+        app: models-node

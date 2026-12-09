@@ -533,6 +533,8 @@ spec:
   shareWith: [shop]       # other namespaces that may connect
   secret: search-api      # a Secret here whose keys go to connections from here
   values: { region: sea } # more for every connection
+  backends:               # pods here that only this offering's pods may reach
+    - selector: { app: search-worker }   # by label, or service: <a Service here>
 ```
 
 An application then connects to it:
@@ -611,10 +613,21 @@ is left out of both namespace rules, since it runs whatever a
 repository's Dockerfile says. Several offerings of the same pods let in
 what any of them does. What the pods connect out to is left alone.
 
+**Backends.** Pods an offering keeps to itself, such as the workers
+behind a router, go in `backends`, by a Service in its namespace or by
+label (which also covers pods added later). Each gets a policy of its
+own, `cirrus-offering-<name>-backend-<hash>`, that lets in only the
+offering's own pods, on any port, plus the node and Prometheus. Not
+their namespace, and not the Gateway: a backend is for what's never
+reached any other way. Several offerings may name the same pods, and
+each of their pods may then reach them. A backend the offering stops
+naming has its policy removed.
+
 The offering's `NetworkPolicy` condition says whether Cilium has the
 policy in force (`Enforced`), or why not: `Pending` until Cilium has
 taken it, `NoCilium` on a cluster without Cilium, `NoSelector` for a
-Service that doesn't pick its pods by label, and `Off` when
+Service that doesn't pick its pods by label, `NoBackend` for a backend
+whose pods can't be found, and `Off` when
 `CIRRUS_OFFERING_POLICIES` is `false`. None of them stop the offering
 working; without the policy, any pod in the cluster can reach it, as
 before.

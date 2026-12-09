@@ -1172,6 +1172,31 @@ spec:
                   - name
                   type: object
                 type: array
+              backends:
+                description: |-
+                  Pods in this namespace that only this offering's own pods may
+                  reach: the workers behind a router, say. Everyone else is kept
+                  from them, this namespace and the Gateway included, so they're
+                  for what's never reached any other way. Several offerings may
+                  name the same pods; each of their pods may reach them.
+                items:
+                  description: |-
+                    Pods an offering keeps to itself: by a Service in its namespace, or
+                    by their labels, which also covers pods added later, such as one
+                    per node.
+                  properties:
+                    selector:
+                      additionalProperties:
+                        type: string
+                      description: The pods' labels, all of which they have to have.
+                      nullable: true
+                      type: object
+                    service:
+                      description: A Service in this namespace, whose pods these are.
+                      nullable: true
+                      type: string
+                  type: object
+                type: array
               description:
                 description: |-
                   What it does and how to use it, for whoever's choosing what to
