@@ -14,6 +14,16 @@
 # database is. A claim on local storage pins its pod to the node it was
 # made on, so the nodeSelector is also where these will stay.
 #
+# With a home site ("storage.objectStorage.home", CC-61) everything
+# runs there: the volume servers as groups in volumeTopology, one per
+# kind of disk, told they're in the home data center, so their copies
+# stay on its LAN; the masters, so the leader that every write asks for
+# room is too; and the filer and S3. An "hdd" tier adds a group on
+# spinning disks, which is where a bucket goes unless its placement
+# asks for "ssd": object storage is mostly cold (CC-106). Without a
+# home the layout is the one below it always was, which is what an
+# existing cluster keeps until its data is moved (k8s/storage/README.md).
+#
 # Applications don't use the cluster's own keys. Each asks for a
 # bucket, and keys to only that bucket, with the operator's Bucket,
 # S3Identity and S3Credentials in its own namespace; the operator
@@ -40,15 +50,28 @@ spec:
 
   master:
     replicas: {{ .Values.objectStorageShape.masters }}
+{{ if .Values.objectStorageHome }}
+    # At home, so the leader is
+    nodeSelector: {{ .Values.objectStorageHome.nodeSelector }}
+{{ end }}
 
     # How many copies of everything: none in another data center or
     # another rack, and the rest on other servers in this one
     defaultReplication: {{ .Values.objectStorageShape.replication | quote }}
 
     # Spread out where there are nodes enough, so losing one doesn't
-    # take a majority of the masters with it
+    # take a majority of the masters with it. At a home site, one to a
+    # node there, which preflight checks it has.
     affinity:
       podAntiAffinity:
+{{ if .Values.objectStorageHome }}
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/component: master
+                app.kubernetes.io/instance: seaweed
+{{ else }}
         preferredDuringSchedulingIgnoredDuringExecution:
           - weight: 100
             podAffinityTerm:
@@ -57,6 +80,7 @@ spec:
                 matchLabels:
                   app.kubernetes.io/component: master
                   app.kubernetes.io/instance: seaweed
+{{ end }}
 
     # The size a volume file is allowed to grow to, not the size of
     # anything on disk. The volume server works out how many it has
@@ -90,6 +114,10 @@ spec:
       cpu: 50m
       memory: 128Mi
 
+  # The volume servers without a home: one StatefulSet, wherever there
+  # are storage nodes. With one, none here (replicas 0) and the groups
+  # in volumeTopology below instead, which take their defaults from
+  # this section.
   volume:
     replicas: {{ .Values.objectStorageShape.volumeServers }}
     storageClassName: cc-local-ssd-fast
@@ -116,8 +144,24 @@ spec:
       cpu: "2"
       memory: 2Gi
 
+{{ if .Values.objectStorageHome }}
+  # One group of volume servers per kind of disk, at home: "ssd", and
+  # "hdd" when asked for. Each is told it's in the home data center and
+  # rack, so copies are kept on other servers there. The SSD group says
+  # it's "ssd"; the HDD group keeps SeaweedFS's default, "hdd", which is
+  # where a bucket goes unless its placement asks for "ssd". Built in
+  # installer/src/util/objectStorage.ts.
+  volumeTopology: {{ .Values.objectStorageHome.volumeTopology }}
+{{ end }}
+
   filer:
     replicas: 1
+{{ if .Values.objectStorageHome }}
+    # At home, writing to volumes there, on HDD when there's an HDD
+    # tier and SSD when there isn't, unless a bucket says otherwise
+    nodeSelector: {{ .Values.objectStorageHome.nodeSelector }}
+    extraArgs: {{ .Values.objectStorageHome.filerArgs }}
+{{ end }}
 
     # The names of everything stored, which buckets there are, and the
     # identities and keys applications sign in with. Kept on the
@@ -144,6 +188,20 @@ spec:
   # Applications address buckets by path, and any region is accepted.
   s3:
     replicas: 1
+{{ if .Values.objectStorageHome }}
+    # At home, and beside the filer it asks about every request
+    nodeSelector: {{ .Values.objectStorageHome.nodeSelector }}
+    affinity:
+      podAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/component: filer
+                  app.kubernetes.io/instance: seaweed
+{{ end }}
     requests:
       cpu: 50m
       memory: 128Mi

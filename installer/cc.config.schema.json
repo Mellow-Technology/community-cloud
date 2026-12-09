@@ -948,6 +948,32 @@
               "type": "integer",
               "minimum": 1,
               "description": "How many copies of each object, each on a different volume server. No more than volumeServers."
+            },
+            "home": {
+              "type": "string",
+              "description": "The region SeaweedFS runs in, as the nodes' \"region\": its volume servers, masters, filer and S3, so copies and the master leader are on one LAN. Needed when storage-local nodes are in more than one region. Without it an existing cluster keeps its old layout; see k8s/storage/README.md before setting it on one."
+            },
+            "hdd": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "A second tier of volume servers at home, on spinning disks (cc-local-hdd). It becomes where a bucket goes unless its placement asks for diskType \"ssd\".",
+              "properties": {
+                "volumeServers": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "How many, each on a home node of its own with spinning disks. 1 by default."
+                },
+                "copies": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "How many copies a bucket on HDD keeps, and so the cluster's default replication. No more than volumeServers. 1 by default."
+                },
+                "sizeGb": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Each HDD volume server's claim, in GiB. storage.allocations.objectStorageGb unless said."
+                }
+              }
             }
           }
         }

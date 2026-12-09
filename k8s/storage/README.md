@@ -136,7 +136,127 @@ A cluster with the nodes for more asks for it in the configuration:
 | `copies` | How many copies of each object, each on a different volume server, and so a different node. No more than `volumeServers`. | 1 |
 
 Preflight refuses more volume servers than there are `storage-local`
-nodes, since the extra one would wait for a node forever.
+nodes, since the extra one would wait for a node forever. It warns of
+as many copies as servers (above one): every copy has to be written,
+so with one server down writes stop until it's back.
+
+### A home site
+
+SeaweedFS writes every copy of a chunk before it answers, and asks its
+master leader for room for every chunk. With storage nodes in more
+than one region, a copy or the leader can be a continent away, and
+every write waits on that distance. (Prime's did: every write waited on
+a copy in Germany, and uploads ran at about 4 MB/s.) `home` puts
+everything in one region:
+
+```json
+"storage": {
+  "objectStorage": {
+    "home": "sea",
+    "masters": 3,
+    "volumeServers": 3,
+    "copies": 2,
+    "hdd": { "volumeServers": 1, "copies": 1 }
+  }
+}
+```
+
+| Key | Meaning | Default |
+|---|---|---|
+| `home` | The region, as the nodes' `region`, that SeaweedFS runs in. Needed with storage nodes in more than one region (preflight warns without it). | none: the old layout |
+| `hdd.volumeServers` | A second tier on spinning disks, at home, each on a node of its own. | none |
+| `hdd.copies` | How many copies a bucket on HDD keeps, and so the cluster's default replication. No more than `hdd.volumeServers`. | 1 |
+| `hdd.sizeGb` | Each HDD server's claim. | `objectStorageGb` |
+
+With a home:
+
+- **Volume servers** are groups in the resource's `volumeTopology`, one
+  per tier, `ssd` (on `cc-local-ssd-fast`) and `hdd` (on
+  `cc-local-hdd`), kept to the home region and one to a node within a
+  group. Each is told it's in the home data center and rack, so copies
+  stay on other servers there, on one LAN. TopoLVM only places a
+  claim where its class has room, so the HDD group lands on the nodes
+  with spinning disks.
+- **Masters** run at home, one to a node, so the leader always does.
+- **The filer and S3** run at home, S3 beside the filer, and the filer
+  writes to volumes there: on HDD when there's an HDD tier, on SSD when
+  there isn't.
+- **Preflight** refuses a home no storage node is in, and more masters
+  or volume servers of either tier than home has storage nodes.
+
+Without a home (or an `hdd` tier, which needs one: a cluster whose
+storage is all in one region has that region as its home by itself),
+the resource is the one it always was: one StatefulSet of volume
+servers wherever there are storage nodes. Single-node and one-site
+clusters need nothing new.
+
+### SSD or HDD, per bucket
+
+SeaweedFS sorts volumes by a disk type. The SSD group says it's `ssd`
+and the HDD group keeps SeaweedFS's default, `hdd`.
+
+Object storage is mostly cold: uploads, attachments, archives, media.
+So with an HDD tier, **HDD is where a bucket goes unless it says
+otherwise**: the filer writes to SeaweedFS's default type, and the
+cluster's default replication is the HDD tier's (`hdd.copies`). A bucket
+that's read and written a lot, such as a build cache, asks for SSD in
+its `placement`, which the operator applies as an `fs.configure` rule
+for the bucket's path:
+
+```yaml
+apiVersion: seaweed.seaweedfs.com/v1
+kind: Bucket
+metadata: { name: build-cache, namespace: cc-office }
+spec:
+  clusterRef: { name: seaweed, namespace: seaweedfs }
+  placement:
+    diskType: ssd
+    replication: "001"   # 00<copies - 1>: the SSD tier's copies, not the default
+```
+
+Give a hot bucket the SSD tier's replication: the cluster default is
+the HDD tier's. Without an HDD tier there's only SSD, and every bucket
+is on it as before. (Checked on SeaweedFS 4.48, with a filer and a
+separate S3 gateway: with no rule, writes go to the filer's default; a
+bucket rule of `ssd` or `hdd` sends them to that group.)
+
+Moving data from SSD to HDD as it cools, and copies kept elsewhere, are
+Community Cloud Pro's (CC-105).
+
+### Moving an existing cluster to a home
+
+Setting `home` on a cluster that already has data changes where its
+volume servers are, so it's a step of its own. With the operator here
+(0.1.43), once `volumeTopology` has groups the old `seaweed-volume`
+StatefulSet is no longer managed, but it isn't deleted either: its
+servers keep serving what they hold while the data moves.
+
+1. **Make room at home.** The new groups make new claims of
+   `objectStorageGb` on home nodes alongside the old ones until those
+   are emptied.
+2. **Set `home`** (and `hdd` if wanted) and run the `seaweedfs`
+   package. The `ssd` group comes up; the masters, filer and S3 are
+   rescheduled at home.
+   - With an `hdd` tier, buckets with no `placement` write new data to
+     HDD from here on, with the HDD tier's copies. Give the hot ones an
+     SSD placement first (above).
+   - A master whose claim is on a node outside home can't move with
+     it: delete that master's pod and claim (`seaweed-master-<n>`), and
+     it comes back at home and rejoins. Its state is the highest volume
+     ID and the file ID counter, which the others have.
+3. **Move the volumes** off the old servers, with `weed shell` against
+   the master:
+   ```
+   volume.fix.replication          # without -apply first: what it would do
+   volume.move -source <old> -target <new> -volumeId <n>   # per volume
+   volume.list                     # until the old servers hold nothing
+   ```
+4. **Remove the old servers**: delete the `seaweed-volume` StatefulSet,
+   then its claims (`mount0-seaweed-volume-<n>`) once their volumes
+   are gone. The classes are `Retain`, so the volumes underneath need
+   deleting too.
+
+Rehearse it with `-apply` off, and on a quiet afternoon.
 
 - **Storage**: claims on `cc-local-ssd-fast`. Each volume
   server's holds the data and is sized from
@@ -204,13 +324,15 @@ those slots after about seven buckets, so it's two.
   off. The other way SeaweedFS can do it, a fixed IAM file, freezes the
   store the per-application keys live in. Its admin UI has a password
   of its own and isn't installed.
-- **Backups.** The operator can snapshot the filer's metadata on a
-  schedule, and mirror the data elsewhere. Neither is set up.
-- **Other storage classes.** It's SSD for now. SeaweedFS can tier
-  volumes by disk type, which could put cold data on `hdd`, but that
-  needs investigating first.
-- **More than one node.** That means more replicas, a replication
-  setting other than `000`, and a filer store shared between filers.
+- **Backups and copies off-site.** The operator can snapshot the
+  filer's metadata on a schedule, and mirror the data elsewhere.
+  Neither is set up; they're Community Cloud Pro's (CC-105).
+- **Moving cold data to HDD.** Buckets pick a tier (above), but
+  nothing moves volumes between them as they cool (`volume.tier.move`
+  on a schedule). Pro's too.
+- **More than one filer.** That needs a filer store shared between
+  them; one filer, on its own leveldb, is still a single point of
+  failure.
 
 ## How much each service gets
 

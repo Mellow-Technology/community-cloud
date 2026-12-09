@@ -359,7 +359,7 @@ more than in anything else.
 | `diskClasses` | Put a disk in a class other than the one its hardware suggests: `{"/dev/sdb": "hdd"}`. |
 | `minimumSizeGb` | Ignore disks smaller than this. Defaults to 1. |
 | `allocations` | How much each service claims, in whole GiB: `databaseGb` (default 30), `objectStorageGb` (default 50, per SeaweedFS volume server), `mariadbGb` (default 10), `projectsendGb` (default 50) and `forgejoGb` (default 20, for its repositories). Read from the cluster-wide section only. |
-| `objectStorage` | SeaweedFS's shape: `masters` (odd), `volumeServers` (one per `storage-local` node) and `copies` (no more than `volumeServers`). One of each by default. See [Object storage](../k8s/storage/README.md#object-storage-seaweedfs). |
+| `objectStorage` | SeaweedFS's shape: `masters` (odd), `volumeServers` (one per `storage-local` node) and `copies` (no more than `volumeServers`), one of each by default; `home`, the region it all runs in (needed with storage nodes in more than one region); and `hdd`, a tier on spinning disks (`volumeServers`, `copies`, `sizeGb`) that becomes where buckets go unless their placement asks for SSD. See [Object storage](../k8s/storage/README.md#object-storage-seaweedfs). |
 
 Disks are sorted by what they are — NVMe to `ssd`, other solid state
 to `ssd-sata`, spinning to `hdd` — and the volume group each class

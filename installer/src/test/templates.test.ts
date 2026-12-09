@@ -99,6 +99,10 @@ function check(config: CloudConfig, file: string, values: any) {
 
 describe("the manifests the binary carries", async () => {
   const config = await loadFixtureConfig();
+  // A home site, so SeaweedFS's manifest renders the sections that only
+  // a cluster with one has, and their values are checked too
+  const raw = config.getConfig();
+  raw.storage = { ...(raw.storage ?? {}), objectStorage: { home: "mob" } };
   const { Values } = buildTemplateValues(config, RENDERED_FOR) as any;
   // The manifests and values files. The Headlamp plugins are carried
   // too, as the JavaScript they were built into, and aren't templates.

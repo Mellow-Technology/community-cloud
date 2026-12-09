@@ -31,7 +31,7 @@ import {
   signsInThroughAuthentik,
 } from "../cli/commands/ClusterSignIn.ts";
 import { AFFINITIES, getPlacement } from "../util/placement.ts";
-import { getObjectStorageShape } from "../util/objectStorage.ts";
+import { findHomeProblems, findObjectStorageWarnings, getObjectStorageShape } from "../util/objectStorage.ts";
 import { checkMailConfig, getMailSecurity, getNamespaceMail } from "../util/mail.ts";
 import { checkDnsConfig } from "../util/dns.ts";
 import { checkProjectSendConfig } from "../util/projectsend.ts";
@@ -320,13 +320,17 @@ export function checkConfiguration(config: CloudConfig): Problem[] {
 
   // SeaweedFS's shape, when the configuration gives one. Volume
   // servers are one to a storage node, so one more than there are
-  // nodes waits for a node forever, and the install with it.
+  // nodes waits for a node forever, and the install with it. With a
+  // home site, the same goes for its nodes, masters included.
   if (raw.storage?.objectStorage !== undefined) {
     try {
       const { volumeServers } = getObjectStorageShape(raw);
       const storageNodes = nodes.filter((node: any) => Array.isArray(node.roles) && node.roles.includes(NodeRole.StorageLocal)).length;
       if (volumeServers > storageNodes) {
         say(`"storage.objectStorage.volumeServers" is ${volumeServers}, and there are ${storageNodes} storage-local node(s). Each volume server needs a node of its own.`);
+      }
+      for (const problem of findHomeProblems(raw)) {
+        say(problem);
       }
     } catch (error: any) {
       say(error.message);
@@ -415,6 +419,9 @@ export function findConfigurationWarnings(config: CloudConfig): string[] {
       `"network.nebula.id" isn't a setting, so it's ignored — the network's ID goes in "networkID". For now ${fallback}.`,
     );
   }
+
+  // SeaweedFS shapes that work, but may not be what was meant
+  warnings.push(...findObjectStorageWarnings(config.getConfig()));
 
   return warnings;
 }
