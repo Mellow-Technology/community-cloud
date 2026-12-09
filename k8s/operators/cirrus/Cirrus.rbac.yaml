@@ -148,8 +148,16 @@ rules:
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
     verbs: ["get", "list"]
+  # Each ServiceOffering's policy, which lets in only the namespaces
+  # it's shared with (operators/cirrus/src/offerings/policy.rs), and,
+  # read only, the rest, for what a namespace's capabilities say about
+  # egress. Cirrus only ever writes and deletes its own,
+  # cirrus-offering-<name>, owned by their offerings.
   - apiGroups: ["cilium.io"]
-    resources: ["ciliumnetworkpolicies", "ciliumclusterwidenetworkpolicies"]
+    resources: ["ciliumnetworkpolicies"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+  - apiGroups: ["cilium.io"]
+    resources: ["ciliumclusterwidenetworkpolicies"]
     verbs: ["get", "list"]
   - apiGroups: ["rabbitmq.com"]
     resources: ["rabbitmqclusters"]
