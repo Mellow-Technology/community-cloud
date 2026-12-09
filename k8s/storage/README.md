@@ -165,7 +165,7 @@ everything in one region:
 |---|---|---|
 | `home` | The region, as the nodes' `region`, that SeaweedFS runs in. Needed with storage nodes in more than one region (preflight warns without it). | none: the old layout |
 | `hdd.volumeServers` | A second tier on spinning disks, at home, each on a node of its own. | none |
-| `hdd.copies` | How many copies a bucket on HDD keeps. No more than `hdd.volumeServers`. | 1 |
+| `hdd.copies` | How many copies a bucket on HDD keeps, and so the cluster's default replication. No more than `hdd.volumeServers`. | 1 |
 | `hdd.sizeGb` | Each HDD server's claim. | `objectStorageGb` |
 
 With a home:
@@ -179,7 +179,8 @@ With a home:
   with spinning disks.
 - **Masters** run at home, one to a node, so the leader always does.
 - **The filer and S3** run at home, S3 beside the filer, and the filer
-  writes to volumes there.
+  writes to volumes there: on HDD when there's an HDD tier, on SSD when
+  there isn't.
 - **Preflight** refuses a home no storage node is in, and more masters
   or volume servers of either tier than home has storage nodes.
 
@@ -192,26 +193,32 @@ clusters need nothing new.
 ### SSD or HDD, per bucket
 
 SeaweedFS sorts volumes by a disk type. The SSD group says it's `ssd`
-and the HDD group keeps SeaweedFS's default, `hdd`. The filer writes to
-`ssd` unless a bucket asks otherwise, in its `placement`, which the
-operator applies as an `fs.configure` rule for the bucket's path:
+and the HDD group keeps SeaweedFS's default, `hdd`.
+
+Object storage is mostly cold: uploads, attachments, archives, media.
+So with an HDD tier, **HDD is where a bucket goes unless it says
+otherwise**: the filer writes to SeaweedFS's default type, and the
+cluster's default replication is the HDD tier's (`hdd.copies`). A bucket
+that's read and written a lot, such as a build cache, asks for SSD in
+its `placement`, which the operator applies as an `fs.configure` rule
+for the bucket's path:
 
 ```yaml
 apiVersion: seaweed.seaweedfs.com/v1
 kind: Bucket
-metadata: { name: media, namespace: cc-office }
+metadata: { name: build-cache, namespace: cc-office }
 spec:
   clusterRef: { name: seaweed, namespace: seaweedfs }
   placement:
-    diskType: hdd
-    replication: "000"   # 00<hdd.copies - 1>: the HDD tier's copies, not the cluster's
+    diskType: ssd
+    replication: "001"   # 00<copies - 1>: the SSD tier's copies, not the default
 ```
 
-Give an HDD bucket the HDD tier's replication. The cluster default is
-the SSD tier's, and asking for more copies than the HDD tier has
-servers leaves writes nowhere to go. (Checked on SeaweedFS 4.48, with
-a filer and a separate S3 gateway: no rule writes to the filer's
-`ssd`, a bucket rule of `hdd` to the HDD group, and the reverse.)
+Give a hot bucket the SSD tier's replication: the cluster default is
+the HDD tier's. Without an HDD tier there's only SSD, and every bucket
+is on it as before. (Checked on SeaweedFS 4.48, with a filer and a
+separate S3 gateway: with no rule, writes go to the filer's default; a
+bucket rule of `ssd` or `hdd` sends them to that group.)
 
 Moving data from SSD to HDD as it cools, and copies kept elsewhere, are
 Community Cloud Pro's (CC-105).
@@ -230,6 +237,9 @@ servers keep serving what they hold while the data moves.
 2. **Set `home`** (and `hdd` if wanted) and run the `seaweedfs`
    package. The `ssd` group comes up; the masters, filer and S3 are
    rescheduled at home.
+   - With an `hdd` tier, buckets with no `placement` write new data to
+     HDD from here on, with the HDD tier's copies. Give the hot ones an
+     SSD placement first (above).
    - A master whose claim is on a node outside home can't move with
      it: delete that master's pod and claim (`seaweed-master-<n>`), and
      it comes back at home and rejoins. Its state is the highest volume

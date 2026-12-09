@@ -956,7 +956,7 @@
             "hdd": {
               "type": "object",
               "additionalProperties": false,
-              "description": "A second tier of volume servers at home, on spinning disks (cc-local-hdd). A bucket uses it by asking for diskType \"hdd\" in its placement.",
+              "description": "A second tier of volume servers at home, on spinning disks (cc-local-hdd). It becomes where a bucket goes unless its placement asks for diskType \"ssd\".",
               "properties": {
                 "volumeServers": {
                   "type": "integer",
@@ -966,7 +966,7 @@
                 "copies": {
                   "type": "integer",
                   "minimum": 1,
-                  "description": "How many copies a bucket on HDD keeps; its placement's replication. No more than volumeServers. 1 by default."
+                  "description": "How many copies a bucket on HDD keeps, and so the cluster's default replication. No more than volumeServers. 1 by default."
                 },
                 "sizeGb": {
                   "type": "integer",

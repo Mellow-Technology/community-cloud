@@ -31,10 +31,15 @@
  * And what on (still CC-61). Volume servers are on SSD unless an "hdd"
  * tier is asked for too, which runs a second group on spinning disks.
  * SeaweedFS sorts its volumes by a disk type: the SSD group says it's
- * "ssd", the HDD group keeps SeaweedFS's default ("hdd"), and the
- * filer writes to "ssd" unless a bucket's placement says otherwise
- * (the operator's Bucket spec.placement.diskType, with a replication
- * the HDD tier can hold). Moving data between the two as it cools is
+ * "ssd", and the HDD group keeps SeaweedFS's default ("hdd").
+ *
+ * Object storage is mostly cold, so with an HDD tier that's where a
+ * bucket goes unless it says otherwise (CC-106): the filer writes to
+ * SeaweedFS's default type, and the cluster's default replication is
+ * the HDD tier's. A hot bucket asks for "ssd", with the SSD tier's
+ * replication, in its placement (the operator's Bucket
+ * spec.placement). Without an HDD tier everything is on SSD, and the
+ * filer writes there. Moving data between the two as it cools is
  * Pro's.
  *
  * Without a home, a cluster keeps the layout it always had: one group
@@ -408,23 +413,35 @@ export function buildObjectStorageValues(rawConfig: any, volumeSize = "50Gi"): R
 
   const atHome = { [REGION_LABEL]: home, "node-role.kubernetes.io/storage-local": STORAGE_ROLE };
 
+  const ssdReplication = replicationFor(shape.copies);
+  const hddReplication = shape.hdd !== undefined ? replicationFor(shape.hdd.copies) : undefined;
+
   return {
     objectStorageShape: {
       masters: shape.masters,
       // The groups serve everything; the flat StatefulSet is left to
       // be emptied (k8s/storage/README.md)
       volumeServers: 0,
-      replication: replicationFor(shape.copies),
+      // The default tier's: HDD's when there is one, since that's where
+      // a bucket that doesn't say goes
+      replication: hddReplication ?? ssdReplication,
     },
     objectStorageHome: {
       region: home,
       nodeSelector: JSON.stringify(atHome),
       volumeTopology: JSON.stringify(groups),
-      // Writes go to SSD unless a bucket's placement says otherwise,
-      // and to volumes at home
-      filerArgs: JSON.stringify(["-disk=ssd", `-dataCenter=${home}`, `-rack=${home}`]),
-      // What a bucket on the HDD tier asks for in its placement
-      hddReplication: shape.hdd !== undefined ? replicationFor(shape.hdd.copies) : "",
+      // Writes go to volumes at home, and to the default tier: with an
+      // HDD tier, SeaweedFS's own default ("hdd"); without one, "ssd",
+      // since there'd be no "hdd" volumes to write to
+      filerArgs: JSON.stringify([
+        ...(hddReplication === undefined ? ["-disk=ssd"] : []),
+        `-dataCenter=${home}`,
+        `-rack=${home}`,
+      ]),
+      defaultDisk: hddReplication === undefined ? "ssd" : "hdd",
+      // What a bucket asks for in its placement to be on each tier
+      ssdReplication,
+      hddReplication: hddReplication ?? "",
     },
   };
 }

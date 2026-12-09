@@ -19,7 +19,8 @@
 # kind of disk, told they're in the home data center, so their copies
 # stay on its LAN; the masters, so the leader that every write asks for
 # room is too; and the filer and S3. An "hdd" tier adds a group on
-# spinning disks, which a bucket asks for in its placement. Without a
+# spinning disks, which is where a bucket goes unless its placement
+# asks for "ssd": object storage is mostly cold (CC-106). Without a
 # home the layout is the one below it always was, which is what an
 # existing cluster keeps until its data is moved (k8s/storage/README.md).
 #
@@ -146,18 +147,18 @@ spec:
 {{ if .Values.objectStorageHome }}
   # One group of volume servers per kind of disk, at home: "ssd", and
   # "hdd" when asked for. Each is told it's in the home data center and
-  # rack, so copies are kept on other servers there, and the SSD group
-  # says it's "ssd", which is what the filer writes to unless a
-  # bucket's placement asks for "hdd". Built in installer/src/util/
-  # objectStorage.ts.
+  # rack, so copies are kept on other servers there. The SSD group says
+  # it's "ssd"; the HDD group keeps SeaweedFS's default, "hdd", which is
+  # where a bucket goes unless its placement asks for "ssd". Built in
+  # installer/src/util/objectStorage.ts.
   volumeTopology: {{ .Values.objectStorageHome.volumeTopology }}
 {{ end }}
 
   filer:
     replicas: 1
 {{ if .Values.objectStorageHome }}
-    # At home, writing to SSD and to volumes there unless a bucket says
-    # otherwise
+    # At home, writing to volumes there, on HDD when there's an HDD
+    # tier and SSD when there isn't, unless a bucket says otherwise
     nodeSelector: {{ .Values.objectStorageHome.nodeSelector }}
     extraArgs: {{ .Values.objectStorageHome.filerArgs }}
 {{ end }}

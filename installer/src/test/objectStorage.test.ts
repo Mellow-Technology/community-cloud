@@ -150,7 +150,7 @@ describe("SeaweedFS at a home site", () => {
       "kubernetes.io/hostname",
     );
     assert.deepEqual(seaweed.spec.filer.nodeSelector, home);
-    assert.deepEqual(seaweed.spec.filer.extraArgs, ["-disk=ssd", "-dataCenter=sea", "-rack=sea"]);
+    assert.deepEqual(seaweed.spec.filer.extraArgs, ["-disk=ssd", "-dataCenter=sea", "-rack=sea"], "no HDD tier, so SSD is the default");
     assert.deepEqual(seaweed.spec.s3.nodeSelector, home);
     assert.equal(
       seaweed.spec.s3.affinity.podAffinity.preferredDuringSchedulingIgnoredDuringExecution[0].podAffinityTerm.labelSelector
@@ -173,9 +173,19 @@ describe("SeaweedFS at a home site", () => {
     assert.equal(hdd.dataCenter, "sea");
   });
 
-  it("says what a bucket on HDD asks for", () => {
-    const values: any = buildObjectStorageValues({ nodes: SITES, storage: { objectStorage: { home: "sea", hdd: { volumeServers: 2, copies: 2 } } } });
-    assert.equal(values["objectStorageHome"].hddReplication, "001");
+  it("makes HDD the default where there's an HDD tier, and says what a hot bucket asks for", () => {
+    const raw = { nodes: SITES, storage: { objectStorage: { home: "sea", volumeServers: 3, copies: 2, hdd: { volumeServers: 1, copies: 1 } } }, values: DOMAIN };
+    const values: any = buildObjectStorageValues(raw);
+    assert.equal(values["objectStorageHome"].defaultDisk, "hdd");
+    assert.equal(values["objectStorageHome"].hddReplication, "000");
+    assert.equal(values["objectStorageHome"].ssdReplication, "001");
+
+    const seaweed = seaweedFor(raw);
+    assert.deepEqual(seaweed.spec.filer.extraArgs, ["-dataCenter=sea", "-rack=sea"], "SeaweedFS's own default: the HDD group");
+    assert.equal(seaweed.spec.master.defaultReplication, "000", "the HDD tier's copies");
+
+    const ssdOnly: any = buildObjectStorageValues({ nodes: SITES, storage: { objectStorage: { home: "sea", volumeServers: 3, copies: 2 } } });
+    assert.equal(ssdOnly["objectStorageHome"].defaultDisk, "ssd");
     assert.equal(buildObjectStorageValues({})["objectStorageHome"], false);
   });
 
