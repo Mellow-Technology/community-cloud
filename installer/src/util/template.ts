@@ -443,8 +443,11 @@ export function buildTemplateValues(config: CloudConfig, context?: any) {
     }
   }
 
-  // How many of each SeaweedFS keeps, from "storage.objectStorage"
-  for (const [name, value] of Object.entries(buildObjectStorageValues(rawConfig))) {
+  // How many of each SeaweedFS keeps, and where, from
+  // "storage.objectStorage". Its volume servers' claims are sized from
+  // the allocation above.
+  const objectStorageSize = typeof values.objectStorageVolumeSize === "string" ? values.objectStorageVolumeSize : undefined;
+  for (const [name, value] of Object.entries(buildObjectStorageValues(rawConfig, objectStorageSize))) {
     if (values[name] === undefined) {
       values[name] = value;
     }
