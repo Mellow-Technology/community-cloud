@@ -143,7 +143,7 @@ The only required section. Each entry is one machine.
 | `labels` | Anything else worth labelling it with, as key/value pairs. |
 | `region`, `zone` | Where it physically is, put on the node as `topology.kubernetes.io/region` and `zone`. Kubernetes spreads workloads across zones, and [`placement`](#placement) keeps a namespace in a region. Region codes are fixed — see `src/topology/regions.ts`. |
 | `storage` | Per-node storage settings, overriding the cluster-wide `storage` section. |
-| `nebula` | Per-node mesh settings: `role`, `listenPort`, `staticAddresses`, `isLighthouse`, `isRelay`. |
+| `nebula` | Per-node mesh settings: `role`, `listenPort`, `staticAddresses`, `isLighthouse`, `isRelay`, and `preferredRanges` (the LANs to prefer peers on; found on the node when left out). |
 
 Some roles are worked out rather than written down: a node with a GPU
 gets `worker-gpu`, and one with `"gateway": true` gets `gateway`.
@@ -234,6 +234,49 @@ directly.
 | `network` / `networkID` | Which network, by name or by ID. |
 | `defaultRole` | The role nodes enrol under. |
 | `roles` | Roles to create: `name`, `description`, and `firewallRules` of `protocol` (`ANY`/`TCP`/`UDP`/`ICMP`), `allowedRole` or `allowedTags`, and `portRange`. |
+| `clusterTag` | The tag every node is given, as `key:value` (a key of up to 20 characters, a value of up to 50). `community-cloud:cluster` by default. |
+| `clusterAccess` | What machines outside the cluster may reach on its nodes: firewall rules (as in `roles`), each naming the `allowedRole` or `allowedTags` it lets in. |
+
+The API key needs the `networks:list`, `roles:list`, `roles:read`,
+`roles:create`, `hosts:list`, `hosts:create`, `hosts:enroll`,
+`hosts:update`, `tags:create`, `tags:read` and `tags:update` scopes.
+
+**Who reaches the nodes.** The cluster's tag (below) carries the
+cluster's firewall, so every node has it whatever role it enrolled
+under:
+
+- the cluster's nodes reach each other on anything: Cilium's tunnel,
+  the kubelet, the Kubernetes API and the rest;
+- other machines on the network reach only what `clusterAccess` gives
+  their role or tags.
+
+```yaml
+network:
+  nebula:
+    network: home
+    roles:
+      - name: Cluster Access     # the nodes' role: no rules of its own needed
+      - name: Admins             # laptops that run kubectl
+    clusterAccess:
+      - { protocol: TCP, allowedRole: Admins, portRange: { from: 6443, to: 6443 }, description: kubectl }
+      - { protocol: ICMP, allowedRole: Admins }
+```
+
+A `clusterAccess` rule has to name a role or tags; one that names
+neither would let every machine on the network in, and the bundle
+refuses it. The installer owns the tag, so
+its rules are exactly the configuration's, and a rule added to the tag
+in the admin panel is taken off (and said) the next time
+`nebula-network` runs.
+
+Nebula's rules add up: a host is let in if its role's rules or any of
+its tags' rules allow it. So the role the nodes enrol under must not
+let the whole network in, or the tag's care is undone. The installer
+leaves that role's rules alone, since other machines may share it, but
+`verify-nebula-node-role` (and so the doctor) fails while it has a rule
+naming no role and no tags, other than ping (ICMP, which Defined
+Networking's roles allow from everyone by default), and lists any
+other rules it has.
 
 #### Nodes across sites
 
@@ -260,6 +303,42 @@ a node overrides the mesh address, and is checked to be one the node
 has. Afterwards `verify-node-ip` asks the cluster which addresses it
 actually has the node on — the doctor asks too, so a node registered
 somewhere else is found.
+
+**The cluster's tag.** `nebula-network` also keeps a tag on the
+network, `clusterTag`, with the firewall above, and `nebula` gives it
+to every node: new hosts
+are created with it, and hosts registered before it existed get it
+added, keeping their other tags and settings. The tag carries two
+Nebula settings, which keep the mesh off the cluster's own addresses:
+
+- `lighthouse.local_allow_list`: a node doesn't advertise its
+  `cilium_*`, `lxc*`, `docker*`, `br-*` or `veth*` interfaces, or anything in the pod
+  range (`k3s.clusterCidr`, `10.42.0.0/16` by default) or the Service
+  range (`10.43.0.0/16`), as a way to reach it.
+- `lighthouse.remote_allow_list`: a node doesn't try a peer at an
+  address in those ranges.
+
+Without them a node can advertise its `cilium_host` address, which is
+in the pod range. A peer that tries it sends Nebula's traffic through
+Cilium, whose traffic between nodes runs over Nebula, and the link
+between those two nodes dies while every other pair is fine. Because
+the settings are on a tag rather than the whole network, laptops and
+other machines on the same network don't get them. Any other settings
+on the tag, from the admin panel, are kept. The doctor checks the tag
+has them and each node has the tag. dnclient picks a change up the
+next time it fetches its configuration; restarting it
+(`sudo systemctl restart dnclient`) makes that happen at once.
+
+**Nodes at the same site.** Two nodes on one LAN should reach each
+other over it, not out through the internet and back, which is slower
+and varies with whatever else the line is doing. So `nebula` finds the
+private networks each node is on, from its own network cards
+(`192.168.1.0/24`, say, leaving out the mesh, Cilium, Docker and the
+cluster's own ranges), and sets them as its host's `preferred_ranges`:
+of the addresses a peer advertises, Nebula then picks one on a LAN the
+two share. Nodes at other sites have no address there and are reached
+as before. The host's other settings are kept. A node's
+`nebula.preferredRanges` says which ranges instead, and `[]` none.
 
 On a cluster that names no network, both Nebula bundles have no steps
 at all. Preflight stops a configuration that names a network with no
