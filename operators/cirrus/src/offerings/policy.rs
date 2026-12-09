@@ -15,6 +15,13 @@
 //!   once it offers itself: a route can only name a Service in its own
 //!   namespace, so this doesn't widen anything;
 //! - the node itself (`host`), for the kubelet's probes;
+//! - the API server (`kube-apiserver`), for its proxy: `kubectl get
+//!   --raw .../services/<name>:<port>/proxy/...`, `kubectl proxy` and
+//!   tools built on them, which need RBAC's services/proxy or
+//!   pods/proxy anyway. From the control plane's own node that's
+//!   `host`; from any other, `kube-apiserver`. `kubectl port-forward`
+//!   needs nothing: it connects inside the pod's own network namespace,
+//!   which no policy sees;
 //! - the cluster's Prometheus, on any port, for scraping.
 //!
 //! A namespace's builder (`cirrus-builder`, see forge/builder.rs) runs
@@ -29,6 +36,7 @@
 //! naming the same backend each add their own pods, so it's reachable
 //! from each of them and nothing else. Policies only ever select pods
 //! in their own namespace, so an offering can't close anyone else's.
+//! The API server's proxy reaches backends as it does offerings.
 //!
 //! Anything that selects a pod closes it to everything the policies
 //! don't list, so this is all-or-nothing for those pods: every port,
@@ -162,12 +170,12 @@ pub fn backend_policy(
         },
         "spec": {
             "description": format!(
-                "A backend of the ServiceOffering {name}: only its pods, the kubelet and Prometheus may reach it. Written by Cirrus."
+                "A backend of the ServiceOffering {name}: only its pods, the kubelet, the API server's proxy and Prometheus may reach it. Written by Cirrus."
             ),
             "endpointSelector": { "matchLabels": pods },
             "ingress": [
                 { "fromEndpoints": [{ "matchLabels": from_parent }] },
-                { "fromEntities": ["host"] },
+                { "fromEntities": ["host", "kube-apiserver"] },
                 { "fromEndpoints": [scraper_endpoints(scraper)] },
             ],
         },
@@ -188,7 +196,7 @@ pub fn policy(
 ) -> Value {
     let mut ingress = vec![
         json!({ "fromEndpoints": [namespace_endpoints(namespace)] }),
-        json!({ "fromEntities": ["ingress", "host"] }),
+        json!({ "fromEntities": ["ingress", "host", "kube-apiserver"] }),
         json!({ "fromEndpoints": [scraper_endpoints(scraper)] }),
     ];
 
@@ -217,7 +225,7 @@ pub fn policy(
         },
         "spec": {
             "description": format!(
-                "Who may reach the ServiceOffering {name}: its namespace, the namespaces it's shared with on its port, the Gateway, the kubelet and Prometheus. Written by Cirrus."
+                "Who may reach the ServiceOffering {name}: its namespace, the namespaces it's shared with on its port, the Gateway, the kubelet, the API server's proxy and Prometheus. Written by Cirrus."
             ),
             "endpointSelector": { "matchLabels": pods },
             "ingress": ingress,
@@ -337,7 +345,7 @@ mod tests {
             ingress[0]["fromEndpoints"][0]["matchLabels"],
             json!({ "k8s:io.kubernetes.pod.namespace": "catalogue" })
         );
-        assert_eq!(ingress[1]["fromEntities"], json!(["ingress", "host"]));
+        assert_eq!(ingress[1]["fromEntities"], json!(["ingress", "host", "kube-apiserver"]));
         assert_eq!(
             ingress[2]["fromEndpoints"][0]["matchLabels"],
             json!({
@@ -425,7 +433,7 @@ mod tests {
                     "app": "models-router",
                     "k8s:io.kubernetes.pod.namespace": "cc-ai",
                 } }] },
-                { "fromEntities": ["host"] },
+                { "fromEntities": ["host", "kube-apiserver"] },
                 { "fromEndpoints": [{ "matchLabels": {
                     "k8s:io.kubernetes.pod.namespace": "community-cloud",
                     "app.kubernetes.io/name": "prometheus",

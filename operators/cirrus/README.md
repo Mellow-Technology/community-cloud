@@ -605,19 +605,23 @@ connections only from:
 | The namespaces in `shareWith` | the offering's port |
 | The Gateway, for an application that's routed publicly | any port |
 | The node, for the kubelet's probes | any port |
+| The API server, for its proxy (`kubectl get --raw …/services/<name>:<port>/proxy/…`, `kubectl proxy`) | any port |
 | The cluster's Prometheus (`CIRRUS_PROMETHEUS_NAMESPACE`) | any port |
 
 and nothing else, on any port: a policy closes the pods it covers to
 everything it doesn't list. A namespace's builder (`cirrus-builder`)
 is left out of both namespace rules, since it runs whatever a
-repository's Dockerfile says. Several offerings of the same pods let in
+repository's Dockerfile says. `kubectl port-forward` and `kubectl exec`
+keep working: they reach the pod inside its own network namespace,
+which no policy sees. Several offerings of the same pods let in
 what any of them does. What the pods connect out to is left alone.
 
 **Backends.** Pods an offering keeps to itself, such as the workers
 behind a router, go in `backends`, by a Service in its namespace or by
 label (which also covers pods added later). Each gets a policy of its
 own, `cirrus-offering-<name>-backend-<hash>`, that lets in only the
-offering's own pods, on any port, plus the node and Prometheus. Not
+offering's own pods, on any port, plus the node, the API server's
+proxy and Prometheus. Not
 their namespace, and not the Gateway: a backend is for what's never
 reached any other way. Several offerings may name the same pods, and
 each of their pods may then reach them. A backend the offering stops
