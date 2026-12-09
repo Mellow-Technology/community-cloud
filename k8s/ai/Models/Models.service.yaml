@@ -25,9 +25,10 @@ spec:
 # apis needs Cirrus 0.12 or later, whose CRD has it: an older one's
 # refuses the field.
 #
-# Shared with cc-office for its applications to connect to. This is
-# what hands out the address; nothing yet stops other pods reaching it
-# (CC-49).
+# Shared with cc-office for its applications to connect to. Cirrus
+# 0.16 and later also keep other namespaces' pods from reaching the
+# router, with a CiliumNetworkPolicy (operators/cirrus/README.md, "Who
+# can reach it").
 apiVersion: community-cloud.technology/v1alpha1
 kind: ServiceOffering
 metadata:

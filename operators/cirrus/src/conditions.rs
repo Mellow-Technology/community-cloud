@@ -24,6 +24,11 @@ pub const LABELS_READ: &str = "LabelsRead";
 /// while one is being moved (reconcile/moves.rs), or a move failed.
 /// Only set once a volume asks for a node.
 pub const VOLUMES_PLACED: &str = "VolumesPlaced";
+/// A ServiceOffering's: whether its CiliumNetworkPolicy is in force,
+/// so `shareWith` is kept by the network and not only by who's given
+/// the address (offerings/policy.rs). Not part of Ready: an offering
+/// without one still works, as it did before.
+pub const NETWORK_POLICY: &str = "NetworkPolicy";
 
 /// Set a condition in `conditions`, keeping its transition time when
 /// its status hasn't changed.

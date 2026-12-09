@@ -592,6 +592,33 @@ a connection from another namespace is refused in `Provisioned`. An
 offering's status lists every application connected to it, and whether
 each may.
 
+**Who can reach it.** The network keeps to `shareWith` too. Cirrus
+gives each offering a CiliumNetworkPolicy, `cirrus-offering-<name>`,
+owned by it, on the pods its Service picks. Those pods then take
+connections only from:
+
+| From | On |
+|---|---|
+| Its own namespace | any port |
+| The namespaces in `shareWith` | the offering's port |
+| The Gateway, for an application that's routed publicly | any port |
+| The node, for the kubelet's probes | any port |
+| The cluster's Prometheus (`CIRRUS_PROMETHEUS_NAMESPACE`) | any port |
+
+and nothing else, on any port: a policy closes the pods it covers to
+everything it doesn't list. A namespace's builder (`cirrus-builder`)
+is left out of both namespace rules, since it runs whatever a
+repository's Dockerfile says. Several offerings of the same pods let in
+what any of them does. What the pods connect out to is left alone.
+
+The offering's `NetworkPolicy` condition says whether Cilium has the
+policy in force (`Enforced`), or why not: `Pending` until Cilium has
+taken it, `NoCilium` on a cluster without Cilium, `NoSelector` for a
+Service that doesn't pick its pods by label, and `Off` when
+`CIRRUS_OFFERING_POLICIES` is `false`. None of them stop the offering
+working; without the policy, any pod in the cluster can reach it, as
+before.
+
 **Credentials** go only as far as the namespace. A pod can only read
 Secrets in its own, so `secret`'s keys (`username` and `password`
 become `SEARCH_USERNAME` and `SEARCH_PASSWORD`) reach connections from
@@ -925,6 +952,8 @@ names the installer uses.
 | `CIRRUS_CLUSTER_ISSUER` | `cc-lets-encrypt` |
 | `CIRRUS_DNS_NAMESPACE` | `external-dns`, where DnsProviders' ExternalDNS instances and credentials are |
 | `CIRRUS_CLUSTER_DOMAIN` | empty. The installer sets `{values.domain.main}`, hashed into each instance's TXT owner ID |
+| `CIRRUS_OFFERING_POLICIES` | `true`: each ServiceOffering gets a CiliumNetworkPolicy keeping to `shareWith`. `false` takes them away |
+| `CIRRUS_PROMETHEUS_NAMESPACE` | `community-cloud`, where the Prometheus those policies let scrape runs |
 | `RUST_LOG` | `info` |
 
 ## Developing

@@ -50,8 +50,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         result = server => result?,
         () = reconcile::run(client.clone(), settings.clone()) => {}
         () = dns::controller::run(client.clone(), settings.clone()) => {}
-        () = capabilities::controller::run(client.clone(), settings) => {}
-        () = offerings::controller::run(client) => {}
+        () = capabilities::controller::run(client.clone(), settings.clone()) => {}
+        () = offerings::controller::run(client, settings) => {}
     }
     Ok(())
 }

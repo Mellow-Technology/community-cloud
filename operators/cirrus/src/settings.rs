@@ -58,6 +58,14 @@ pub struct Settings {
     /// The image a volume's move copies with: rsync, and a shell. Left
     /// unset, Cirrus's own rsync image for its version.
     pub rsync_image: Option<String>,
+    /// Whether each ServiceOffering gets a CiliumNetworkPolicy that
+    /// lets in only who it's shared with (offerings/policy.rs). On
+    /// unless CIRRUS_OFFERING_POLICIES is "false", for a cluster
+    /// without Cilium or one being moved over a little at a time.
+    pub offering_policies: bool,
+    /// Where the cluster's Prometheus runs, which those policies let
+    /// scrape the pods they cover.
+    pub prometheus_namespace: String,
 }
 
 impl Default for Settings {
@@ -89,6 +97,8 @@ impl Default for Settings {
             dns_namespace: "external-dns".to_string(),
             cluster_domain: String::new(),
             rsync_image: None,
+            offering_policies: true,
+            prometheus_namespace: "community-cloud".to_string(),
         }
     }
 }
@@ -129,6 +139,10 @@ impl Settings {
             dns_namespace: read("CIRRUS_DNS_NAMESPACE", defaults.dns_namespace),
             cluster_domain: read("CIRRUS_CLUSTER_DOMAIN", defaults.cluster_domain),
             rsync_image: env::var("CIRRUS_RSYNC_IMAGE").ok().filter(|v| !v.is_empty()),
+            offering_policies: env::var("CIRRUS_OFFERING_POLICIES")
+                .map(|v| !v.trim().eq_ignore_ascii_case("false"))
+                .unwrap_or(defaults.offering_policies),
+            prometheus_namespace: read("CIRRUS_PROMETHEUS_NAMESPACE", defaults.prometheus_namespace),
         }
     }
 

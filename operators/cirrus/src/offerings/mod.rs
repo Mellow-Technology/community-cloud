@@ -32,6 +32,7 @@
 //! implementation of that specification could bind to it too.
 
 pub mod controller;
+pub mod policy;
 
 use std::collections::BTreeMap;
 
