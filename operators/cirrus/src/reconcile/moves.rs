@@ -401,6 +401,8 @@ fn copy_pod(
         security_context: Some(PodSecurityContext {
             run_as_user: Some(0),
             run_as_group: Some(0),
+            // chown and chmod are allowed by the default profile
+            seccomp_profile: Some(super::workload::runtime_default_seccomp()),
             ..Default::default()
         }),
         image_pull_secrets: super::workload::pull_secrets(app),
@@ -885,6 +887,8 @@ mod tests {
         let script = &pod.containers[0].command.as_ref().unwrap()[2];
         assert!(script.contains(&format!("rsync://cirrus@{copy}:873/data/")));
         assert!(script.contains("--checksum --dry-run"));
-        assert_eq!(pod.security_context.unwrap().run_as_user, Some(0));
+        let security = pod.security_context.unwrap();
+        assert_eq!(security.run_as_user, Some(0));
+        assert_eq!(security.seccomp_profile.unwrap().type_, "RuntimeDefault");
     }
 }

@@ -160,6 +160,18 @@ gets `worker-gpu`, and one with `"gateway": true` gets `gateway`.
 | `signInClients` | — | Clients in Authentik, besides Headlamp's and Meteorologist's, whose tokens the API server accepts — `{ "application": "<slug>", "clientId": "<id>" }` each, such as one made for kubectl. See [signing in to the cluster](#signing-in-to-the-cluster). |
 | `kubeconfig` | `/etc/rancher/k3s/k3s.yaml` | Where kubectl should look, for a cluster this didn't build. |
 
+Every node's kubelet is given `seccompDefault: true`, in a drop-in at
+`/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/50-community-cloud.conf`.
+A `--kubelet-arg` doesn't take, because K3s's own drop-in overrides it.
+A pod that names no seccomp profile then gets the container runtime's
+default one, rather than none, which would leave it free to make any
+system call. The k3s bundle writes the file and restarts K3s when it
+changes. The doctor reports a node where it's off. The setting applies only to
+containers as they're created, so after changing a node, drain it to
+have its pods recreated. A workload that really needs more than the
+default sets `seccompProfile` in its own manifest, with a comment
+saying why.
+
 ### `network`
 
 Kernel networking settings sit at the top of this section; everything

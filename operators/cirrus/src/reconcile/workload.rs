@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 
 use k8s_openapi::api::apps::v1::{Deployment, DeploymentSpec, DeploymentStatus, DeploymentStrategy};
 use k8s_openapi::api::core::v1::{
-    Container, ContainerPort, EnvFromSource, EnvVar, HTTPGetAction, LocalObjectReference, PodSpec, PodTemplateSpec,
-    Probe, ResourceRequirements, SecretEnvSource, Service, ServicePort, ServiceSpec,
+    Container, ContainerPort, EnvFromSource, EnvVar, HTTPGetAction, LocalObjectReference, PodSecurityContext, PodSpec,
+    PodTemplateSpec, Probe, ResourceRequirements, SeccompProfile, SecretEnvSource, Service, ServicePort, ServiceSpec,
 };
 use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelector;
@@ -25,6 +25,27 @@ use crate::crd::{WebApplication, labels, selector};
 // What the first draft of this resource promised an application that
 // didn't say, and enough for most small web servers
 const DEFAULT_MEMORY: &str = "256Mi";
+
+/// The container runtime's default seccomp profile, which refuses the
+/// system calls behind most container escapes (`keyctl`, `bpf`,
+/// `unshare`, `mount` and the like) and that almost no application
+/// notices. Asked for on every pod Cirrus makes rather than left to the
+/// kubelet's `seccompDefault`, so a cluster with it off still gets it.
+pub fn runtime_default_seccomp() -> SeccompProfile {
+    SeccompProfile {
+        type_: "RuntimeDefault".to_string(),
+        localhost_profile: None,
+    }
+}
+
+/// A pod's security context with nothing but the default seccomp
+/// profile, for the pods that ask for nothing else.
+pub fn pod_security_context() -> PodSecurityContext {
+    PodSecurityContext {
+        seccomp_profile: Some(runtime_default_seccomp()),
+        ..Default::default()
+    }
+}
 
 /// What every container Cirrus runs for an application shares: the
 /// image, the environment and the resources.
@@ -129,6 +150,7 @@ pub fn deployment(app: &WebApplication, image: &str, port: i32, env_from: &[Stri
                     runtime_class_name: super::gpu::runtime_class(app),
                     volumes: super::volumes::pod_volumes(app),
                     node_selector: node_selector(app),
+                    security_context: Some(pod_security_context()),
                     ..Default::default()
                 }),
             },
@@ -218,6 +240,14 @@ mod tests {
         assert_eq!(pod.containers[0].image.as_deref(), Some("img@sha256:1"));
         let env_from = pod.containers[0].env_from.clone().unwrap();
         assert_eq!(env_from[0].secret_ref.as_ref().unwrap().name, "shop-postgres");
+    }
+
+    #[test]
+    fn asks_for_the_runtime_default_seccomp_profile() {
+        let built = deployment(&app(), "img@sha256:1", 8080, &[], &[]);
+        let pod = built.spec.unwrap().template.spec.unwrap();
+        let profile = pod.security_context.unwrap().seccomp_profile.unwrap();
+        assert_eq!(profile.type_, "RuntimeDefault");
     }
 
     #[test]

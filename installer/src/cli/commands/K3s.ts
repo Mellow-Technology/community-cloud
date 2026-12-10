@@ -22,6 +22,10 @@
  * found on the node before K3s is installed, rather than whatever its
  * default route happens to be; see getNodeIp.
  *
+ * And every kubelet gives a pod that names no seccomp profile the
+ * container runtime's default one, rather than none; see
+ * KUBELET_CONFIG.
+ *
  * Requires:
  * - curl
  * - sudo, which the K3s install script uses itself for the privileged
@@ -87,6 +91,48 @@ const NODE_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
  * replacing them.
  */
 const ALWAYS_DISABLED = ["traefik", "servicelb", "local-storage"];
+
+/**
+ * Where K3s points the kubelet for its drop-in configuration, and the
+ * file Community Cloud adds there.
+ *
+ * A drop-in rather than a --kubelet-arg, because a flag doesn't take:
+ * K3s starts the kubelet with --config-dir and writes its own settings
+ * there as a whole KubeletConfiguration, and with that in play a field
+ * the files leave out comes back false whatever the flag said. Seen on
+ * K3s v1.36.5: "--seccomp-default=true" on the command line, and
+ * "seccompDefault": false in what the kubelet reported. Files in the
+ * directory are merged in name order after K3s's own 00-k3s-defaults,
+ * and K3s leaves other files there alone.
+ */
+const KUBELET_CONFIG_DIR = "/var/lib/rancher/k3s/agent/etc/kubelet.conf.d";
+const KUBELET_CONFIG_PATH = `${KUBELET_CONFIG_DIR}/50-community-cloud.conf`;
+
+/**
+ * What every kubelet is given, server or agent.
+ *
+ * - seccompDefault: a pod that doesn't ask for a seccomp profile gets
+ *   the runtime's default one (RuntimeDefault) instead of none. Left
+ *   off, which is Kubernetes's own default, such a pod can make every
+ *   system call — keyctl, bpf, unshare, mount, pivot_root — and those
+ *   are behind a good share of container escapes and kernel privilege
+ *   escalations. The default profile refuses them and almost no
+ *   application notices. Privileged containers are exempt, as the
+ *   kubelet never filters them, and a workload that really needs more
+ *   says so in its own manifest. It applies to containers as they're
+ *   created, so pods already running keep what they started with
+ *   until they're replaced.
+ */
+export const KUBELET_CONFIG = [
+  "apiVersion: kubelet.config.k8s.io/v1beta1",
+  "kind: KubeletConfiguration",
+  "seccompDefault: true",
+  "",
+].join("\n");
+
+// How the doctor finds the setting in what a kubelet reports of its
+// configuration
+const SECCOMP_DEFAULT_PATTERN = '"seccompDefault":[a-z]*';
 
 /**
  * The k3s section of a Community Cloud configuration.
@@ -584,6 +630,35 @@ export const K3sCommands: CommandSpec[] = [
   ...signInCommands(),
 
   /**
+   * Give the kubelet Community Cloud's own settings, before K3s is
+   * installed or restarted with them.
+   *
+   * Written ahead of the install so a new node's kubelet starts with
+   * them. On a node already running, the install script only restarts
+   * K3s when its unit changes, and this file isn't part of the unit,
+   * so a changed file restarts K3s here instead. An unchanged one
+   * leaves it be.
+   */
+  {
+    name: "write-kubelet-config",
+    description: "Write the kubelet's settings, and restart K3s if they changed",
+    command: (_config: CloudConfig, context: any) => {
+      const service = getServiceName(context);
+
+      return [
+        `sudo mkdir -p ${KUBELET_CONFIG_DIR} || { echo "Couldn't create ${KUBELET_CONFIG_DIR}" >&2; exit 1; }`,
+        "staged=$(mktemp)",
+        'cat > "$staged"',
+        `if sudo cmp -s "$staged" ${KUBELET_CONFIG_PATH}; then changed=no; else sudo install -o root -g root -m 0644 "$staged" ${KUBELET_CONFIG_PATH} || { rm -f "$staged"; echo "Couldn't write ${KUBELET_CONFIG_PATH}" >&2; exit 1; }; changed=yes; fi`,
+        'rm -f "$staged"',
+        `if [ "$changed" = no ]; then echo "${KUBELET_CONFIG_PATH} is current"; elif systemctl is-active --quiet ${service}; then sudo systemctl restart ${service} || { echo "Wrote ${KUBELET_CONFIG_PATH}, but couldn't restart ${service} for the kubelet to read it" >&2; exit 1; }; echo "wrote ${KUBELET_CONFIG_PATH} and restarted ${service}"; else echo "wrote ${KUBELET_CONFIG_PATH}"; fi`,
+      ];
+    },
+    stdin: () => KUBELET_CONFIG,
+    output: OutputType.Raw,
+  },
+
+  /**
    * Install the servers.
    *
    * Servers and agents are two steps rather than one because they are
@@ -771,6 +846,47 @@ export const K3sCommands: CommandSpec[] = [
         `running=$(kubectl get node ${name} -o jsonpath='{.status.nodeInfo.kubeletVersion}') || { echo "The cluster has no node called ${nodeName}" >&2; exit 1; }`,
         `[ "$running" = ${quoteForShell(version)} ] || { echo "${nodeName} is running K3s \${running:-unknown}, not ${version}, which \\"k3s.version\\" pins. Run the k3s bundle on it again to bring it in line." >&2; exit 1; }`,
         `echo "K3s $running"`,
+      ];
+    },
+    output: OutputType.Raw,
+  },
+
+  /**
+   * Check the node's kubelet gives pods the runtime's seccomp profile
+   * when they don't name one.
+   *
+   * Asked of the kubelet itself, through the API server, since what it
+   * ended up with is what counts. The file being there isn't enough: a
+   * node installed before it, one whose K3s hasn't restarted since, or
+   * one with another drop-in turning it back off all read as what they
+   * are. A kubelet with the setting off may leave it out of what it
+   * reports altogether, so missing counts as off. Waits a while first,
+   * when it can, for a kubelet that has only just restarted.
+   */
+  {
+    name: "verify-seccomp-default",
+    purpose: CommandPurpose.Verify,
+    description: "Verify the node's kubelet applies the default seccomp profile",
+    runOn: CommandTarget.ControlPlane,
+
+    // kubectl, so it runs on a server, once for each node it asks about
+    scope: CommandScope.EachNode,
+    env: buildKubeEnv,
+    command: (_config: CloudConfig, context: any) => {
+      const nodeName = getClusterNodeName(context);
+      const name = quoteForShell(nodeName);
+
+      const path = `/api/v1/nodes/${name}/proxy/configz`;
+
+      return [
+        waitUntil(
+          `kubectl get --raw ${path} 2>/dev/null | grep -qF '"seccompDefault":true'`,
+          getWaitSeconds(context, READY_TIMEOUT_SECONDS),
+        ),
+        `configz=$(kubectl get --raw ${path}) || { echo "Couldn't read ${nodeName}'s kubelet configuration" >&2; exit 1; }`,
+        `setting=$(printf '%s' "$configz" | grep -o '${SECCOMP_DEFAULT_PATTERN}' | head -n 1 | cut -d: -f2)`,
+        `[ "$setting" = true ] || { echo "${nodeName}'s kubelet has seccompDefault \${setting:-unset}, so a pod that names no seccomp profile runs with none and can make any system call. Run the k3s bundle on it again, which writes ${KUBELET_CONFIG_PATH} and restarts K3s, then drain it so its pods are recreated with the profile." >&2; exit 1; }`,
+        'echo "seccompDefault true"',
       ];
     },
     output: OutputType.Raw,
