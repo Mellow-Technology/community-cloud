@@ -289,6 +289,9 @@ const builtInPackages: PackageDefinition[] = [
 
         // After the cluster, since a role belongs to one
         "embed://apps/office/Office.roles.yaml",
+
+        // Who can reach it
+        "embed://networking/policies/Postgres.policy.yaml",
       ],
     },
 
@@ -497,6 +500,7 @@ const builtInPackages: PackageDefinition[] = [
         // Once the operator's webhook answers, which the retries in
         // applying a manifest wait out
         "embed://apps/office/RabbitmqCluster.yaml",
+        "embed://networking/policies/RabbitMQ.policy.yaml",
       ],
     },
     serverSideApply: true,
@@ -522,7 +526,7 @@ const builtInPackages: PackageDefinition[] = [
       // Redis is in cc-office, with the applications using it, and its
       // password has to have somewhere to go before it does
       before: ["embed://apps/office/Office.namespace.yaml"],
-      after: ["embed://apps/office/RedisStandalone.yaml"],
+      after: ["embed://apps/office/RedisStandalone.yaml", "embed://networking/policies/Redis.policy.yaml"],
     },
 
     // Every application in cc-office reaches the one Redis, and so
@@ -574,7 +578,7 @@ const builtInPackages: PackageDefinition[] = [
       // Redis is, and its root password has to have somewhere to go
       // first
       before: ["embed://apps/office/Office.namespace.yaml"],
-      after: ["embed://apps/office/MariaDB.yaml"],
+      after: ["embed://apps/office/MariaDB.yaml", "embed://networking/policies/MariaDB.policy.yaml"],
     },
 
     // The root password. Only the operator connects as root, to make
@@ -1094,6 +1098,9 @@ const builtInPackages: PackageDefinition[] = [
         "embed://apps/picoclaw/Picoclaw.config.yaml",
         "embed://apps/picoclaw/Picoclaw.yaml",
         "embed://apps/picoclaw/Picoclaw.network.yaml",
+
+        // In through its gate only, out to the internet only
+        "embed://networking/policies/Picoclaw.policy.yaml",
       ],
     },
 
@@ -1176,6 +1183,9 @@ const builtInPackages: PackageDefinition[] = [
       after: [
         "embed://storage/SeaweedFS/SeaweedFS.yaml",
         "embed://storage/SeaweedFS/SeaweedFS.network.yaml",
+
+        // Only S3 for anyone outside its namespace
+        "embed://networking/policies/SeaweedFS.policy.yaml",
       ],
     },
 

@@ -1,0 +1,54 @@
+# Who reaches SeaweedFS.
+#
+# S3 (8333) from anywhere in the cluster, and from the Gateway, which
+# serves it outside: S3 has its own keys, one user per bucket.
+#
+# The master, the volume servers and the filer only from their own
+# namespace (each other, the operator and its jobs) and from
+# community-cloud, where Prometheus scrapes them. Their HTTP APIs have
+# no keys of their own, so the filer in particular would otherwise read
+# and write any bucket for whoever asked, around S3's.
+#
+# The node for probes, the API server for port-forward.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: seaweedfs
+  namespace: seaweedfs
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  description: "SeaweedFS: S3 for the cluster and the Gateway, the rest for its own namespace and monitoring"
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: seaweedfs
+  ingress:
+    - fromEndpoints:
+        - {}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: community-cloud
+    - fromEntities:
+        - host
+        - kube-apiserver
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: seaweedfs-s3
+  namespace: seaweedfs
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  description: "SeaweedFS's S3 gateway, for the cluster and from outside"
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: seaweedfs
+      app.kubernetes.io/component: s3
+  ingress:
+    - fromEntities:
+        - cluster
+        - ingress
+      toPorts:
+        - ports:
+            - port: "8333"
+              protocol: TCP

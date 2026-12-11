@@ -773,6 +773,22 @@ spec:
                   - port
                   type: object
                 type: array
+              imageUsers:
+                description: |-
+                  The user each image runs as, from its Dockerfile's USER, for
+                  the images deployed and about to be. Empty when it names none,
+                  which is root.
+                items:
+                  properties:
+                    image:
+                      type: string
+                    user:
+                      default: ''
+                      type: string
+                  required:
+                  - image
+                  type: object
+                type: array
               lastChecked:
                 description: |-
                   When the forge was last asked for the newest pipeline, as

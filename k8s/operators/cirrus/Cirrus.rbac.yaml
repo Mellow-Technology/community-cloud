@@ -80,9 +80,12 @@ rules:
   - apiGroups: ["community-cloud.technology"]
     resources: ["dnsproviders/status"]
     verbs: ["get", "patch", "update"]
+  # Namespaces are read to learn what each may have. Each builder gets
+  # one of its own, made and labelled here, and owned by the namespace
+  # it builds for, which deletes it (operators/cirrus/src/forge/builder.rs)
   - apiGroups: [""]
     resources: ["namespaces"]
-    verbs: ["get", "list", "watch"]
+    verbs: ["get", "list", "watch", "create", "patch", "update"]
   # Read only: which GPUs the nodes' device plugins offer, for the
   # capabilities each namespace is told about
   - apiGroups: [""]
@@ -135,10 +138,11 @@ rules:
   # cirrus-capabilities one written in each namespace
   # (operators/cirrus/src/capabilities). Kubernetes can't limit creating
   # to a name, so the rule is for ConfigMaps, and Cirrus only ever
-  # writes its own.
+  # writes its own. Delete for one thing only: a builder's scripts, left
+  # in a namespace from before builders had namespaces of their own.
   - apiGroups: [""]
     resources: ["configmaps"]
-    verbs: ["get", "list", "watch", "create", "patch", "update"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
   - apiGroups: [""]
     resources: ["resourcequotas"]
     verbs: ["get", "list"]

@@ -1,0 +1,53 @@
+# Picoclaw is an agent that runs commands, so what it can reach and
+# what can reach it are both kept small.
+#
+# In: only from its own oauth2-proxy, which signs people in through
+# Authentik first. Its Service would otherwise answer any pod in the
+# cluster, around the sign in.
+#
+# Out: DNS, and the internet, where its model providers and chat
+# services are. Nothing else in the cluster: not the databases beside
+# it in cc-office, not other tenants. Pointed at a model on the cluster
+# itself, it needs an egress rule for that too.
+#
+# The node for probes, the API server for port-forward.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: picoclaw
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  description: "Picoclaw: in through its gate only, out to DNS and the internet"
+  endpointSelector:
+    matchLabels:
+      app: picoclaw
+    matchExpressions:
+      # Its gate carries the same app label
+      - key: role
+        operator: NotIn
+        values: ["oauth2-proxy"]
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: picoclaw
+            role: oauth2-proxy
+      toPorts:
+        - ports:
+            - port: "18800"
+              protocol: TCP
+    - fromEntities:
+        - host
+        - kube-apiserver
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+    - toEntities:
+        - world

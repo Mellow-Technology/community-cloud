@@ -14,7 +14,10 @@
 //! here. The user and its keys do go.
 //!
 //! Names carry the namespace, since S3 users and bucket names are one
-//! list for the whole of SeaweedFS.
+//! list for the whole of SeaweedFS, and end in a hash so no two
+//! applications can share one; see `shared`. A name some other
+//! namespace's resource already gives SeaweedFS is refused rather
+//! than shared.
 
 use k8s_openapi::api::core::v1::{EnvVar, EnvVarSource, Namespace, Secret, SecretKeySelector};
 use kube::Api;
@@ -23,7 +26,6 @@ use serde_json::{Value, json};
 use super::{Context, Outcome, Provided, owner_reference};
 use crate::crd::{WebApplication, labels};
 use crate::error::{Error, Result};
-use crate::naming::shared_name;
 use crate::resources::{self, BUCKET, S3_CREDENTIALS, S3_IDENTITY};
 
 // What SeaweedFS's ResourceReferenceGrant selects on, in
@@ -49,7 +51,9 @@ pub async fn ensure(ctx: &Context, app: &WebApplication) -> Result<Outcome> {
         )));
     }
 
-    for (kind, object) in build(app, &ctx.settings) {
+    let shared = super::shared::bucket_name(ctx, app).await?;
+    super::shared::claim_in_seaweedfs(ctx, app, &shared).await?;
+    for (kind, object) in build(app, &ctx.settings, &shared) {
         resources::apply_dynamic(&ctx.client, kind, object).await?;
     }
 
@@ -65,15 +69,18 @@ pub async fn ensure(ctx: &Context, app: &WebApplication) -> Result<Outcome> {
     }
     Ok(Outcome::Ready(Provided {
         env_from: vec![],
-        env: env(app, &ctx.settings),
+        env: env(app, &ctx.settings, &shared),
     }))
 }
 
 /// The identity, credentials and bucket, as the SeaweedFS operator
 /// takes them.
-pub fn build(app: &WebApplication, settings: &crate::settings::Settings) -> Vec<(&'static resources::Kind, Value)> {
+pub fn build(
+    app: &WebApplication,
+    settings: &crate::settings::Settings,
+    shared: &str,
+) -> Vec<(&'static resources::Kind, Value)> {
     let (namespace, name) = super::identity(app);
-    let shared = shared_name(&namespace, &name);
     let owner = owner_reference(app);
     let metadata = |object_name: &str| {
         json!({
@@ -101,7 +108,7 @@ pub fn build(app: &WebApplication, settings: &crate::settings::Settings) -> Vec<
             json!({
                 "apiVersion": S3_IDENTITY.api_version(),
                 "kind": S3_IDENTITY.kind,
-                "metadata": metadata(&shared),
+                "metadata": metadata(shared),
                 "spec": { "seaweedRef": seaweed },
             }),
         ),
@@ -110,7 +117,7 @@ pub fn build(app: &WebApplication, settings: &crate::settings::Settings) -> Vec<
             json!({
                 "apiVersion": S3_CREDENTIALS.api_version(),
                 "kind": S3_CREDENTIALS.kind,
-                "metadata": metadata(&shared),
+                "metadata": metadata(shared),
                 "spec": {
                     "seaweedRef": seaweed,
                     "identityRef": { "name": shared },
@@ -123,7 +130,7 @@ pub fn build(app: &WebApplication, settings: &crate::settings::Settings) -> Vec<
             json!({
                 "apiVersion": BUCKET.api_version(),
                 "kind": BUCKET.kind,
-                "metadata": metadata(&shared),
+                "metadata": metadata(shared),
                 "spec": bucket_spec,
             }),
         ),
@@ -132,8 +139,8 @@ pub fn build(app: &WebApplication, settings: &crate::settings::Settings) -> Vec<
 
 /// The variables AWS's SDKs read on their own, and plainer ones for
 /// everything else.
-pub fn env(app: &WebApplication, settings: &crate::settings::Settings) -> Vec<EnvVar> {
-    let (namespace, name) = super::identity(app);
+pub fn env(app: &WebApplication, settings: &crate::settings::Settings, bucket: &str) -> Vec<EnvVar> {
+    let (_, name) = super::identity(app);
     let secret = format!("{name}-s3");
     let plain = |key: &str, value: String| EnvVar {
         name: key.to_string(),
@@ -154,7 +161,7 @@ pub fn env(app: &WebApplication, settings: &crate::settings::Settings) -> Vec<En
     };
     let mut variables = vec![
         plain("S3_ENDPOINT", settings.s3_endpoint.clone()),
-        plain("S3_BUCKET", shared_name(&namespace, &name)),
+        plain("S3_BUCKET", bucket.to_string()),
         plain("S3_REGION", REGION.to_string()),
         from_secret("S3_ACCESS_KEY_ID", "accessKey"),
         from_secret("S3_SECRET_ACCESS_KEY", "secretKey"),
@@ -182,14 +189,17 @@ mod tests {
     fn the_public_address_is_given_only_when_there_is_one() {
         let app = app();
         let names = |settings: &Settings| -> Vec<String> {
-            env(&app, settings).into_iter().map(|variable| variable.name).collect()
+            env(&app, settings, "team-shop")
+                .into_iter()
+                .map(|variable| variable.name)
+                .collect()
         };
         assert!(!names(&Settings::default()).contains(&"S3_PUBLIC_ENDPOINT".to_string()));
         let public = Settings {
             s3_public_endpoint: Some("https://storage.example.org".into()),
             ..Settings::default()
         };
-        let given = env(&app, &public);
+        let given = env(&app, &public, "team-shop");
         let endpoint = given
             .iter()
             .find(|variable| variable.name == "S3_PUBLIC_ENDPOINT")
@@ -203,11 +213,13 @@ mod tests {
         app.spec.bucket = Some(crate::crd::BucketSpec {
             quota: Some("5Gi".into()),
         });
-        let built = build(&app, &Settings::default());
+        let built = build(&app, &Settings::default(), "team-shop-1a2b3c4d");
         let (kind, bucket) = &built[2];
         assert_eq!(kind.kind, "Bucket");
-        assert_eq!(bucket["spec"]["name"], "team-shop");
-        assert_eq!(bucket["spec"]["access"][0]["user"], "team-shop");
+        assert_eq!(bucket["metadata"]["name"], "team-shop-1a2b3c4d");
+        assert_eq!(bucket["spec"]["name"], "team-shop-1a2b3c4d");
+        assert_eq!(bucket["spec"]["access"][0]["user"], "team-shop-1a2b3c4d");
+        assert_eq!(built[0].1["metadata"]["name"], "team-shop-1a2b3c4d");
         assert_eq!(bucket["spec"]["quota"]["size"], "5Gi");
         assert_eq!(bucket["spec"]["clusterRef"]["namespace"], "seaweedfs");
         assert_eq!(built[1].1["spec"]["secretRef"]["name"], "shop-s3");

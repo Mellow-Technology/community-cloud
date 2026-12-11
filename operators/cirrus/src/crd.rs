@@ -584,6 +584,11 @@ pub struct WebApplicationStatus {
     /// to be, so a registry is asked once per image.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub image_ports: Vec<ImagePort>,
+    /// The user each image runs as, from its Dockerfile's USER, for
+    /// the images deployed and about to be. Empty when it names none,
+    /// which is root.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub image_users: Vec<ImageUser>,
     /// Which of its secrets and shared values have a value, never what
     /// it is: for those who can read the application but not Secrets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -736,6 +741,14 @@ pub struct ValueStatus {
 pub struct ImagePort {
     pub image: String,
     pub port: i32,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageUser {
+    pub image: String,
+    #[serde(default)]
+    pub user: String,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]

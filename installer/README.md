@@ -157,6 +157,7 @@ gets `worker-gpu`, and one with `"gateway": true` gets `gateway`.
 | `clusterCidr` | `10.42.0.0/16` | The pod network. Wants to agree with the Cilium values. |
 | `disable` | — | Packaged components to leave out, e.g. `metrics-server`. `traefik`, `servicelb` and `local-storage` are *always* left out whatever this says — Cilium's Envoy serves the Gateway API, Cilium's own IP management hands out load balancer addresses, and TopoLVM provisions local volumes. K3s's local-path provisioner also claims to be the default storage class, and Kubernetes allows only one. |
 | `extraServerArgs`, `extraAgentArgs` | — | Anything else to pass through. |
+| `podSecurityExemptions` | — | Namespaces Pod Security leaves alone, besides the ones that are always exempt. See [Pod Security](#pod-security). |
 | `signInClients` | — | Clients in Authentik, besides Headlamp's and Meteorologist's, whose tokens the API server accepts — `{ "application": "<slug>", "clientId": "<id>" }` each, such as one made for kubectl. See [signing in to the cluster](#signing-in-to-the-cluster). |
 | `kubeconfig` | `/etc/rancher/k3s/k3s.yaml` | Where kubectl should look, for a cluster this didn't build. |
 
@@ -171,6 +172,24 @@ containers as they're created, so after changing a node, drain it to
 have its pods recreated. A workload that really needs more than the
 default sets `seccompProfile` in its own manifest, with a comment
 saying why.
+
+#### Pod Security
+
+The API server holds every namespace to Pod Security's `baseline`
+unless it's exempt. Pods in those namespaces can't be privileged, use
+the host's namespaces or filesystem, or add capabilities beyond a short
+list. `restricted` is warned about, so what stands in its way shows up
+on `kubectl apply`. The k3s bundle writes the settings to
+`/etc/rancher/k3s/pod-security.yaml` on each server, restarting K3s
+there when they change, and the doctor checks that a privileged pod is
+refused in `default`.
+
+Always exempt are the namespaces holding the node's own plumbing or
+models that need capabilities: `kube-system`, `topolvm-system`,
+`nvidia-device-plugin`, `community-cloud`, `cc-ai` and `tailscale`.
+Cirrus runs each namespace's builder in a namespace of its own,
+`cirrus-builds-<namespace>`, labelled `privileged`, which nobody else
+has a role in.
 
 ### `network`
 

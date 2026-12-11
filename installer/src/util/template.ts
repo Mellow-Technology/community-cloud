@@ -30,6 +30,7 @@ import { getValueContributors, resolveFile } from "./fileResolvers.ts";
 import { buildMailValues } from "./mail.ts";
 import { getHeadlampPlugins, getHeadlampPluginsRevision } from "./headlampPlugins.ts";
 import { DEFAULT_CLUSTER_ADMIN_GROUP } from "../cli/commands/ClusterSignIn.ts";
+import { getExemptNamespaces } from "../cli/commands/PodSecurity.ts";
 import {
   STORAGE_NODE_SELECTOR,
   buildShape,
@@ -377,6 +378,12 @@ export function buildTemplateValues(config: CloudConfig, context?: any) {
   // one renders as nothing and leaves Helm an empty setting.
   if (values.l2Announcements === undefined) {
     values.l2Announcements = announcesGatewayAddresses(rawConfig);
+  }
+
+  // The namespaces Pod Security leaves alone: the standing ones and a
+  // configuration's own (see PodSecurity.ts)
+  if (values.podSecurityExemptions === undefined) {
+    values.podSecurityExemptions = getExemptNamespaces(config);
   }
 
   // The addresses the cluster Gateway listens on, from the same

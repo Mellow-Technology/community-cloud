@@ -16,7 +16,9 @@ run it: on your ordinary nodes, or on a node kept for builds.
   - a bot and its token;
   - a hook for images pushed there;
   - a **builder**: the Deployment `cirrus-builder`, a Forgejo Actions
-    runner registered to the organization, with BuildKit beside it.
+    runner registered to the organization, with BuildKit beside it. It
+    runs in a namespace of its own, `cirrus-builds-<namespace>`, which
+    Cirrus makes and nobody else has a role in. See below for why.
 - **The repository.** On an application from a repository there,
   **Add the build workflow** commits `.forgejo/workflows/cirrus-build.yaml`.
   It runs `cc-build` on the builder for each push. `cc-build` clones the
@@ -30,8 +32,22 @@ run it: on your ordinary nodes, or on a node kept for builds.
   Cirrus rolls out the newest version.
 
 Each namespace has its own builder, so a build runs only that namespace's
-code, counts against that namespace's quota, and holds only that
-namespace's token.
+code and holds only that namespace's token (a copy of it, in the builds
+namespace).
+
+The builder needs more than Pod Security's `baseline` allows
+(`SYS_ADMIN`, and AppArmor off where there's no build node). The
+namespaces people work in are held to `baseline`, so that nobody with a
+role there can run pods like it. So the builder lives in its builds
+namespace instead:
+- it's labelled `privileged`;
+- it's owned by the namespace it builds for, and goes when that does;
+- it isn't under that namespace's quota. The builder's own limits apply:
+  4 GiB of memory for BuildKit, and 20 GiB of cache.
+
+A builder made before this, in the namespace itself, is moved by
+Cirrus. Its runner registration is carried over, so it isn't registered
+again.
 
 BuildKit's cache is on the builder's node, in a directory limited to
 20 GiB. BuildKit trims it to about 15 GB itself, and sooner if the node's

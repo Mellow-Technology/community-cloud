@@ -76,6 +76,9 @@ const DEFAULT_CLI_VERSION = "v0.20.0";
 // The values file that ships with the installer
 const DEFAULT_VALUES_FILE = "embed://networking/cilium/Cilium.values.yaml";
 
+// Policies for the whole cluster rather than one package's workloads
+const CLUSTER_POLICY_MANIFESTS = ["embed://networking/policies/Metadata.policy.yaml"];
+
 // The Gateway API release to install, and the one the Cilium above
 // says it supports. Pinned rather than taken from latest: the pairing
 // is the thing that breaks, and it breaks quietly. Cilium 1.19 needed
@@ -410,6 +413,22 @@ export const CiliumCommands: CommandSpec[] = [
       `kubectl -n ${CILIUM_NAMESPACE} rollout status daemonset/cilium --timeout=${READY_TIMEOUT}`,
       `kubectl -n ${CILIUM_NAMESPACE} rollout status deployment/cilium-operator --timeout=${READY_TIMEOUT}`,
     ],
+    output: OutputType.Raw,
+  },
+
+  /**
+   * The policies every cluster gets, whatever it runs: for now, that
+   * no pod reaches the cloud provider's metadata service. After
+   * Cilium is up, since they're its resources.
+   */
+  {
+    name: "apply-cluster-network-policies",
+    description: "Apply the network policies every cluster gets",
+    runOn: CommandTarget.ControlPlane,
+    env: buildKubeEnv,
+    command: "kubectl apply -f -",
+    stdin: (config: CloudConfig) =>
+      CLUSTER_POLICY_MANIFESTS.map((path) => renderInstallerFile(config, path)).join("\n---\n"),
     output: OutputType.Raw,
   },
 

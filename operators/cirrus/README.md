@@ -129,6 +129,28 @@ A new image that declares a different port is rolled out on it. The
 Service and route move to the new port with it, and other
 applications reaching it by `<app>:<port>` have to follow.
 
+### How its pods are locked down
+
+Every container Cirrus runs for an application (its Deployment, its
+migration Job and the Jobs that move a volume) is set up like this:
+- `allowPrivilegeEscalation: false`;
+- no service account token mounted, since an application has no
+  business with the cluster's API.
+
+An image whose `USER` is a number other than 0, such as `1000` or
+`65532:65532`, also gets `runAsNonRoot` and drops every capability.
+That's only done when the image says so. Images like nginx start as
+root and drop to another user themselves, which needs root's
+capabilities. And the kubelet refuses `runAsNonRoot` for a user given
+by name, since it can't check one. The user is read from the image's
+config once per image and recorded in `status.imageUsers`. A registry
+that can't be read leaves the pod as it would otherwise be, rather
+than holding the rollout up.
+
+The namespace itself is held to Pod Security's `baseline` by the
+installer, so nothing in it can be privileged whatever its manifest
+says.
+
 ### What the image asks for
 
 An image can say what it needs with labels in its Dockerfile, so its
@@ -218,7 +240,11 @@ with the same pull Secrets. `detect: false` skips that too.
 - **Bucket:** `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`,
   `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and the `AWS_*`
   equivalents AWS's SDKs read on their own. The bucket is called
-  `<namespace>-<app>`. Address it by path, not by virtual host.
+  `<namespace>-<app>-<hash>`, the hash being of the namespace and the
+  name together, so `a-shop` in `team` and `shop` in `team-a` can't
+  share one. Read the name from `S3_BUCKET` rather than working it out.
+  A bucket made before names carried the hash keeps its name. Address
+  it by path, not by virtual host.
   `S3_ENDPOINT` is SeaweedFS inside the cluster. Where the cluster also
   serves S3 outside (the installer's `domain.storage`),
   `S3_PUBLIC_ENDPOINT` is that address, for links handed to browsers:
@@ -228,7 +254,11 @@ with the same pull Secrets. `detect: false` skips that too.
   readable without keys or a signed link.
 - **RabbitMQ:** the Secret `<app>-rabbitmq`, loaded whole, with
   `AMQP_URL` and `RABBITMQ_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`
-  and `_VHOST`.
+  and `_VHOST`. The vhost and user are named like the bucket. Cirrus
+  never takes over a vhost, user or permission that's labelled as
+  another application's, or that it didn't make: the application is
+  Blocked instead, saying whose it is. It also refuses a bucket name
+  that a Bucket in another namespace already uses.
 
 Anything in `spec.env` comes after these, so it wins.
 

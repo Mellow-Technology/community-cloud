@@ -1,0 +1,23 @@
+# Who reaches cc-office's MariaDB: its own namespace's applications and
+# metrics exporter, and community-cloud, where its operator and
+# Prometheus run. The node for probes, the API server for port-forward.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cc-mariadb
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  description: "cc-mariadb: cc-office, its operator and monitoring only"
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: mariadb
+  ingress:
+    - fromEndpoints:
+        - {}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: community-cloud
+    - fromEntities:
+        - host
+        - kube-apiserver

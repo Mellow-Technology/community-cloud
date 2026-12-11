@@ -9,6 +9,11 @@
 //! operator makes up the user's name and password into
 //! `<user>-user-credentials` beside them; those are copied into the
 //! application's namespace as `<app>-rabbitmq`, with an AMQP_URL.
+//!
+//! The name in cc-office is the application's shared name; see
+//! `shared`. Nothing already there under it is taken over unless it's
+//! labelled as this application's, since the credentials beside it
+//! would be handed over with it.
 
 use std::collections::BTreeMap;
 
@@ -22,18 +27,21 @@ use super::postgres::secret_text;
 use super::{Context, Outcome, Provided, owner_reference};
 use crate::crd::{WebApplication, labels};
 use crate::error::Result;
-use crate::naming::shared_name;
 use crate::resources::{self, PERMISSION, RABBITMQ_USER, VHOST};
 use crate::settings::Settings;
 
 pub async fn ensure(ctx: &Context, app: &WebApplication) -> Result<Outcome> {
-    let (namespace, name) = super::identity(app);
+    let (namespace, _) = super::identity(app);
     let settings = &ctx.settings;
-    for (kind, object) in build(app, settings) {
+    let shared = super::shared::rabbitmq_name(ctx, app).await?;
+    let built = build(app, settings, &shared);
+    for (kind, _) in &built {
+        super::shared::claim_in_services(ctx, app, kind, &shared).await?;
+    }
+    for (kind, object) in built {
         resources::apply_dynamic(&ctx.client, kind, object).await?;
     }
 
-    let shared = shared_name(&namespace, &name);
     let generated = Api::<Secret>::namespaced(ctx.client.clone(), &settings.services_namespace)
         .get_opt(&format!("{shared}-user-credentials"))
         .await?;
@@ -46,7 +54,7 @@ pub async fn ensure(ctx: &Context, app: &WebApplication) -> Result<Outcome> {
         ));
     };
 
-    let secret = connection_secret(app, settings, &username, &password);
+    let secret = connection_secret(app, settings, &shared, &username, &password);
     let secret_name = secret.metadata.name.clone().unwrap_or_default();
     resources::apply(
         &Api::<Secret>::namespaced(ctx.client.clone(), &namespace),
@@ -61,9 +69,8 @@ pub async fn ensure(ctx: &Context, app: &WebApplication) -> Result<Outcome> {
 }
 
 /// The vhost, user and permission, in the services namespace.
-pub fn build(app: &WebApplication, settings: &Settings) -> Vec<(&'static resources::Kind, Value)> {
+pub fn build(app: &WebApplication, settings: &Settings, shared: &str) -> Vec<(&'static resources::Kind, Value)> {
     let (namespace, name) = super::identity(app);
-    let shared = shared_name(&namespace, &name);
     let metadata = json!({
         "name": shared,
         "namespace": settings.services_namespace,
@@ -106,22 +113,27 @@ pub fn build(app: &WebApplication, settings: &Settings) -> Vec<(&'static resourc
     ]
 }
 
-pub fn connection_secret(app: &WebApplication, settings: &Settings, username: &str, password: &str) -> Secret {
+pub fn connection_secret(
+    app: &WebApplication,
+    settings: &Settings,
+    vhost: &str,
+    username: &str,
+    password: &str,
+) -> Secret {
     let (namespace, name) = super::identity(app);
-    let vhost = shared_name(&namespace, &name);
     let host = settings.rabbitmq_host();
     let url = format!(
         "amqp://{}:{}@{host}:5672/{}",
         urlencoding::encode(username),
         urlencoding::encode(password),
-        urlencoding::encode(&vhost)
+        urlencoding::encode(vhost)
     );
     let values = [
         ("RABBITMQ_HOST", host.clone()),
         ("RABBITMQ_PORT", "5672".to_string()),
         ("RABBITMQ_USERNAME", username.to_string()),
         ("RABBITMQ_PASSWORD", password.to_string()),
-        ("RABBITMQ_VHOST", vhost),
+        ("RABBITMQ_VHOST", vhost.to_string()),
         ("AMQP_URL", url),
     ];
     Secret {
@@ -149,14 +161,20 @@ mod tests {
 
     #[test]
     fn everything_lands_beside_the_cluster() {
-        let built = build(&app(), &Settings::default());
+        let built = build(&app(), &Settings::default(), "team-shop-1a2b3c4d");
         assert!(built.iter().all(|(_, o)| o["metadata"]["namespace"] == "cc-office"));
-        assert_eq!(built[2].1["spec"]["vhost"], "team-shop");
+        assert!(built.iter().all(|(_, o)| o["metadata"]["name"] == "team-shop-1a2b3c4d"));
+        assert_eq!(built[0].1["spec"]["name"], "team-shop-1a2b3c4d");
+        assert_eq!(built[2].1["spec"]["vhost"], "team-shop-1a2b3c4d");
+        assert_eq!(built[2].1["spec"]["userReference"]["name"], "team-shop-1a2b3c4d");
+        let labels = &built[0].1["metadata"]["labels"];
+        assert_eq!(labels["cirrus.community-cloud.technology/namespace"], "team");
+        assert_eq!(labels["cirrus.community-cloud.technology/name"], "shop");
     }
 
     #[test]
     fn url_escapes_credentials() {
-        let secret = connection_secret(&app(), &Settings::default(), "u/x", "p@ss");
+        let secret = connection_secret(&app(), &Settings::default(), "team-shop", "u/x", "p@ss");
         let url = secret_text(&secret, "AMQP_URL").unwrap();
         assert_eq!(url, "amqp://u%2Fx:p%40ss@rabbitmq.cc-office.svc:5672/team-shop");
     }

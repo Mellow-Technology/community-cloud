@@ -26,6 +26,9 @@
  * container runtime's default one, rather than none; see
  * KUBELET_CONFIG.
  *
+ * And the API server holds every namespace to Pod Security's baseline
+ * unless it's exempt; see PodSecurity.ts.
+ *
  * Requires:
  * - curl
  * - sudo, which the K3s install script uses itself for the privileged
@@ -54,6 +57,7 @@ import {
   signsInThroughAuthentik,
 } from "./ClusterSignIn.ts";
 import { usesNebula } from "./NebulaNetwork.ts";
+import { PodSecurityCommands, PodSecurityVerify, buildPodSecurityArgs } from "./PodSecurity.ts";
 import { DEFAULT_CLUSTER_CIDR } from "../../util/clusterNetwork.ts";
 
 // Where the install script comes from
@@ -153,6 +157,7 @@ interface K3sConfig {
   extraServerArgs?: string[];
   extraAgentArgs?: string[];
   signInClients?: SignInClient[];
+  podSecurityExemptions?: string[];
 }
 
 /**
@@ -416,6 +421,9 @@ function buildInstallExec(config: CloudConfig, context: any): string {
   // which talk to the API as whoever signed in. See ClusterSignIn.ts.
   args.push(...buildApiServerAuthArgs(config));
 
+  // Pod Security's defaults and exemptions. See PodSecurity.ts.
+  args.push(...buildPodSecurityArgs());
+
   return [...args, ...(extraServerArgs !== undefined ? extraServerArgs : [])].join(" ");
 }
 
@@ -628,6 +636,9 @@ export const K3sCommands: CommandSpec[] = [
   },
 
   ...signInCommands(),
+
+  // Before the server is installed, which reads them as it starts
+  ...PodSecurityCommands,
 
   /**
    * Give the kubelet Community Cloud's own settings, before K3s is
@@ -891,4 +902,6 @@ export const K3sCommands: CommandSpec[] = [
     },
     output: OutputType.Raw,
   },
+
+  PodSecurityVerify,
 ];

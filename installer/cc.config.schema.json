@@ -57,6 +57,11 @@
           },
           "description": "Anything else to pass to K3s agents."
         },
+        "podSecurityExemptions": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Namespaces Pod Security leaves alone, besides kube-system, topolvm-system, nvidia-device-plugin, community-cloud, cc-ai and tailscale. Every other namespace is held to baseline."
+        },
         "signInClients": {
           "type": "array",
           "description": "Clients in Authentik, besides Headlamp's, whose tokens the API server accepts, such as one made for kubectl. Only members of a k8s-* Authentik group get in.",

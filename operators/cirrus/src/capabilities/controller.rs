@@ -152,7 +152,11 @@ pub fn is_system(name: &str) -> bool {
 
 async fn reconcile(namespace: Arc<Namespace>, ctx: Arc<Context>) -> Result<Action> {
     let name = namespace.name_any();
-    if is_system(&name) || namespace.metadata.deletion_timestamp.is_some() {
+    // A builder's namespace is Cirrus's own, not one people work in
+    if is_system(&name)
+        || namespace.metadata.deletion_timestamp.is_some()
+        || crate::forge::builder::is_builds_namespace(namespace.metadata.labels.as_ref())
+    {
         return Ok(Action::await_change());
     }
     let facts = gather(&ctx, &namespace).await?;
