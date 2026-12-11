@@ -8,7 +8,9 @@
 //! any application, so no data goes.) What's in cc-office for RabbitMQ
 //! can't be — an owner reference can't cross namespaces — and neither
 //! can the webhook on the GitLab project. Those are removed here,
-//! before the finalizer lets the WebApplication go.
+//! before the finalizer lets the WebApplication go. Only those labelled
+//! as this application's: under the old names, another application
+//! could have had the same one.
 //!
 //! A webhook that can't be removed — the token revoked, GitLab down —
 //! is logged and left, rather than holding the deletion up forever.
@@ -17,18 +19,22 @@ use super::Context;
 use crate::crd::WebApplication;
 use crate::error::Result;
 use crate::forge;
-use crate::naming::shared_name;
+use crate::naming::{legacy_shared_name, shared_name};
 use crate::resources::{self, PERMISSION, RABBITMQ_USER, VHOST};
 
 pub async fn run(ctx: &Context, app: &WebApplication) -> Result<()> {
     let (namespace, name) = super::identity(app);
     let services = &ctx.settings.services_namespace;
-    let shared = shared_name(&namespace, &name);
 
     // Whatever the spec says now, since a block removed earlier may
-    // have left these behind
-    for kind in [&PERMISSION, &RABBITMQ_USER, &VHOST] {
-        resources::delete_dynamic(&ctx.client, kind, services, &shared).await?;
+    // have left these behind, and under either name
+    for shared in [shared_name(&namespace, &name), legacy_shared_name(&namespace, &name)] {
+        for kind in [&PERMISSION, &RABBITMQ_USER, &VHOST] {
+            let existing = resources::get_dynamic(&ctx.client, kind, services, &shared).await?;
+            if existing.is_some_and(|object| super::shared::labelled_for(&object, &namespace, &name)) {
+                resources::delete_dynamic(&ctx.client, kind, services, &shared).await?;
+            }
+        }
     }
 
     let hook = app.status.as_ref().and_then(|status| status.webhook.clone());

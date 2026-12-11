@@ -1,0 +1,40 @@
+# Who reaches cc-office's RabbitMQ.
+#
+# AMQP (5672) from anywhere in the cluster: Cirrus gives applications
+# in any namespace a vhost of their own here, with a user that can only
+# use that one, so the credentials are the boundary for it.
+#
+# Everything else — the management API on 15672, which the topology
+# operator makes users and vhosts through, the clustering ports and the
+# metrics — only from cc-office, the operators in rabbitmq-system, and
+# community-cloud, where Prometheus runs. The node for probes, the API
+# server for port-forward.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: rabbitmq
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  description: "rabbitmq: AMQP for the cluster, the rest for cc-office, its operators and monitoring"
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: rabbitmq
+      app.kubernetes.io/component: rabbitmq
+  ingress:
+    - fromEndpoints:
+        - {}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: rabbitmq-system
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: community-cloud
+    - fromEntities:
+        - host
+        - kube-apiserver
+    - fromEntities:
+        - cluster
+      toPorts:
+        - ports:
+            - port: "5672"
+              protocol: TCP

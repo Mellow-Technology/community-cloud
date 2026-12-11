@@ -1,0 +1,26 @@
+# No pod reaches the cloud provider's metadata service.
+#
+# On a cloud machine 169.254.169.254 answers anyone on the machine with
+# what the provider knows about it: its user data (often with secrets
+# in it), its network, and on some providers credentials. A pod has no
+# business there, and one that's been taken over would go there first.
+#
+# A deny on its own: enableDefaultDeny is off both ways, so selecting
+# every pod here doesn't turn on default deny for any of them. Pods on
+# the host's network aren't endpoints, so K3s and anything else that
+# runs as the node keep their access.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: cc-deny-metadata
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  description: "No pod reaches the cloud metadata service"
+  endpointSelector: {}
+  enableDefaultDeny:
+    ingress: false
+    egress: false
+  egressDeny:
+    - toCIDR:
+        - 169.254.169.254/32

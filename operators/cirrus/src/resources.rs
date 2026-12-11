@@ -48,6 +48,21 @@ impl Kind {
     pub fn api(&self, client: &Client, namespace: &str) -> Api<DynamicObject> {
         Api::namespaced_with(client.clone(), namespace, &self.api_resource())
     }
+
+    /// Every namespace's, for reading.
+    pub fn all(&self, client: &Client) -> Api<DynamicObject> {
+        Api::all_with(client.clone(), &self.api_resource())
+    }
+}
+
+/// A dynamic object by name, or None when there isn't one, including
+/// when its kind isn't installed at all.
+pub async fn get_dynamic(client: &Client, kind: &Kind, namespace: &str, name: &str) -> Result<Option<DynamicObject>> {
+    match kind.api(client, namespace).get_opt(name).await {
+        Ok(found) => Ok(found),
+        Err(error) if is_not_found(&error) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 pub const POSTGRES_CLUSTER: Kind = Kind {

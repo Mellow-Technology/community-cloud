@@ -7,12 +7,25 @@
 //! Dockerfile, and pushes the image to Forgejo's registry tagged with the
 //! commit, where the namespace's hook tells Cirrus, which rolls it out.
 //!
-//! The builder is one Deployment, `cirrus-builder`, in the namespace,
-//! so its builds are the namespace's: its quota, its code, its token.
+//! The builder is one Deployment, `cirrus-builder`, for each namespace,
+//! so its builds are the namespace's: its code, its token. It runs in a
+//! namespace of its own, `cirrus-builds-<namespace>`, rather than the
+//! one it builds for. It needs more than Pod Security's baseline allows
+//! (SYS_ADMIN, and AppArmor off where there's no build node), and the
+//! namespaces people work in are held to baseline, so that they can't
+//! run pods like it themselves. The builds namespace is Cirrus's alone:
+//! nobody is given a role in it, it's labelled privileged, and it's
+//! owned by the namespace it builds for, so it goes when that does.
+//!
 //! Its runner is registered to the namespace's organization by Cirrus
 //! (../forge/forgejo.rs, register_runner), and the registration is
 //! kept in the Secret `cirrus-builder-runner`, so a restarted pod
-//! doesn't register again.
+//! doesn't register again. The namespace's Forgejo token is copied in
+//! beside it, for pushing.
+//!
+//! A builder made before it moved, in the namespace itself, is taken
+//! out once its replacement is in place, its registration carried
+//! over rather than made again.
 //!
 //! How it's sandboxed (docs/builds.md has the reasoning):
 //!
@@ -39,13 +52,14 @@ use std::collections::BTreeMap;
 use k8s_openapi::ByteString;
 use k8s_openapi::api::apps::v1::{Deployment, DeploymentSpec, DeploymentStrategy};
 use k8s_openapi::api::core::v1::{
-    AppArmorProfile, Capabilities, ConfigMap, ConfigMapVolumeSource, Container, EmptyDirVolumeSource, EnvVar, Node,
-    PodSecurityContext, PodSpec, PodTemplateSpec, ResourceRequirements, SeccompProfile, Secret, SecretVolumeSource,
-    SecurityContext, Toleration, Volume, VolumeMount,
+    AppArmorProfile, Capabilities, ConfigMap, ConfigMapVolumeSource, Container, EmptyDirVolumeSource, EnvVar,
+    Namespace, Node, PodSecurityContext, PodSpec, PodTemplateSpec, ResourceRequirements, SeccompProfile, Secret,
+    SecretVolumeSource, SecurityContext, Toleration, Volume, VolumeMount,
 };
 use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelector;
-use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
+use kube::api::{DeleteParams, ListParams, ObjectMeta, Patch, PatchParams};
 use kube::{Api, Client};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -54,12 +68,16 @@ use super::builtin::BuiltinForgejo;
 use super::forgejo::Forgejo;
 use super::provision::{CONNECTION_SECRET, MANAGED_BY};
 use crate::error::Result;
-use crate::naming::short_hash;
+use crate::naming::{builds_namespace, short_hash};
+use crate::resources::is_not_found;
 
 /// The builder, its runner's registration, and its scripts.
 pub const BUILDER: &str = "cirrus-builder";
 pub const RUNNER_SECRET: &str = "cirrus-builder-runner";
 const RUNNER_KEY: &str = ".runner";
+
+/// On a builds namespace: the namespace it builds for.
+pub const BUILDS_FOR_LABEL: &str = "cirrus.community-cloud.technology/builds-for";
 
 /// The label jobs run on, as a workflow's `runs-on` names it.
 pub const RUNS_ON: &str = "cc-build";
@@ -95,6 +113,9 @@ pub const CACHE_LIMIT: &str = "20Gi";
 pub struct BuildsReport {
     /// Whether its pod is up
     pub ready: bool,
+    /// The namespace it runs in
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub namespace: String,
     /// "build-node" when the cluster keeps nodes for builds, "shared"
     /// when builds share nodes with everything else
     pub placement: String,
@@ -155,6 +176,58 @@ fn labels() -> BTreeMap<String, String> {
         ("app.kubernetes.io/name".to_string(), BUILDER.to_string()),
         (MANAGED_BY.0.to_string(), MANAGED_BY.1.to_string()),
     ])
+}
+
+/// The namespace a namespace's builder runs in: owned by it, and
+/// labelled privileged for Pod Security, which the builder needs.
+pub fn namespace_for(tenant: &Namespace) -> Namespace {
+    let name = tenant.metadata.name.clone().unwrap_or_default();
+    let mut labels = labels();
+    labels.insert(BUILDS_FOR_LABEL.to_string(), name.clone());
+    labels.insert(
+        "pod-security.kubernetes.io/enforce".to_string(),
+        "privileged".to_string(),
+    );
+    // Still said, for anyone looking, of what it does that baseline wouldn't
+    labels.insert("pod-security.kubernetes.io/warn".to_string(), "baseline".to_string());
+    labels.insert("pod-security.kubernetes.io/audit".to_string(), "baseline".to_string());
+    Namespace {
+        metadata: ObjectMeta {
+            name: Some(builds_namespace(&name)),
+            labels: Some(labels),
+            owner_references: tenant.metadata.uid.clone().map(|uid| {
+                vec![OwnerReference {
+                    api_version: "v1".to_string(),
+                    kind: "Namespace".to_string(),
+                    name,
+                    uid,
+                    ..Default::default()
+                }]
+            }),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+/// Whether a namespace is one Cirrus made for a builder.
+pub fn is_builds_namespace(labels: Option<&BTreeMap<String, String>>) -> bool {
+    labels.is_some_and(|labels| labels.contains_key(BUILDS_FOR_LABEL))
+}
+
+/// A copy of a Secret's data, as Cirrus's, in another namespace.
+fn copied(secret: &Secret, namespace: &str) -> Secret {
+    Secret {
+        metadata: ObjectMeta {
+            name: secret.metadata.name.clone(),
+            namespace: Some(namespace.to_string()),
+            labels: Some(labels()),
+            ..Default::default()
+        },
+        type_: secret.type_.clone(),
+        data: secret.data.clone(),
+        ..Default::default()
+    }
 }
 
 /// The scripts and the runner's settings.
@@ -437,44 +510,66 @@ pub async fn ensure(
         .await?
         .items;
     let placed = placement(&nodes);
+    let apply = PatchParams::apply("cirrus").force();
 
-    let secrets = Api::<Secret>::namespaced(client.clone(), namespace);
-    if secrets.get_opt(RUNNER_SECRET).await?.is_none() {
-        let name = super::provision::bot(namespace);
-        let token = admin.runner_registration_token(org).await?;
-        let runner = Forgejo::with_token(&forge.api_url, "")
-            .register_runner(&token, &name, &[&format!("{RUNS_ON}:host")])
-            .await?;
-        let registration = Secret {
-            metadata: ObjectMeta {
-                name: Some(RUNNER_SECRET.to_string()),
-                namespace: Some(namespace.to_string()),
-                labels: Some(labels()),
-                ..Default::default()
-            },
-            data: Some(BTreeMap::from([(
-                RUNNER_KEY.to_string(),
-                ByteString(runner_file(&runner, &name, &forge.api_url).into_bytes()),
-            )])),
-            ..Default::default()
-        };
-        secrets
-            .patch(
-                RUNNER_SECRET,
-                &PatchParams::apply("cirrus").force(),
-                &Patch::Apply(&registration),
-            )
+    // Its own namespace, first
+    let tenant = Api::<Namespace>::all(client.clone()).get(namespace).await?;
+    let builds = builds_namespace(namespace);
+    Api::<Namespace>::all(client.clone())
+        .patch(&builds, &apply, &Patch::Apply(&namespace_for(&tenant)))
+        .await?;
+
+    let theirs = Api::<Secret>::namespaced(client.clone(), namespace);
+    let ours = Api::<Secret>::namespaced(client.clone(), &builds);
+
+    // The namespace's token, for pushing, kept current
+    if let Some(connection) = theirs.get_opt(CONNECTION_SECRET).await? {
+        ours.patch(CONNECTION_SECRET, &apply, &Patch::Apply(&copied(&connection, &builds)))
             .await?;
     }
 
-    let apply = PatchParams::apply("cirrus").force();
-    Api::<ConfigMap>::namespaced(client.clone(), namespace)
-        .patch(BUILDER, &apply, &Patch::Apply(&config_map(namespace)))
+    // The registration: the one there, one carried over from a builder
+    // made before it moved, or a new one
+    if ours.get_opt(RUNNER_SECRET).await?.is_none() {
+        let registration = match theirs.get_opt(RUNNER_SECRET).await? {
+            Some(earlier) => copied(&earlier, &builds),
+            None => {
+                let name = super::provision::bot(namespace);
+                let token = admin.runner_registration_token(org).await?;
+                let runner = Forgejo::with_token(&forge.api_url, "")
+                    .register_runner(&token, &name, &[&format!("{RUNS_ON}:host")])
+                    .await?;
+                Secret {
+                    metadata: ObjectMeta {
+                        name: Some(RUNNER_SECRET.to_string()),
+                        namespace: Some(builds.clone()),
+                        labels: Some(labels()),
+                        ..Default::default()
+                    },
+                    data: Some(BTreeMap::from([(
+                        RUNNER_KEY.to_string(),
+                        ByteString(runner_file(&runner, &name, &forge.api_url).into_bytes()),
+                    )])),
+                    ..Default::default()
+                }
+            }
+        };
+        ours.patch(RUNNER_SECRET, &apply, &Patch::Apply(&registration)).await?;
+    }
+
+    Api::<ConfigMap>::namespaced(client.clone(), &builds)
+        .patch(BUILDER, &apply, &Patch::Apply(&config_map(&builds)))
         .await?;
-    let deployments = Api::<Deployment>::namespaced(client.clone(), namespace);
+    let deployments = Api::<Deployment>::namespaced(client.clone(), &builds);
     let applied = deployments
-        .patch(BUILDER, &apply, &Patch::Apply(&deployment(namespace, forge, &placed)))
+        .patch(BUILDER, &apply, &Patch::Apply(&deployment(&builds, forge, &placed)))
         .await?;
+
+    // The builder from before it moved, now that its replacement is
+    // there. The Deployment first, so two runners never answer at once
+    // for long.
+    remove_earlier(client, namespace).await?;
+
     let ready = applied
         .status
         .as_ref()
@@ -484,10 +579,65 @@ pub async fn ensure(
 
     Ok(BuildsReport {
         ready,
+        namespace: builds,
         placement: if placed.build_nodes { "build-node" } else { "shared" }.to_string(),
         apparmor: if placed.profile { PROFILE } else { "unconfined" }.to_string(),
         problem: None,
     })
+}
+
+/// Take out a builder made in the namespace itself, before builders had
+/// namespaces of their own. Only what Cirrus made: each is checked for
+/// its label first.
+async fn remove_earlier(client: &Client, namespace: &str) -> Result<()> {
+    let ours = |metadata: &ObjectMeta| {
+        metadata
+            .labels
+            .as_ref()
+            .and_then(|labels| labels.get(MANAGED_BY.0))
+            .map(String::as_str)
+            == Some(MANAGED_BY.1)
+    };
+    let gone = |result: std::result::Result<(), kube::Error>| match result {
+        Ok(()) => Ok(()),
+        Err(error) if is_not_found(&error) => Ok(()),
+        Err(error) => Err(error),
+    };
+    let deployments = Api::<Deployment>::namespaced(client.clone(), namespace);
+    if deployments
+        .get_opt(BUILDER)
+        .await?
+        .is_some_and(|found| ours(&found.metadata))
+    {
+        gone(
+            deployments
+                .delete(BUILDER, &DeleteParams::background())
+                .await
+                .map(|_| ()),
+        )?;
+    }
+    let config_maps = Api::<ConfigMap>::namespaced(client.clone(), namespace);
+    if config_maps
+        .get_opt(BUILDER)
+        .await?
+        .is_some_and(|found| ours(&found.metadata))
+    {
+        gone(config_maps.delete(BUILDER, &DeleteParams::default()).await.map(|_| ()))?;
+    }
+    let secrets = Api::<Secret>::namespaced(client.clone(), namespace);
+    if secrets
+        .get_opt(RUNNER_SECRET)
+        .await?
+        .is_some_and(|found| ours(&found.metadata))
+    {
+        gone(
+            secrets
+                .delete(RUNNER_SECRET, &DeleteParams::default())
+                .await
+                .map(|_| ()),
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -516,6 +666,47 @@ mod tests {
                 username: "forgejo-admin".into(),
             },
         }
+    }
+
+    #[test]
+    fn a_builder_has_a_privileged_namespace_owned_by_the_one_it_builds_for() {
+        let tenant = Namespace {
+            metadata: ObjectMeta {
+                name: Some("shop".into()),
+                uid: Some("ns-uid".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let made = namespace_for(&tenant);
+        assert_eq!(made.metadata.name.as_deref(), Some("cirrus-builds-shop"));
+        let labels = made.metadata.labels.clone().unwrap();
+        assert_eq!(labels[BUILDS_FOR_LABEL], "shop");
+        assert_eq!(labels["pod-security.kubernetes.io/enforce"], "privileged");
+        assert!(is_builds_namespace(Some(&labels)));
+        assert!(!is_builds_namespace(tenant.metadata.labels.as_ref()));
+        let owner = &made.metadata.owner_references.unwrap()[0];
+        assert_eq!(
+            (owner.kind.as_str(), owner.name.as_str(), owner.uid.as_str()),
+            ("Namespace", "shop", "ns-uid")
+        );
+    }
+
+    #[test]
+    fn a_copied_secret_keeps_its_data_and_is_cirrus_s() {
+        let secret = Secret {
+            metadata: ObjectMeta {
+                name: Some(RUNNER_SECRET.into()),
+                namespace: Some("shop".into()),
+                ..Default::default()
+            },
+            data: Some(BTreeMap::from([(RUNNER_KEY.to_string(), ByteString(b"x".to_vec()))])),
+            ..Default::default()
+        };
+        let copy = copied(&secret, "cirrus-builds-shop");
+        assert_eq!(copy.metadata.namespace.as_deref(), Some("cirrus-builds-shop"));
+        assert_eq!(copy.data, secret.data);
+        assert_eq!(copy.metadata.labels.unwrap()[MANAGED_BY.0], MANAGED_BY.1);
     }
 
     #[test]

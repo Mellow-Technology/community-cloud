@@ -338,7 +338,11 @@ for (const gated of GATED) {
     const definition = getPackage(gated.name)!;
     const config = await loadFixtureConfig();
     const network = parseAllDocuments(
-      renderInstallerFile(config, definition.manifests!.after!.at(-1)!, { templateNamespace: "cc-office" }),
+      renderInstallerFile(
+        config,
+        definition.manifests!.after!.find((path) => path.endsWith(".network.yaml"))!,
+        { templateNamespace: "cc-office" },
+      ),
     ).map((document) => document.toJS() as any);
     const route = network.find(
       (document) => document.kind === "HTTPRoute" && document.metadata.name === gated.name,

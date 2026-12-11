@@ -365,6 +365,8 @@ fn copy_pod(
     PodSpec {
         containers: vec![Container {
             name: "rsync".to_string(),
+            // Root, to keep every file's owner, but nothing more
+            security_context: Some(super::workload::security_context(None)),
             image: Some(image.to_string()),
             command: Some(vec!["/bin/sh".to_string(), "-c".to_string(), script]),
             env: Some(vec![EnvVar {
@@ -406,6 +408,7 @@ fn copy_pod(
             ..Default::default()
         }),
         image_pull_secrets: super::workload::pull_secrets(app),
+        automount_service_account_token: Some(false),
         ..Default::default()
     }
 }
@@ -890,5 +893,8 @@ mod tests {
         let security = pod.security_context.unwrap();
         assert_eq!(security.run_as_user, Some(0));
         assert_eq!(security.seccomp_profile.unwrap().type_, "RuntimeDefault");
+        assert_eq!(pod.automount_service_account_token, Some(false));
+        let container = pod.containers[0].security_context.clone().unwrap();
+        assert_eq!(container.allow_privilege_escalation, Some(false));
     }
 }

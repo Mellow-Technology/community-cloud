@@ -1,0 +1,32 @@
+# Who reaches cc-office's shared Postgres.
+#
+# Its own namespace's applications, which are what it's for, and the
+# things that look after it: CloudNativePG's operator, Prometheus and
+# the platform's operators in community-cloud. Nothing in a tenant's
+# namespace, where Cirrus gives each its own Postgres instead; before
+# this, any pod in the cluster could try passwords on it.
+#
+# The node itself is let in for the kubelet's probes, and the API
+# server for port-forward.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cc-postgres
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  description: "cc-postgres: cc-office, its operator and monitoring only"
+  endpointSelector:
+    matchLabels:
+      cnpg.io/cluster: cc-postgres
+  ingress:
+    - fromEndpoints:
+        - {}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: cnpg-system
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: community-cloud
+    - fromEntities:
+        - host
+        - kube-apiserver

@@ -11,8 +11,9 @@ use std::collections::BTreeMap;
 
 use k8s_openapi::api::apps::v1::{Deployment, DeploymentSpec, DeploymentStatus, DeploymentStrategy};
 use k8s_openapi::api::core::v1::{
-    Container, ContainerPort, EnvFromSource, EnvVar, HTTPGetAction, LocalObjectReference, PodSecurityContext, PodSpec,
-    PodTemplateSpec, Probe, ResourceRequirements, SeccompProfile, SecretEnvSource, Service, ServicePort, ServiceSpec,
+    Capabilities, Container, ContainerPort, EnvFromSource, EnvVar, HTTPGetAction, LocalObjectReference,
+    PodSecurityContext, PodSpec, PodTemplateSpec, Probe, ResourceRequirements, SeccompProfile, SecretEnvSource,
+    SecurityContext, Service, ServicePort, ServiceSpec,
 };
 use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelector;
@@ -47,9 +48,30 @@ pub fn pod_security_context() -> PodSecurityContext {
     }
 }
 
+/// How locked down a container is, given the user its image runs as
+/// (None when that isn't known). See `user`.
+pub fn security_context(user: Option<&str>) -> SecurityContext {
+    let non_root = user.and_then(super::user::non_root_uid).is_some();
+    SecurityContext {
+        allow_privilege_escalation: Some(false),
+        run_as_non_root: non_root.then_some(true),
+        capabilities: non_root.then(|| Capabilities {
+            add: None,
+            drop: Some(vec!["ALL".to_string()]),
+        }),
+        ..Default::default()
+    }
+}
+
 /// What every container Cirrus runs for an application shares: the
-/// image, the environment and the resources.
-pub fn container(app: &WebApplication, image: &str, env_from: &[String], env: &[EnvVar]) -> Container {
+/// image, the environment, the resources and how locked down it is.
+pub fn container(
+    app: &WebApplication,
+    image: &str,
+    env_from: &[String],
+    env: &[EnvVar],
+    user: Option<&str>,
+) -> Container {
     let mut variables = env.to_vec();
     variables.extend(app.spec.env.iter().cloned());
     let resources = app.spec.resources.clone().unwrap_or_else(|| {
@@ -77,6 +99,7 @@ pub fn container(app: &WebApplication, image: &str, env_from: &[String], env: &[
                 .collect()
         }),
         resources: Some(super::volumes::with_ram_disks(app, resources)),
+        security_context: Some(security_context(user)),
         ..Default::default()
     }
 }
@@ -104,9 +127,16 @@ pub fn node_selector(app: &WebApplication) -> Option<BTreeMap<String, String>> {
 
 /// The Deployment running `image`, listening on `port`: the spec's,
 /// or the one read from that image.
-pub fn deployment(app: &WebApplication, image: &str, port: i32, env_from: &[String], env: &[EnvVar]) -> Deployment {
+pub fn deployment(
+    app: &WebApplication,
+    image: &str,
+    port: i32,
+    env_from: &[String],
+    env: &[EnvVar],
+    user: Option<&str>,
+) -> Deployment {
     let (namespace, name) = super::identity(app);
-    let mut main = container(app, image, env_from, env);
+    let mut main = container(app, image, env_from, env, user);
     main.resources = main.resources.map(|resources| super::gpu::with_gpus(app, resources));
     main.volume_mounts = super::volumes::mounts(app);
     main.ports = Some(vec![ContainerPort {
@@ -151,6 +181,10 @@ pub fn deployment(app: &WebApplication, image: &str, port: i32, env_from: &[Stri
                     volumes: super::volumes::pod_volumes(app),
                     node_selector: node_selector(app),
                     security_context: Some(pod_security_context()),
+                    // An application has no business with the cluster's
+                    // API, and a token left in every pod is one more
+                    // thing to steal
+                    automount_service_account_token: Some(false),
                     ..Default::default()
                 }),
             },
@@ -221,6 +255,48 @@ mod tests {
     use crate::reconcile::tests::app;
 
     #[test]
+    fn never_gains_privileges_or_a_service_account_token() {
+        let pod = deployment(&app(), "img", 8080, &[], &[], None)
+            .spec
+            .unwrap()
+            .template
+            .spec
+            .unwrap();
+        assert_eq!(pod.automount_service_account_token, Some(false));
+        let security = pod.containers[0].security_context.clone().unwrap();
+        assert_eq!(security.allow_privilege_escalation, Some(false));
+        // Nothing said about the user, so nothing assumed
+        assert!(security.run_as_non_root.is_none());
+        assert!(security.capabilities.is_none());
+    }
+
+    #[test]
+    fn an_image_running_as_a_numbered_user_gets_no_capabilities() {
+        let pod = deployment(&app(), "img", 8080, &[], &[], Some("1000:1000"))
+            .spec
+            .unwrap()
+            .template
+            .spec
+            .unwrap();
+        let security = pod.containers[0].security_context.clone().unwrap();
+        assert_eq!(security.run_as_non_root, Some(true));
+        assert_eq!(security.capabilities.unwrap().drop, Some(vec!["ALL".to_string()]));
+
+        // Root, or a name the kubelet can't check, keeps its capabilities
+        for user in ["", "0", "nginx"] {
+            let pod = deployment(&app(), "img", 8080, &[], &[], Some(user))
+                .spec
+                .unwrap()
+                .template
+                .spec
+                .unwrap();
+            let security = pod.containers[0].security_context.clone().unwrap();
+            assert!(security.run_as_non_root.is_none(), "{user}");
+            assert!(security.capabilities.is_none(), "{user}");
+        }
+    }
+
+    #[test]
     fn spec_env_comes_after_provided_env() {
         let mut app = app();
         app.spec.env = vec![EnvVar {
@@ -233,7 +309,7 @@ mod tests {
             value: Some("us-east-1".into()),
             value_from: None,
         }];
-        let built = deployment(&app, "img@sha256:1", 8080, &["shop-postgres".into()], &provided);
+        let built = deployment(&app, "img@sha256:1", 8080, &["shop-postgres".into()], &provided, None);
         let pod = built.spec.unwrap().template.spec.unwrap();
         let env = pod.containers[0].env.clone().unwrap();
         assert_eq!(env.last().unwrap().value.as_deref(), Some("eu"));
@@ -244,7 +320,7 @@ mod tests {
 
     #[test]
     fn asks_for_the_runtime_default_seccomp_profile() {
-        let built = deployment(&app(), "img@sha256:1", 8080, &[], &[]);
+        let built = deployment(&app(), "img@sha256:1", 8080, &[], &[], None);
         let pod = built.spec.unwrap().template.spec.unwrap();
         let profile = pod.security_context.unwrap().seccomp_profile.unwrap();
         assert_eq!(profile.type_, "RuntimeDefault");
@@ -257,7 +333,7 @@ mod tests {
             vendor: crate::crd::GpuVendor::Nvidia,
             count: 1,
         });
-        let spec = deployment(&app, "img", 8080, &[], &[]).spec.unwrap();
+        let spec = deployment(&app, "img", 8080, &[], &[], None).spec.unwrap();
         assert_eq!(spec.strategy.unwrap().type_.as_deref(), Some("Recreate"));
         let pod = spec.template.spec.unwrap();
         assert_eq!(pod.runtime_class_name.as_deref(), Some("nvidia"));
@@ -269,18 +345,18 @@ mod tests {
     #[test]
     fn runs_in_the_region_it_asks_for() {
         let mut app = app();
-        let anywhere = deployment(&app, "img", 8080, &[], &[]);
+        let anywhere = deployment(&app, "img", 8080, &[], &[], None);
         assert_eq!(anywhere.spec.unwrap().template.spec.unwrap().node_selector, None);
 
         app.spec.region = Some("eur".into());
-        let placed = deployment(&app, "img", 8080, &[], &[]);
+        let placed = deployment(&app, "img", 8080, &[], &[], None);
         let selector = placed.spec.unwrap().template.spec.unwrap().node_selector.unwrap();
         assert_eq!(selector["topology.kubernetes.io/region"], "eur");
     }
 
     #[test]
     fn defaults_to_256mi() {
-        let built = deployment(&app(), "img", 8080, &[], &[]);
+        let built = deployment(&app(), "img", 8080, &[], &[], None);
         let container = &built.spec.unwrap().template.spec.unwrap().containers[0];
         let limits = container.resources.as_ref().unwrap().limits.as_ref().unwrap();
         assert_eq!(limits["memory"].0, "256Mi");

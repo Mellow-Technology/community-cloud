@@ -47,7 +47,9 @@ pub mod port;
 pub mod postgres;
 pub mod rabbitmq;
 pub mod region;
+pub mod shared;
 pub mod source;
+pub mod user;
 pub mod variables;
 pub mod volumes;
 pub mod workload;
@@ -552,6 +554,8 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
     let desired_port = port::resolve(ctx, app, &desired, &mut image_ports).await?;
     let port_problem = desired_port.as_ref().err().cloned();
     let service_port = desired_port.as_ref().ok().copied().or(previous.port);
+    let mut image_users = previous.image_users.clone();
+    let desired_user = user::resolve(ctx, app, &desired, &mut image_users).await?;
 
     // 4. How it's reached
     let url = match service_port {
@@ -605,7 +609,15 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
                     generation,
                 );
             } else if app.spec.migrations.is_some() {
-                let (job, state) = migrations::ensure(ctx, app, &desired, &provided.env_from, &provided.env).await?;
+                let (job, state) = migrations::ensure(
+                    ctx,
+                    app,
+                    &desired,
+                    &provided.env_from,
+                    &provided.env,
+                    desired_user.as_deref(),
+                )
+                .await?;
                 match state {
                     migrations::JobState::Succeeded => run = Some(desired.clone()),
                     migrations::JobState::Running => {
@@ -662,7 +674,19 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
 
         if let (Some(image), Some(port)) = (run, run_port) {
             let deployments = Api::<Deployment>::namespaced(ctx.client.clone(), &namespace);
-            let mut deployment = workload::deployment(app, &image, port, &provided.env_from, &provided.env);
+            let run_user = if image == desired {
+                desired_user.clone()
+            } else {
+                user::cached(&image_users, &image)
+            };
+            let mut deployment = workload::deployment(
+                app,
+                &image,
+                port,
+                &provided.env_from,
+                &provided.env,
+                run_user.as_deref(),
+            );
             // A changed value it reads restarts it
             config_hash::annotate(
                 &mut deployment,
@@ -718,6 +742,7 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
 
     // Only the images still in play; the spec's own port needs none
     port::prune(&mut image_ports, &[deployed.as_deref(), Some(desired.as_str())]);
+    user::prune(&mut image_users, &[deployed.as_deref(), Some(desired.as_str())]);
     // What it's given, by name and source, for whoever configures it:
     // the keys of each Secret loaded whole, never their values
     let secrets = Api::<Secret>::namespaced(ctx.client.clone(), &namespace);
@@ -738,6 +763,7 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
         "url": url,
         "port": service_port,
         "imagePorts": image_ports,
+        "imageUsers": image_users,
         // Null when it has none, so a merge patch takes away an old one
         "environment": environment_status,
         "detected": detected,

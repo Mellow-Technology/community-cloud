@@ -1,0 +1,27 @@
+# Who reaches cc-office's Redis: its own namespace's applications, and
+# community-cloud, where its operator and Prometheus run. The node for
+# probes, the API server for port-forward.
+#
+# Redis has one password for everyone and databases told apart only
+# by number, so nothing outside cc-office should be able to ask.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cc-redis
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  description: "redis: cc-office, its operator and monitoring only"
+  endpointSelector:
+    matchLabels:
+      app: redis
+      redis_setup_type: standalone
+  ingress:
+    - fromEndpoints:
+        - {}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: community-cloud
+    - fromEntities:
+        - host
+        - kube-apiserver

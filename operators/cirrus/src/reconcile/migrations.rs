@@ -81,10 +81,10 @@ pub fn job_name(app_name: &str, image: &str) -> String {
     format!("{prefix}-migrate-{}", short_hash(image, 10))
 }
 
-pub fn build(app: &WebApplication, image: &str, env_from: &[String], env: &[EnvVar]) -> Job {
+pub fn build(app: &WebApplication, image: &str, env_from: &[String], env: &[EnvVar], user: Option<&str>) -> Job {
     let (namespace, name) = super::identity(app);
     let migrations = app.spec.migrations.clone().unwrap_or_default();
-    let mut container = workload::container(app, image, env_from, env);
+    let mut container = workload::container(app, image, env_from, env, user);
     container.name = "migrate".to_string();
     container.command = Some(migrations.command.clone());
     container.args = (!migrations.args.is_empty()).then(|| migrations.args.clone());
@@ -110,6 +110,7 @@ pub fn build(app: &WebApplication, image: &str, env_from: &[String], env: &[EnvV
                     image_pull_secrets: workload::pull_secrets(app),
                     node_selector: super::region::node_selector(app),
                     security_context: Some(workload::pod_security_context()),
+                    automount_service_account_token: Some(false),
                     ..Default::default()
                 }),
             },
@@ -185,6 +186,7 @@ pub async fn ensure(
     image: &str,
     env_from: &[String],
     env: &[EnvVar],
+    user: Option<&str>,
 ) -> Result<(String, JobState)> {
     let (namespace, name) = super::identity(app);
     let jobs = Api::<Job>::namespaced(ctx.client.clone(), &namespace);
@@ -209,7 +211,7 @@ pub async fn ensure(
         return Ok((running.clone(), JobState::Waiting(running)));
     }
     let job = jobs
-        .create(&PostParams::default(), &build(app, image, env_from, env))
+        .create(&PostParams::default(), &build(app, image, env_from, env, user))
         .await?;
     Ok((job_name, state(&job)))
 }
@@ -235,7 +237,7 @@ mod tests {
             command: vec!["bin/migrate".into()],
             ..Default::default()
         });
-        let job = build(&app, "r@sha256:1", &[], &[]);
+        let job = build(&app, "r@sha256:1", &[], &[], None);
         let spec = job.spec.unwrap();
         assert_eq!(spec.backoff_limit, Some(1));
         let pod = spec.template.spec.unwrap();
@@ -249,14 +251,14 @@ mod tests {
     #[test]
     fn kept_until_the_next_image() {
         // A failed Job cleared on a timer would be started again
-        let job = build(&app(), "r@sha256:1", &[], &[]);
+        let job = build(&app(), "r@sha256:1", &[], &[], None);
         assert_eq!(job.spec.unwrap().ttl_seconds_after_finished, None);
     }
 
     #[test]
     fn its_pods_are_not_the_applications() {
         // The Service selects the application's pods by name
-        let job = build(&app(), "r@sha256:1", &[], &[]);
+        let job = build(&app(), "r@sha256:1", &[], &[], None);
         let pod_labels = job.spec.unwrap().template.metadata.unwrap().labels.unwrap();
         let service_selector = crate::crd::selector("shop");
         assert!(

@@ -233,6 +233,16 @@ pub fn read_labels(config: &serde_json::Value) -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
+/// Read `config.User` out of an image config.
+pub fn read_user(config: &serde_json::Value) -> String {
+    config
+        .pointer("/config/User")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string()
+}
+
 /// Read `config.ExposedPorts` out of an image config: keys like
 /// "3000/tcp", or a bare "3000", which Docker takes as TCP.
 pub fn read_exposed_ports(config: &serde_json::Value) -> Vec<ExposedPort> {
@@ -319,6 +329,12 @@ impl Registry {
     /// The ports the image declares.
     pub async fn exposed_ports(&mut self) -> Result<Vec<ExposedPort>> {
         Ok(read_exposed_ports(&self.config().await?))
+    }
+
+    /// The user the image runs as, from its Dockerfile's USER: empty
+    /// when it names none.
+    pub async fn user(&mut self) -> Result<String> {
+        Ok(read_user(&self.config().await?))
     }
 
     /// The labels the image carries, from its Dockerfile's LABELs.
@@ -606,6 +622,12 @@ mod tests {
             BTreeMap::from([("technology.community-cloud.postgres".to_string(), "true".to_string())])
         );
         assert!(read_labels(&json!({"config": {"Labels": null}})).is_empty());
+    }
+
+    #[test]
+    fn reads_the_user() {
+        assert_eq!(read_user(&json!({"config": {"User": "1000:1000"}})), "1000:1000");
+        assert_eq!(read_user(&json!({"config": {}})), "");
     }
 
     #[test]
