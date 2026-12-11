@@ -49,6 +49,12 @@ export type Builder = "dockerfile" | "bake";
 const BUILDER_PATHS: Record<Builder, string> = { dockerfile: "ci/gitlab", bake: "ci/gitlab-bake" };
 
 /**
+ * Whose runner a build is written for: the namespace's own, on the
+ * cluster, or left out, GitLab's.
+ */
+export type BuildRunner = "cluster";
+
+/**
  * Where a project's builds find what they build from. Blank is the
  * default: Dockerfile, bake's own search for its file, and the
  * "default" target.
@@ -76,6 +82,8 @@ const NAME_FIELDS: ReadonlySet<string> = new Set(["bakeTarget", "bakeMainTarget"
  * A namespace's build settings.
  *
  * - key: what the include URLs have to carry
+ * - runner: "cluster" when the builds run on the namespace's own
+ *   GitLab runner (./runner.ts) rather than GitLab's
  * - build: where its projects' builds find things
  * - projects: by project path, lower-cased, whatever a project has
  *   somewhere else; anything it leaves out is the namespace's
@@ -87,6 +95,7 @@ const NAME_FIELDS: ReadonlySet<string> = new Set(["bakeTarget", "bakeMainTarget"
  */
 export interface BuildSettings {
   key: string;
+  runner?: BuildRunner;
   build: Build;
   projects: Record<string, Build>;
 }
@@ -206,7 +215,7 @@ export function buildSettingsFrom(configMap: ConfigMap | undefined): BuildSettin
     bakeTarget: data.bakeTarget,
     bakeMainTarget: data.bakeMainTarget,
   });
-  return { key, build, projects };
+  return { key, ...(data.runner?.trim() === "cluster" ? { runner: "cluster" as const } : {}), build, projects };
 }
 
 /**
@@ -240,6 +249,7 @@ export function buildsConfigMap(
     },
     data: {
       key: settings.key,
+      ...(settings.runner ? { runner: settings.runner } : {}),
       ...normaliseBuild(settings.build),
       projects: JSON.stringify(projects, null, 2) + "\n",
     },
@@ -416,8 +426,9 @@ const TAGS = `#
 #   $CI_REGISTRY_IMAGE:latest                (moves with the default branch)
 `;
 
-// The top of every build's job, and what logs in to the registry
-const JOB = `stages:
+// The top of every build's job on GitLab's runners, and what logs in
+// to the registry: Docker in Docker
+const DIND_JOB = `stages:
   - build
 
 docker-build:
@@ -430,15 +441,97 @@ docker-build:
   before_script:
     - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"`;
 
+// BuildKit, as a job's service on the namespace's own runner. The same
+// one Cirrus's builders use (BUILDKIT_IMAGE in
+// operators/cirrus/src/forge/builder.rs).
+export const BUILDKIT_IMAGE = "moby/buildkit:v0.34.2";
+
+// The tag the namespace's own runner is given in GitLab, which its job
+// asks for, and where Cirrus puts the build in a job's pod
+// (operators/cirrus/src/forge/gitlab_builder.rs)
+export const CLUSTER_RUNNER_TAG = "cc-build";
+const CLUSTER_BUILD = "sh /opt/cc/cc-build";
+
+// The top of a docker buildx job on the namespace's own runner, where
+// no pod is privileged, so there's no Docker in Docker: BuildKit runs
+// beside the job as a service, started by Cirrus's script, and
+// cc-buildx points docker buildx at it and logs in to the registry
+const BUILDX_JOB = `stages:
+  - build
+
+docker-build:
+  stage: build
+  tags:
+    - ${CLUSTER_RUNNER_TAG}
+  inherit:
+    default: false
+  image: docker:27-cli
+  services:
+    - name: ${BUILDKIT_IMAGE}
+      alias: buildkit
+      entrypoint: ["sh", "/opt/cc/cc-buildkitd"]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  before_script:
+    - sh /opt/cc/cc-buildx`;
+
+/**
+ * The Dockerfile build for the namespace's own runner: cc-build, in a
+ * pod Cirrus's runner makes for the job, with no Docker in Docker.
+ *
+ * @param file the Dockerfile
+ * @returns
+ */
+function clusterCiFile(file: string): string {
+  return `# Served by Meteorologist. Builds the image from ${file} on this
+# namespace's own runner, on the cluster, and pushes it to this
+# project's container registry on every push to the default branch,
+# where Cirrus finds it by the commit.
+#
+# The build is cc-build, which Cirrus keeps up to date on the runner.
+# It needs the runner's own image, so the job takes no default one.
+#
+# Tags pushed:
+#   $CI_REGISTRY_IMAGE:$CI_COMMIT_SHA        (immutable, per commit)
+#   $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA  (the same, shorter)
+#   $CI_REGISTRY_IMAGE:latest                (moves with the default branch)
+
+stages:
+  - build
+
+docker-build:
+  stage: build
+  tags:
+    - ${CLUSTER_RUNNER_TAG}
+  inherit:
+    default: false
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  variables:
+    CC_DOCKERFILE: "${file}"
+    CC_TAGS: "$CI_COMMIT_SHORT_SHA latest"
+  script:
+    - ${CLUSTER_BUILD}
+`;
+}
+
 /**
  * The build GitLab runs.
  *
+ * On the namespace's own runner the Dockerfile build is cc-build, and
+ * the bake build is the same script as on GitLab's, with BuildKit
+ * beside the job in place of Docker in Docker.
+ *
  * @param builder
  * @param build already checked with buildProblems
+ * @param runner whose runner it's for
  * @returns
  */
-export function ciFile(builder: Builder, build: Build): string {
+export function ciFile(builder: Builder, build: Build, runner?: BuildRunner): string {
   const { dockerfile, bakeFile, bakeTarget, bakeMainTarget } = normaliseBuild(build);
+  if (builder === "dockerfile" && runner === "cluster") {
+    return clusterCiFile(dockerfile ?? DEFAULT_DOCKERFILE);
+  }
   if (builder === "bake") {
     const target = bakeTarget ?? DEFAULT_BAKE_TARGET;
     const several = target.includes(" ");
@@ -455,11 +548,22 @@ export function ciFile(builder: Builder, build: Build): string {
         : `A build of one target is
 # pushed to $CI_REGISTRY_IMAGE itself.`
     } Each is tagged as below, with its
-# own repository in place of $CI_REGISTRY_IMAGE.
+# own repository in place of $CI_REGISTRY_IMAGE.${
+      runner === "cluster"
+        ? `
+#
+# It runs on this namespace's own runner, on the cluster, with BuildKit
+# beside the job rather than Docker in Docker.`
+        : ""
+    }
 ${TAGS}
-${JOB}
-  variables:
-    DOCKER_TLS_CERTDIR: "/certs"
+${runner === "cluster" ? BUILDX_JOB : DIND_JOB}
+  variables:${
+    runner === "cluster"
+      ? ""
+      : `
+    DOCKER_TLS_CERTDIR: "/certs"`
+  }
     BAKE_FILE: "${bakeFile ?? ""}"
     BAKE_TARGET: "${target}"
     BAKE_MAIN_TARGET: "${bakeMainTarget ?? ""}"
@@ -498,7 +602,7 @@ ${JOB}
 # it to this project's container registry on every push to the default
 # branch, where Cirrus finds it by the commit.
 ${TAGS}
-${JOB}
+${DIND_JOB}
   variables:
     DOCKER_TLS_CERTDIR: "/certs"
     DOCKER_BUILDKIT: "1"

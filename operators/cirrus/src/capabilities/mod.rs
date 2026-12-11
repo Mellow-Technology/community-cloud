@@ -152,6 +152,10 @@ pub struct Capabilities {
     /// the Forgejo capability (../forge/provision.rs)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forge: Option<crate::forge::provision::ForgeReport>,
+    /// The namespace's GitLab builder, when it has the Secret for one
+    /// (../forge/gitlab_builder.rs)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gitlab_builder: Option<crate::forge::gitlab_builder::GitLabBuilderReport>,
 }
 
 /// One vendor's GPUs across the cluster.
@@ -382,6 +386,7 @@ pub fn decide(facts: &Facts) -> Capabilities {
         namespace: facts.namespace.clone(),
         // Set by the controller, which is what talks to Forgejo
         forge: None,
+        gitlab_builder: None,
         services: Services {
             postgres,
             rabbitmq,

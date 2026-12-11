@@ -1,0 +1,75 @@
+#!/bin/sh
+# Builds the project's image for the commit a GitLab pipeline is running
+# for, and pushes it to the project's own registry tagged with the
+# commit, which Cirrus rolls out when the pipeline succeeds. A tag's
+# pipeline (v1.2.0, say) pushes it under the tag's name too. Run by a
+# job in .gitlab-ci.yml (Meteorologist commits one) as
+# "sh /opt/cc/cc-build"; Cirrus puts it there.
+#
+# The job's pod is the builder: its image is BuildKit's, which the
+# runner uses for a job that names none, and BuildKit is started here
+# for this one build. GitLab Runner has already checked the commit out,
+# and gives the job a token for the project's registry that lasts as
+# long as the job.
+set -eu
+if ! command -v buildkitd > /dev/null || ! command -v buildctl > /dev/null; then
+  echo "cc-build needs the builder's own image, which the runner uses when a job names none: take \"image:\" off this job (a default one for the whole file counts too)" >&2
+  exit 1
+fi
+: "${CI_REGISTRY:?this GitLab has no container registry, or the project has it turned off}"
+image="${CC_IMAGE:-$CI_REGISTRY_IMAGE}"
+context="${CI_PROJECT_DIR:-.}/${CC_CONTEXT:-.}"
+
+work=$(mktemp -d)
+socket="unix://$work/buildkitd.sock"
+trap 'kill "$daemon" 2> /dev/null || true; rm -rf "$work"' EXIT
+
+sh /opt/cc/cc-buildkitd "$socket" > "$work/buildkitd.log" 2>&1 &
+daemon=$!
+tries=0
+until buildctl --addr "$socket" debug workers > /dev/null 2>&1; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 60 ] || ! kill -0 "$daemon" 2> /dev/null; then
+    echo "BuildKit didn't start:" >&2
+    cat "$work/buildkitd.log" >&2
+    exit 1
+  fi
+  sleep 1
+done
+
+DOCKER_CONFIG="$work/docker"
+export DOCKER_CONFIG
+mkdir -p "$DOCKER_CONFIG"
+printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$CI_REGISTRY" \
+  "$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d '\n')" \
+  > "$DOCKER_CONFIG/config.json"
+
+# The commit always; the git tag's name too on a tag's pipeline
+names="$image:$CI_COMMIT_SHA"
+if [ -n "${CI_COMMIT_TAG:-}" ]; then
+  # A / isn't allowed in an image tag; Cirrus's {ref} makes it a - too
+  names="$names,$image:$(printf '%s' "$CI_COMMIT_TAG" | tr '/' '-')"
+fi
+# And any others the job asks for, with spaces between them
+for extra in ${CC_TAGS:-}; do
+  names="$names,$image:$extra"
+done
+
+# Each job's pod starts with nothing built, so what the last build made
+# is kept in the registry, beside the image, and read from there.
+# CC_CACHE=off builds from nothing every time.
+cache="${CC_CACHE:-$image/cache:build}"
+set --
+if [ "$cache" != off ]; then
+  set -- --import-cache "type=registry,ref=$cache" \
+    --export-cache "type=registry,ref=$cache,mode=max,ignore-error=true"
+fi
+
+echo "Building $names"
+buildctl --addr "$socket" build \
+  --frontend dockerfile.v0 \
+  --local "context=$context" \
+  --local "dockerfile=$context" \
+  --opt "filename=${CC_DOCKERFILE:-Dockerfile}" \
+  "$@" \
+  --output "type=image,\"name=$names\",push=true"

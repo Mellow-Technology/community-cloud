@@ -1,0 +1,29 @@
+#!/bin/sh
+# Points docker buildx at the BuildKit running beside the job, and signs
+# docker in to the project's registry, so "docker buildx build" and
+# "docker buildx bake" work with no Docker daemon. Run first in a job
+# whose image has docker and buildx (docker:cli, say) and whose services
+# start BuildKit with cc-buildkitd (docs/builds.md). Cirrus puts it here.
+set -eu
+addr="${CC_BUILDKIT:-tcp://127.0.0.1:1234}"
+if ! docker buildx version > /dev/null 2>&1; then
+  echo "cc-buildx needs an image with docker and buildx in it, such as docker:cli" >&2
+  exit 1
+fi
+
+docker buildx rm cc > /dev/null 2>&1 || true
+docker buildx create --name cc --driver remote --use "$addr" > /dev/null
+tries=0
+until docker buildx inspect cc --bootstrap > /dev/null 2>&1; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 60 ]; then
+    echo "BuildKit isn't answering at $addr. The job needs it as a service, started with: entrypoint [\"sh\", \"/opt/cc/cc-buildkitd\"]" >&2
+    exit 1
+  fi
+  sleep 1
+done
+
+if [ -n "${CI_REGISTRY:-}" ]; then
+  printf '%s' "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY" > /dev/null
+fi
+echo "docker buildx builds with the BuildKit beside this job"

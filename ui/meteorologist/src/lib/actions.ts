@@ -69,6 +69,7 @@ import {
   normaliseUrl,
   type GitLabProject,
 } from "./gitlab/connections";
+import { RUNNER_SECRET, hasRunner, runnerProblem, runnerSecretData, verifyUrl } from "./gitlab/runner";
 import { getKube, getViewer } from "./kube";
 import { KubeError, describeError, isForbidden, settle, type KubeClient, type OwnerReference } from "./kube/client";
 import {
@@ -925,6 +926,101 @@ export async function saveGitLabBuildDefault(namespace: string, build: Build): P
 export async function changeGitLabBuildKey(namespace: string): Promise<ActionResult> {
   const result = await run(async () => {
     await changeBuildSettings(namespace, (settings) => ({ ...settings, key: newKey() }));
+    return undefined;
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * Gives a namespace a GitLab runner of its own, or its runner a new
+ * token: keeps the token where Cirrus looks for it, and has the
+ * builds served for that runner.
+ *
+ * GitLab is asked first whether it knows the token, so a mistyped one
+ * is found here rather than in Cirrus's report a few minutes on. The
+ * token goes straight from the form to GitLab and the API server;
+ * nothing here keeps or logs it.
+ *
+ * @param namespace
+ * @param url the GitLab instance
+ * @param token the runner's authentication token
+ * @returns
+ */
+export async function saveGitLabRunner(namespace: string, url: string, token: string): Promise<ActionResult> {
+  const problem = runnerProblem(url, token);
+  if (problem !== undefined) {
+    return { ok: false, error: problem };
+  }
+  const result = await run(async () => {
+    const data = runnerSecretData(url, token);
+    let answer: Response;
+    try {
+      answer = await fetch(verifyUrl(url), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: data.token }),
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch {
+      throw new Error(`Couldn't reach ${data.url} to check the token.`);
+    }
+    if (answer.status === 401 || answer.status === 403) {
+      throw new Error(
+        `${data.url} doesn't know that token. It should be the one GitLab showed when the runner was created, for a runner that hasn't been deleted since.`,
+      );
+    }
+    if (!answer.ok) {
+      throw new Error(`${data.url} answered ${answer.status} when asked about the token.`);
+    }
+    const kube = await getKube();
+    // A new token replaces the old: the Secret has one name
+    if (hasRunner(await kube.listSecrets(namespace))) {
+      await kube.deleteSecret(namespace, RUNNER_SECRET);
+    }
+    await kube.createSecret(namespace, RUNNER_SECRET, data, CREATED_BY);
+    await changeBuildSettings(namespace, (settings) => ({ ...settings, runner: "cluster" }));
+    return undefined;
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * Takes a namespace's GitLab runner away: Cirrus removes it once the
+ * token is gone, and the builds are served for GitLab's runners
+ * again. The runner is still listed in GitLab, offline, until
+ * it's deleted there.
+ *
+ * @param namespace
+ * @returns
+ */
+export async function removeGitLabRunner(namespace: string): Promise<ActionResult> {
+  const result = await run(async () => {
+    const kube = await getKube();
+    if (hasRunner(await kube.listSecrets(namespace))) {
+      await kube.deleteSecret(namespace, RUNNER_SECRET);
+    }
+    await changeBuildSettings(namespace, ({ runner: _runner, ...settings }) => settings);
+    return undefined;
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * Has a namespace's builds served for its own runner, or for
+ * GitLab's. It counts from each project's next pipeline.
+ *
+ * @param namespace
+ * @param cluster
+ * @returns
+ */
+export async function setGitLabBuildRunner(namespace: string, cluster: boolean): Promise<ActionResult> {
+  const result = await run(async () => {
+    await changeBuildSettings(namespace, ({ runner: _runner, ...settings }) =>
+      cluster ? { ...settings, runner: "cluster" } : settings,
+    );
     return undefined;
   });
   revalidatePath("/", "layout");

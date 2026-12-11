@@ -276,12 +276,58 @@ describe("the ExternalDNS instances Cirrus runs", () => {
         resourceNames: ["cirrus-external-dns"],
         verbs: ["bind"],
       },
+      {
+        apiGroups: ["rbac.authorization.k8s.io"],
+        resources: ["clusterroles"],
+        resourceNames: ["cirrus-gitlab-runner"],
+        verbs: ["bind"],
+      },
     ]);
     assert.ok(
       !role.rules.some(
         (rule: any) =>
           rule.resources.includes("clusterroles") &&
           rule.verbs.includes("create"),
+      ),
+    );
+  });
+
+  // What GitLab Runner's Kubernetes executor needs for a job's pod,
+  // which Cirrus binds in a namespace's builds namespace alone
+  it("lets a namespace's GitLab runner run jobs in pods, and nothing wider", async () => {
+    const role = (await rbac()).find(
+      (each) =>
+        each.kind === "ClusterRole" &&
+        each.metadata.name === "cirrus-gitlab-runner",
+    );
+    const granted = Object.fromEntries(
+      role.rules.flatMap((rule: any) =>
+        rule.resources.map((resource: string) => [
+          resource,
+          rule.verbs.toSorted(),
+        ]),
+      ),
+    );
+
+    assert.deepEqual(granted, {
+      pods: ["create", "delete", "get", "list", "watch"],
+      "pods/attach": ["create", "delete", "get", "patch"],
+      "pods/exec": ["create", "delete", "get", "patch"],
+      "pods/log": ["get", "list"],
+      secrets: ["create", "delete", "get", "update"],
+      serviceaccounts: ["get"],
+      services: ["create", "get"],
+      events: ["list", "watch"],
+    });
+    for (const rule of role.rules) {
+      assert.deepEqual(rule.apiGroups, [""]);
+    }
+    // Bound a namespace at a time, by Cirrus, never across the cluster
+    assert.ok(
+      !(await rbac()).some(
+        (each) =>
+          each.kind === "ClusterRoleBinding" &&
+          each.roleRef.name === "cirrus-gitlab-runner",
       ),
     );
   });

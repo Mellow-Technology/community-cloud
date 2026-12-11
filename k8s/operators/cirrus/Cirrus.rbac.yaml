@@ -111,6 +111,17 @@ rules:
     resources: ["clusterroles"]
     resourceNames: ["cirrus-external-dns"]
     verbs: ["bind"]
+  # A namespace's GitLab runner makes a pod for each job, in the
+  # namespace's builds namespace. Cirrus binds its ServiceAccount there
+  # to the role below, and may bind that role alone
+  # (operators/cirrus/src/forge/gitlab_builder.rs)
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["rolebindings"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    resourceNames: ["cirrus-gitlab-runner"]
+    verbs: ["bind"]
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
@@ -261,3 +272,38 @@ rules:
   - apiGroups: ["gateway.networking.k8s.io"]
     resources: ["httproutes"]
     verbs: ["get", "watch", "list"]
+---
+# What a namespace's GitLab runner may do, in its builds namespace and
+# nowhere else: Cirrus binds it there with a RoleBinding, never across
+# the cluster. It's what GitLab Runner's Kubernetes executor needs to
+# run a job in a pod of its own: the pod, running the job's steps in it,
+# and the Secrets and Services it makes for a job's credentials and
+# services. Events are read to say why a pod didn't start.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cirrus-gitlab-runner
+  labels:
+    app.kubernetes.io/name: cirrus
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "delete", "get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/attach", "pods/exec"]
+    verbs: ["create", "delete", "get", "patch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create", "delete", "get", "update"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["create", "get"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list", "watch"]
