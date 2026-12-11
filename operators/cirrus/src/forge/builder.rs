@@ -171,11 +171,16 @@ pub fn runner_file(runner: &super::forgejo::RegisteredRunner, name: &str, addres
     .to_string()
 }
 
-fn labels() -> BTreeMap<String, String> {
+/// What a builder's objects are labelled: its name, and as Cirrus's.
+pub(super) fn labels_for(name: &str) -> BTreeMap<String, String> {
     BTreeMap::from([
-        ("app.kubernetes.io/name".to_string(), BUILDER.to_string()),
+        ("app.kubernetes.io/name".to_string(), name.to_string()),
         (MANAGED_BY.0.to_string(), MANAGED_BY.1.to_string()),
     ])
+}
+
+fn labels() -> BTreeMap<String, String> {
+    labels_for(BUILDER)
 }
 
 /// The namespace a namespace's builder runs in: owned by it, and
@@ -266,7 +271,7 @@ fn empty_dir(name: &str) -> Volume {
     }
 }
 
-fn quantities(pairs: &[(&str, &str)]) -> BTreeMap<String, Quantity> {
+pub(super) fn quantities(pairs: &[(&str, &str)]) -> BTreeMap<String, Quantity> {
     pairs
         .iter()
         .map(|(key, value)| (key.to_string(), Quantity(value.to_string())))
@@ -496,6 +501,42 @@ pub fn deployment(namespace: &str, forge: &BuiltinForgejo, placement: &Placement
     }
 }
 
+/// Make sure a namespace has its builds namespace, and say where
+/// builds go on this cluster. Each forge's builder starts here.
+pub(super) async fn ensure_namespace(client: &Client, namespace: &str) -> Result<(String, Placement)> {
+    let nodes = Api::<Node>::all(client.clone())
+        .list(&ListParams::default())
+        .await?
+        .items;
+    let tenant = Api::<Namespace>::all(client.clone()).get(namespace).await?;
+    let builds = builds_namespace(namespace);
+    Api::<Namespace>::all(client.clone())
+        .patch(
+            &builds,
+            &PatchParams::apply("cirrus").force(),
+            &Patch::Apply(&namespace_for(&tenant)),
+        )
+        .await?;
+    Ok((builds, placement(&nodes)))
+}
+
+/// A report of a builder, from its Deployment as applied.
+pub(super) fn report(applied: &Deployment, builds: String, placed: &Placement) -> BuildsReport {
+    let ready = applied
+        .status
+        .as_ref()
+        .and_then(|status| status.available_replicas)
+        .unwrap_or_default()
+        > 0;
+    BuildsReport {
+        ready,
+        namespace: builds,
+        placement: if placed.build_nodes { "build-node" } else { "shared" }.to_string(),
+        apparmor: if placed.profile { PROFILE } else { "unconfined" }.to_string(),
+        problem: None,
+    }
+}
+
 /// Make sure a namespace has its builder, registering its runner the
 /// first time, and say how it is.
 pub async fn ensure(
@@ -505,19 +546,10 @@ pub async fn ensure(
     forge: &BuiltinForgejo,
     admin: &Forgejo,
 ) -> Result<BuildsReport> {
-    let nodes = Api::<Node>::all(client.clone())
-        .list(&ListParams::default())
-        .await?
-        .items;
-    let placed = placement(&nodes);
     let apply = PatchParams::apply("cirrus").force();
 
     // Its own namespace, first
-    let tenant = Api::<Namespace>::all(client.clone()).get(namespace).await?;
-    let builds = builds_namespace(namespace);
-    Api::<Namespace>::all(client.clone())
-        .patch(&builds, &apply, &Patch::Apply(&namespace_for(&tenant)))
-        .await?;
+    let (builds, placed) = ensure_namespace(client, namespace).await?;
 
     let theirs = Api::<Secret>::namespaced(client.clone(), namespace);
     let ours = Api::<Secret>::namespaced(client.clone(), &builds);
@@ -570,20 +602,7 @@ pub async fn ensure(
     // for long.
     remove_earlier(client, namespace).await?;
 
-    let ready = applied
-        .status
-        .as_ref()
-        .and_then(|status| status.available_replicas)
-        .unwrap_or_default()
-        > 0;
-
-    Ok(BuildsReport {
-        ready,
-        namespace: builds,
-        placement: if placed.build_nodes { "build-node" } else { "shared" }.to_string(),
-        apparmor: if placed.profile { PROFILE } else { "unconfined" }.to_string(),
-        problem: None,
-    })
+    Ok(report(&applied, builds, &placed))
 }
 
 /// Take out a builder made in the namespace itself, before builders had

@@ -5,6 +5,9 @@ Forgejo. A push to a repository's branch builds its Dockerfile and pushes
 the image, tagged with the commit, to Forgejo's registry. Cirrus then
 rolls it out.
 
+It can do the same for projects on a GitLab somewhere else, with a
+GitLab runner on the cluster. See [GitLab](#gitlab) below.
+
 This page covers how that works, the risk it carries, and the two ways to
 run it: on your ordinary nodes, or on a node kept for builds.
 
@@ -145,12 +148,144 @@ For more:
   wherever its dependencies come from, and nothing else. Default-deny
   network policy (CC-50) covers the cluster side.
 
+## GitLab
+
+A namespace whose code is on GitLab (gitlab.com, or one you run) can
+have a GitLab runner on the cluster, so its pipelines build here rather
+than on GitLab's runners. Cirrus isn't an administrator of that GitLab,
+so someone makes the runner there, and gives the namespace its token.
+
+### Setting it up
+
+1. **Make the runner in GitLab.** For a group: Build → Runners → New
+   group runner. For one project: Settings → CI/CD → Runners → New
+   project runner. Give it the tag `cc-build`. Leave "Run untagged jobs"
+   off, unless every job in those projects should run on the cluster.
+2. **Give the namespace its token.** GitLab shows a runner
+   authentication token, starting `glrt-`, once. In Meteorologist, paste
+   it on the namespace's Forges tab, under GitLab. That keeps it in the
+   Secret `cirrus-gitlab-runner` in the namespace:
+
+   ```yaml
+   apiVersion: v1
+   kind: Secret
+   metadata:
+     name: cirrus-gitlab-runner
+     namespace: shop
+   stringData:
+     url: https://gitlab.com
+     token: glrt-...
+   ```
+
+3. **Cirrus starts the runner**, within a few minutes: the Deployment
+   `cirrus-gitlab-builder`, in `cirrus-builds-<namespace>`. Its state is
+   on the Forges tab. Deleting the Secret takes the runner away again.
+
+### Building on it
+
+The Dockerfile build Meteorologist serves (Forges tab → GitLab CI
+builds) is written for the runner once the namespace has one, so a
+project that already includes it needs no change. Written by hand, the
+job is:
+
+```yaml
+build:
+  tags: [cc-build]
+  inherit:
+    default: false
+  script:
+    - sh /opt/cc/cc-build
+```
+
+`cc-build` builds the Dockerfile and pushes the image to the project's
+own registry as `$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA`, and under a tag's
+name on a tag's pipeline. Cirrus rolls it out when the pipeline
+succeeds. Variables on the job change what it does:
+
+| Variable | |
+|---|---|
+| `CC_CONTEXT` | the directory to build, when it isn't the repository's top |
+| `CC_DOCKERFILE` | the Dockerfile, when it isn't `Dockerfile` |
+| `CC_TAGS` | more tags to push, with spaces between them |
+| `CC_IMAGE` | the repository to push to, when it isn't the project's own |
+| `CC_CACHE` | `off` to build from nothing every time |
+
+The job mustn't name an `image`: `cc-build` needs the runner's own,
+which is BuildKit's. `inherit: default: false` keeps a default image
+set for the whole file off it.
+
+Other jobs can use the runner too, with any image, as on any GitLab
+runner. They get the same sandbox.
+
+### docker buildx, and bake
+
+No pod on the runner is privileged, so there's no Docker in Docker, and
+nothing that needs a Docker daemon works: `docker run`, `docker compose
+up`, a plain `docker build`. `docker buildx` doesn't need one. It builds
+with a BuildKit running beside the job, as a service:
+
+```yaml
+build:
+  tags: [cc-build]
+  inherit:
+    default: false
+  image: docker:27-cli
+  services:
+    - name: moby/buildkit:v0.34.2
+      alias: buildkit
+      entrypoint: ["sh", "/opt/cc/cc-buildkitd"]
+  before_script:
+    - sh /opt/cc/cc-buildx
+  script:
+    - docker buildx bake --push
+```
+
+`cc-buildkitd` starts BuildKit as the sandbox allows, listening only
+inside the job's pod. `cc-buildx` points `docker buildx` at it and signs
+`docker` in to the project's registry. After that `docker buildx build`
+and `docker buildx bake` work as usual, `--push` included.
+
+The bake build Meteorologist serves is written this way once the
+namespace has a runner, as the Dockerfile one is, so a project that
+includes it needs no change.
+
+A job's tests that need a database or the like can have it as one of
+GitLab's `services`, which work here as on any runner.
+
+### How it differs from the Forgejo builder
+
+It's GitLab Runner's Kubernetes executor. The runner itself is a small
+unprivileged pod, and it makes a new pod for each job, in the builds
+namespace, which goes when the job ends. The Forgejo builder is one
+pod that runs every build in its namespace.
+
+| | Forgejo builder | GitLab runner |
+|---|---|---|
+| A build runs in | the builder's one pod | a pod of its own |
+| Builds at once | 1 | 2 |
+| User namespace, default seccomp, `SYS_ADMIN` inside it only | yes | yes, on each job's pod |
+| AppArmor, and build nodes | as above | the same |
+| The runner's token | readable by a build | not in a job's pod |
+| BuildKit's cache | on the builder's node | in the project's registry, at `<image>/cache` |
+| Limits | 4 GiB memory, 20 GiB cache | 4 GiB memory and 20 GiB disk for each job |
+
+So one project's build can't reach another's on GitLab, where on
+Forgejo the builds of one namespace share a pod. The risk is otherwise
+the same: a job runs what the repository says, with
+more of the kernel in reach than an application has, and with AppArmor
+off unless the cluster has a build node. See [The risk](#the-risk) and
+[The two ways to run it](#the-two-ways-to-run-it) above.
+
+To make pods, the runner has a ServiceAccount, bound in its builds
+namespace alone to the ClusterRole `cirrus-gitlab-runner`: pods, and
+the Secrets and Services the executor makes for a job. That reaches
+the other Secrets in the builds namespace too, a Forgejo builder's
+among them. It's the runner that holds it, not the jobs: a job's pod is
+given no Kubernetes token.
+
 ## What isn't covered yet
 
 - **Bake files.** `cc-build` builds one Dockerfile. Set `CC_CONTEXT` or
   `CC_DOCKERFILE` in the workflow for one elsewhere in the repository.
-- **Repositories on another Forgejo, or on GitLab,** build on their own CI;
-  Cirrus rolls out what they push.
-- **Pod Security Admission (CC-66).** The builder needs `SYS_ADMIN` and,
-  off a build node, AppArmor off. Both are refused at the `baseline` level,
-  so namespaces with builds need an exception when that lands.
+- **Repositories on another Forgejo** build on their own CI; Cirrus
+  rolls out what they push.

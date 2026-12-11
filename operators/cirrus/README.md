@@ -887,6 +887,27 @@ to 20 GiB on the node, and BuildKit trims it to 15 GB
 cluster has any. Otherwise it runs with AppArmor off. See
 `docs/builds.md` for the reasoning and the risk.
 
+A namespace whose code is on **GitLab** can have a builder too: a GitLab
+runner, `cirrus-gitlab-builder`, in the same builds namespace. Cirrus
+isn't an administrator there, so someone makes the runner in GitLab,
+with the tag `cc-build`, and puts its authentication token (`token`,
+starting `glrt-`) and the GitLab's address (`url`, gitlab.com when left
+out) in the Secret `cirrus-gitlab-runner` in the namespace. That Secret
+is the switch: Cirrus checks the token with GitLab, runs the runner
+while the Secret is there, and takes it away when it goes. It's GitLab
+Runner's Kubernetes executor, so each job gets a pod of its own, with
+the Forgejo builder's sandbox set on it from the runner's settings: a
+user namespace, the default seccomp profile, `SYS_ADMIN` inside it
+only, no Kubernetes token, and build nodes and their AppArmor profile
+when the cluster has any. A job that names no image runs in BuildKit's,
+where `sh /opt/cc/cc-build` builds the Dockerfile and pushes it to the
+project's registry tagged with the commit. There's no Docker in Docker;
+a job that wants `docker buildx` (a bake file, say) has BuildKit beside
+it as a service (`cc-buildkitd`) and runs `cc-buildx` first. The runner makes pods as a
+ServiceAccount bound, in the builds namespace alone, to the ClusterRole
+`cirrus-gitlab-runner`. The capabilities report's `gitlabBuilder` says
+how it is (`src/forge/gitlab_builder.rs`).
+
 The capabilities report's `forge` says how that went. A Forgejo source
 with no `url` uses all of this. Taking the label off leaves everything
 as it is, the organization above all, since that's code and images.

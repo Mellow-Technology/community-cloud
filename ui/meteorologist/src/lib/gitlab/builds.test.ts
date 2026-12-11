@@ -8,6 +8,7 @@ import {
   buildSettingsFrom,
   buildsConfigMap,
   bakeTargets,
+  BUILDKIT_IMAGE,
   ciFile,
   describeBuild,
   includeSnippet,
@@ -154,6 +155,17 @@ describe("keys", () => {
   });
 });
 
+describe("whose runner a namespace builds on", () => {
+  test("is kept with its settings, and GitLab's unless it says the cluster's", () => {
+    const settings = { key: "k", runner: "cluster" as const, build: {}, projects: {} };
+    const configMap = buildsConfigMap("team-shop", settings, {});
+    expect(configMap.data?.runner).toBe("cluster");
+    expect(buildSettingsFrom(configMap)).toEqual(settings);
+    expect(buildSettingsFrom({ metadata: { name: "x" }, data: { key: "k" } })?.runner).toBeUndefined();
+    expect(buildSettingsFrom({ metadata: { name: "x" }, data: { key: "k", runner: "other" } })?.runner).toBeUndefined();
+  });
+});
+
 describe("the CI file", () => {
   interface Job {
     variables: Record<string, string>;
@@ -186,6 +198,43 @@ describe("the CI file", () => {
   test("names the main target, when there is one", () => {
     expect(job(ciFile("bake", { bakeTarget: "all", bakeMainTarget: "web" })).variables).toMatchObject({
       BAKE_MAIN_TARGET: "web",
+    });
+  });
+
+  test("for the namespace's own runner, runs cc-build there with no Docker in Docker", () => {
+    const text = ciFile("dockerfile", { dockerfile: "ops/docker/Dockerfile" }, "cluster");
+    const build = (parse(text) as { "docker-build": Record<string, unknown> })["docker-build"];
+    expect(build.tags).toEqual(["cc-build"]);
+    expect(build.script).toEqual(["sh /opt/cc/cc-build"]);
+    expect(build.variables).toEqual({
+      CC_DOCKERFILE: "ops/docker/Dockerfile",
+      CC_TAGS: "$CI_COMMIT_SHORT_SHA latest",
+    });
+    // The runner's own image, whatever the project's default is
+    expect(build.inherit).toEqual({ default: false });
+    expect(build.image).toBeUndefined();
+    expect(build.services).toBeUndefined();
+  });
+
+  test("bake on the namespace's own runner has BuildKit beside it, not Docker in Docker", () => {
+    const text = ciFile("bake", { bakeTarget: "web api", bakeMainTarget: "web" }, "cluster");
+    const build = (parse(text) as { "docker-build": Record<string, unknown> })["docker-build"];
+    expect(build.tags).toEqual(["cc-build"]);
+    expect(build.inherit).toEqual({ default: false });
+    expect(build.image).toBe("docker:27-cli");
+    expect(build.services).toEqual([
+      { name: BUILDKIT_IMAGE, alias: "buildkit", entrypoint: ["sh", "/opt/cc/cc-buildkitd"] },
+    ]);
+    expect(build.before_script).toEqual(["sh /opt/cc/cc-buildx"]);
+    expect(build.variables).toEqual({ BAKE_FILE: "", BAKE_TARGET: "web api", BAKE_MAIN_TARGET: "web" });
+    // The same script as on GitLab's runners
+    expect(build.script).toEqual(job(ciFile("bake", { bakeTarget: "web api", bakeMainTarget: "web" })).script);
+  });
+
+  test("builds with the BuildKit Cirrus's builders use", () => {
+    const cirrus = Bun.file(new URL("../../../../../operators/cirrus/src/forge/builder.rs", import.meta.url));
+    return cirrus.text().then((source) => {
+      expect(source).toContain(`pub const BUILDKIT_IMAGE: &str = "${BUILDKIT_IMAGE}";`);
     });
   });
 

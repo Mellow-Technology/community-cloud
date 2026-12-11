@@ -102,6 +102,10 @@ pub async fn run(client: Client, settings: Settings) {
     });
     // Only the shared values' ConfigMap and Secret, by name
     let shared = || watcher::Config::default().fields(&format!("metadata.name={SHARED}"));
+    let gitlab_runner = watcher::Config::default().fields(&format!(
+        "metadata.name={}",
+        crate::forge::gitlab_builder::RUNNER_SECRET
+    ));
     let namespace_of = |namespace: Option<String>| namespace.map(|name| ObjectRef::<Namespace>::new(&name));
     Controller::new(namespaces, watcher::Config::default())
         .watches(Api::<ConfigMap>::all(context.client.clone()), shared(), move |config| {
@@ -110,6 +114,13 @@ pub async fn run(client: Client, settings: Settings) {
         .watches(Api::<Secret>::all(context.client.clone()), shared(), move |secret| {
             namespace_of(secret.metadata.namespace)
         })
+        // A GitLab runner's token given, changed or taken away, so the
+        // namespace's builder follows without waiting
+        .watches(
+            Api::<Secret>::all(context.client.clone()),
+            gitlab_runner,
+            move |secret| namespace_of(secret.metadata.namespace),
+        )
         // An offering made, changed or gone: its own namespace and those
         // it's shared with, so an application offered a moment ago is
         // listed before anyone tries to connect to it. A namespace it
@@ -166,6 +177,7 @@ async fn reconcile(namespace: Arc<Namespace>, ctx: Arc<Context>) -> Result<Actio
     if crate::forge::provision::wanted(namespace.metadata.labels.as_ref()) {
         capabilities.forge = Some(crate::forge::provision::ensure(&ctx.client, &ctx.settings, &name).await);
     }
+    capabilities.gitlab_builder = crate::forge::gitlab_builder::ensure(&ctx.client, &name).await;
     write(&ctx.client, &name, &capabilities).await?;
     Ok(Action::requeue(REQUEUE))
 }

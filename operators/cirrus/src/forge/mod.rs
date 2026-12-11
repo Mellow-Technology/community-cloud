@@ -15,11 +15,17 @@
 //! The cluster's own Forgejo, when there is one, is found from the
 //! installer's record of it (./builtin.rs), and each namespace that
 //! asks is given a place on it (./provision.rs).
+//!
+//! Builds run on a builder Cirrus keeps for the namespace, in a
+//! namespace of its own: a Forgejo Actions runner for the cluster's
+//! Forgejo (./builder.rs), a GitLab Runner for a GitLab elsewhere
+//! (./gitlab_builder.rs), each with BuildKit beside it.
 
 pub mod builder;
 pub mod builtin;
 pub mod forgejo;
 pub mod gitlab;
+pub mod gitlab_builder;
 pub mod provision;
 
 use k8s_openapi::api::core::v1::Secret;

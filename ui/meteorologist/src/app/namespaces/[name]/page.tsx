@@ -22,6 +22,7 @@ import { DetailList } from "@/components/DetailList";
 import { ErrorNotice } from "@/components/ErrorNotice";
 import { GitLabBuilds } from "@/components/GitLabBuilds";
 import { GitLabConnections } from "@/components/GitLabConnections";
+import { GitLabRunner } from "@/components/GitLabRunner";
 import { NamespaceDns } from "@/components/NamespaceDns";
 import { NamespaceHeader } from "@/components/NamespaceHeader";
 import { SharedEnvironment, type SharedValue } from "@/components/SharedEnvironment";
@@ -43,6 +44,7 @@ import { getPublicUrl } from "@/lib/config";
 import { SHARED_ENV, sharedValueUsers } from "@/lib/environment";
 import { BUILDS_CONFIG_MAP, buildSettingsFrom, includeUrl } from "@/lib/gitlab/builds";
 import { connectionsIn } from "@/lib/gitlab/connections";
+import { hasRunner } from "@/lib/gitlab/runner";
 import { getKube } from "@/lib/kube";
 import { isForbidden, isNotFound, settle } from "@/lib/kube/client";
 import type { PostgresCluster } from "@/lib/kube/types";
@@ -173,8 +175,11 @@ export default async function NamespacePage({
   const canChangeSettings = canLabel && limiting.size > 0;
   const connections = secrets.ok ? connectionsIn(secrets.value) : [];
   const forgejoConnections = secrets.ok ? forgejoConnectionsIn(secrets.value) : [];
-  // Cirrus's report, for how setting the namespace up on Forgejo went
-  const report = builtinForgejo !== undefined ? await settle(() => readCapabilities(kube, name)) : undefined;
+  const gitLabRunner = secrets.ok && hasRunner(secrets.value);
+  // Cirrus's report, for how setting the namespace up on Forgejo went,
+  // and how its GitLab runner is
+  const report =
+    builtinForgejo !== undefined || gitLabRunner ? await settle(() => readCapabilities(kube, name)) : undefined;
   const buildSettings = builds.ok ? buildSettingsFrom(builds.value) : undefined;
   const usedBy: Record<string, string[]> = {};
   for (const app of apps.ok ? apps.value : []) {
@@ -374,6 +379,14 @@ export default async function NamespacePage({
                           </p>
                         ) : (
                           <ErrorNotice error={secrets.error} title="Couldn't list this namespace's Secrets" />
+                        )}
+                        {secrets.ok && builds.ok && (
+                          <GitLabRunner
+                            namespace={name}
+                            exists={gitLabRunner}
+                            report={report?.ok ? report.value?.gitlabBuilder : undefined}
+                            clusterBuilds={buildSettings?.runner === "cluster"}
+                          />
                         )}
                         {builds.ok ? (
                           <GitLabBuilds

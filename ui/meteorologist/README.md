@@ -85,6 +85,10 @@ know about:
     before it's saved, and is what the application form lists projects
     and their registry images with. Cirrus uses the same Secret for its
     webhook and pipeline checks.
+  - **A GitLab runner on the cluster** (also the Forges tab): pasting a
+    runner's authentication token has Cirrus run a GitLab runner for
+    the namespace, each job in a pod of its own. See
+    [GitLab CI builds](#gitlab-ci-builds).
   - **GitLab CI builds** (also the Forges tab): builds Meteorologist
     serves for a project's `.gitlab-ci.yml` to include, so a project
     needs nothing more than a Dockerfile or a bake file. See
@@ -428,8 +432,27 @@ finds its Dockerfile, bake file, target and main target is set for the namespace
 the Forges tab, and a project with any of them somewhere else sets them
 on its application's page, which also has both include lines to copy.
 
+**On the namespace's own runner.** A namespace can have a GitLab runner
+on the cluster (`src/lib/gitlab/runner.ts`, `docs/builds.md`): the
+Forges tab takes a runner authentication token, checks it with GitLab,
+and keeps it in the Secret `cirrus-gitlab-runner`, which is what Cirrus
+runs the runner from. Both builds are then served for that runner
+instead (`runner: cluster` in the settings, a switch on the Forges
+tab), as jobs tagged `cc-build`. No pod there is privileged, so neither
+uses Docker in Docker:
+
+- the Dockerfile build runs `sh /opt/cc/cc-build`, Cirrus's script on
+  the runner, which pushes `$CI_COMMIT_SHA` as well as the two tags
+  above;
+- the bake build is the same script as on GitLab's runners, with
+  BuildKit beside the job as a service (`cc-buildkitd`) and
+  `cc-buildx` pointing `docker buildx` at it.
+
+A project that already includes either needs no change.
+
 The settings are the ConfigMap `meteorologist-gitlab-builds` in the
-namespace: `key`; the namespace's `dockerfile`, `bakeFile` and
+namespace: `key`; `runner`, when the builds are for the namespace's own
+runner; the namespace's `dockerfile`, `bakeFile` and
 `bakeTarget`; and `projects`, a JSON object by project path of whichever
 of those a project has of its own, the rest being the namespace's. A
 project's entry may also be a string, a Dockerfile path, which is how

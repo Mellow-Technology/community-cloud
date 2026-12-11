@@ -65,7 +65,7 @@ export async function serveBuild(builder: Builder, params: BuildParams): Promise
   if (settings === undefined || !keyMatches(decodeURIComponent(key), settings.key)) {
     return notFound();
   }
-  return new Response(ciFile(builder, buildFor(settings, project)), {
+  return new Response(ciFile(builder, buildFor(settings, project), settings.runner), {
     headers: { "content-type": "text/yaml; charset=utf-8", "cache-control": "no-store" },
   });
 }

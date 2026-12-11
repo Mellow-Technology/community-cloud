@@ -1,0 +1,19 @@
+#!/bin/sh
+# Starts BuildKit the way a builder's sandbox allows: for cc-build, and
+# as a job's service, for docker buildx to build with
+# (docs/builds.md). Cirrus puts it here.
+#
+# Listens where it's told, or on the pod's own loopback, which a job's
+# containers share and nothing outside the pod can reach.
+set -eu
+addr="${1:-tcp://127.0.0.1:1234}"
+
+# The scripts are mounted read-only, and not always as programs
+bin=$(mktemp -d)
+cp /opt/cc/runc-nokeyring "$bin/runc-nokeyring"
+chmod 0755 "$bin/runc-nokeyring"
+
+# Root in the pod's user namespace counts as rootless, which
+# --oci-worker-no-process-sandbox needs: the pod is the sandbox
+exec buildkitd --config /opt/cc/buildkitd.toml --addr "$addr" \
+  --oci-worker-no-process-sandbox "--oci-worker-binary=$bin/runc-nokeyring"

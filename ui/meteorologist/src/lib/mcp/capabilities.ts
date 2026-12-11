@@ -57,6 +57,17 @@ export interface ForgeReport {
   };
 }
 
+/**
+ * How a namespace's GitLab builder is: the runner Cirrus keeps for it.
+ */
+export interface GitLabBuilderReport {
+  // The GitLab its runner answers to
+  url: string;
+  // The tag its jobs ask for
+  tag: string;
+  builds: NonNullable<ForgeReport["builds"]>;
+}
+
 export interface Capabilities {
   version: number;
   namespace: string;
@@ -86,6 +97,9 @@ export interface Capabilities {
   // Its place on the cluster's own Forgejo, when it has the Forgejo
   // capability (operators/cirrus/src/forge/provision.rs)
   forge?: ForgeReport;
+  // Its GitLab builder, when it has a runner's token
+  // (operators/cirrus/src/forge/gitlab_builder.rs)
+  gitlabBuilder?: GitLabBuilderReport;
 }
 
 /**
