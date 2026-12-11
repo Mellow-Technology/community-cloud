@@ -22,18 +22,24 @@
  * any of them. Cirrus's builders run in namespaces it makes for them,
  * labelled privileged (operators/cirrus/src/forge/builder.rs).
  *
- * The file is read by the API server only when it starts, so writing a
- * changed one restarts K3s on that server.
+ * The settings themselves are k8s/k3s-config/PodSecurity.admission.yaml,
+ * filled in with the exempt namespaces. The file is read by the API
+ * server only when it starts, so writing a changed one restarts K3s on
+ * that server.
  */
 import { CommandPurpose, CommandScope, CommandSpec, CommandTarget, OutputType } from "./Command.ts";
 import CloudConfig from "../../util/CloudConfig.ts";
 import { K3SInstallationType } from "../../util/types.ts";
 import { buildKubeEnv } from "../../util/kube.ts";
+import { renderInstallerFile } from "../../util/template.ts";
 import { CLUSTER_NAMESPACE } from "./packages.ts";
 
 // Where the API server's admission settings are written, beside its
 // sign in settings
 export const POD_SECURITY_CONFIG_PATH = "/etc/rancher/k3s/pod-security.yaml";
+
+// What's written there, filled in with the exempt namespaces
+const POD_SECURITY_TEMPLATE = "embed://k3s-config/PodSecurity.admission.yaml";
 
 /**
  * Namespaces Pod Security leaves alone, and why each one.
@@ -72,40 +78,13 @@ export function getExemptNamespaces(config: CloudConfig): string[] {
 
 /**
  * The API server's admission settings: Pod Security's defaults and
- * exemptions.
+ * exemptions, from the template in k8s/k3s-config.
  *
  * @param config
  * @returns
  */
 export function buildPodSecurityConfig(config: CloudConfig): string {
-  const namespaces = getExemptNamespaces(config)
-    .map((namespace) => `          - ${namespace}`)
-    .join("\n");
-
-  return [
-    "# Written by the Community Cloud installer (installer/src/cli/commands/PodSecurity.ts).",
-    "# The API server reads it when it starts.",
-    "apiVersion: apiserver.config.k8s.io/v1",
-    "kind: AdmissionConfiguration",
-    "plugins:",
-    "  - name: PodSecurity",
-    "    configuration:",
-    "      apiVersion: pod-security.admission.config.k8s.io/v1",
-    "      kind: PodSecurityConfiguration",
-    "      defaults:",
-    '        enforce: "baseline"',
-    '        enforce-version: "latest"',
-    '        audit: "restricted"',
-    '        audit-version: "latest"',
-    '        warn: "restricted"',
-    '        warn-version: "latest"',
-    "      exemptions:",
-    "        usernames: []",
-    "        runtimeClasses: []",
-    "        namespaces:",
-    namespaces,
-    "",
-  ].join("\n");
+  return renderInstallerFile(config, POD_SECURITY_TEMPLATE);
 }
 
 /**
