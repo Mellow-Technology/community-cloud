@@ -15,13 +15,17 @@
 //!   once it offers itself: a route can only name a Service in its own
 //!   namespace, so this doesn't widen anything;
 //! - the node itself (`host`), for the kubelet's probes;
-//! - the API server (`kube-apiserver`), for its proxy: `kubectl get
+//! - the API server, for its proxy: `kubectl get
 //!   --raw .../services/<name>:<port>/proxy/...`, `kubectl proxy` and
 //!   tools built on them, which need RBAC's services/proxy or
 //!   pods/proxy anyway. From the control plane's own node that's
-//!   `host`; from any other, `kube-apiserver`. `kubectl port-forward`
-//!   needs nothing: it connects inside the pod's own network namespace,
-//!   which no policy sees;
+//!   `host`. From any other it's the node the API server is on, which
+//!   `kube-apiserver` only sometimes names: in tunnel mode the traffic
+//!   leaves from the node's Cilium address, and that's `remote-node`
+//!   alone (seen with Cilium 1.20). So the other nodes are let in
+//!   with it; whoever is root on a node reaches its pods regardless.
+//!   `kubectl port-forward` needs nothing: it connects inside the
+//!   pod's own network namespace, which no policy sees;
 //! - the cluster's Prometheus, on any port, for scraping.
 //!
 //! A namespace's builder (`cirrus-builder`, see forge/builder.rs) runs
@@ -37,6 +41,14 @@
 //! from each of them and nothing else. Policies only ever select pods
 //! in their own namespace, so an offering can't close anyone else's.
 //! The API server's proxy reaches backends as it does offerings.
+//!
+//! In a namespace Cirrus has closed to the others (../isolation.rs),
+//! the namespace's own policy lets the whole namespace and the Gateway
+//! in to every pod it selects, backends included, since policies add
+//! up. A backend that's to stay reachable only through its offering
+//! there needs its pods labelled
+//! `network.community-cloud.technology/policy: own`, which leaves them
+//! out of the namespace's policy and to this one.
 //!
 //! Anything that selects a pod closes it to everything the policies
 //! don't list, so this is all-or-nothing for those pods: every port,
@@ -175,7 +187,7 @@ pub fn backend_policy(
             "endpointSelector": { "matchLabels": pods },
             "ingress": [
                 { "fromEndpoints": [{ "matchLabels": from_parent }] },
-                { "fromEntities": ["host", "kube-apiserver"] },
+                { "fromEntities": ["host", "remote-node", "kube-apiserver"] },
                 { "fromEndpoints": [scraper_endpoints(scraper)] },
             ],
         },
@@ -196,7 +208,7 @@ pub fn policy(
 ) -> Value {
     let mut ingress = vec![
         json!({ "fromEndpoints": [namespace_endpoints(namespace)] }),
-        json!({ "fromEntities": ["ingress", "host", "kube-apiserver"] }),
+        json!({ "fromEntities": ["ingress", "host", "remote-node", "kube-apiserver"] }),
         json!({ "fromEndpoints": [scraper_endpoints(scraper)] }),
     ];
 
@@ -345,7 +357,10 @@ mod tests {
             ingress[0]["fromEndpoints"][0]["matchLabels"],
             json!({ "k8s:io.kubernetes.pod.namespace": "catalogue" })
         );
-        assert_eq!(ingress[1]["fromEntities"], json!(["ingress", "host", "kube-apiserver"]));
+        assert_eq!(
+            ingress[1]["fromEntities"],
+            json!(["ingress", "host", "remote-node", "kube-apiserver"])
+        );
         assert_eq!(
             ingress[2]["fromEndpoints"][0]["matchLabels"],
             json!({
@@ -433,7 +448,7 @@ mod tests {
                     "app": "models-router",
                     "k8s:io.kubernetes.pod.namespace": "cc-ai",
                 } }] },
-                { "fromEntities": ["host", "kube-apiserver"] },
+                { "fromEntities": ["host", "remote-node", "kube-apiserver"] },
                 { "fromEndpoints": [{ "matchLabels": {
                     "k8s:io.kubernetes.pod.namespace": "community-cloud",
                     "app.kubernetes.io/name": "prometheus",

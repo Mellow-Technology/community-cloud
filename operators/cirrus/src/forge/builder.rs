@@ -62,14 +62,15 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 use kube::api::{DeleteParams, ListParams, ObjectMeta, Patch, PatchParams};
 use kube::{Api, Client};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::builtin::BuiltinForgejo;
 use super::forgejo::Forgejo;
 use super::provision::{CONNECTION_SECRET, MANAGED_BY};
 use crate::error::Result;
 use crate::naming::{builds_namespace, short_hash};
-use crate::resources::is_not_found;
+use crate::offerings::policy::CILIUM_NETWORK_POLICY;
+use crate::resources::{self, is_not_found};
 
 /// The builder, its runner's registration, and its scripts.
 pub const BUILDER: &str = "cirrus-builder";
@@ -78,6 +79,11 @@ const RUNNER_KEY: &str = ".runner";
 
 /// On a builds namespace: the namespace it builds for.
 pub const BUILDS_FOR_LABEL: &str = "cirrus.community-cloud.technology/builds-for";
+
+// The policies on a builds namespace: every pod's, and the Forgejo
+// builder's own beside it
+pub const BUILDS_POLICY: &str = "cirrus-builds";
+pub const FORGEJO_POLICY: &str = "cirrus-builder-forgejo";
 
 /// The label jobs run on, as a workflow's `runs-on` names it.
 pub const RUNS_ON: &str = "cc-build";
@@ -503,7 +509,7 @@ pub fn deployment(namespace: &str, forge: &BuiltinForgejo, placement: &Placement
 
 /// Make sure a namespace has its builds namespace, and say where
 /// builds go on this cluster. Each forge's builder starts here.
-pub(super) async fn ensure_namespace(client: &Client, namespace: &str) -> Result<(String, Placement)> {
+pub(super) async fn ensure_namespace(client: &Client, namespace: &str, policies: bool) -> Result<(String, Placement)> {
     let nodes = Api::<Node>::all(client.clone())
         .list(&ListParams::default())
         .await?
@@ -517,7 +523,135 @@ pub(super) async fn ensure_namespace(client: &Client, namespace: &str) -> Result
             &Patch::Apply(&namespace_for(&tenant)),
         )
         .await?;
+    // Before any builder is there to run something
+    ensure_policy(client, policies, network_policy(&builds)).await?;
     Ok((builds, placement(&nodes)))
+}
+
+// The label Cilium gives every endpoint for its namespace
+const NAMESPACE_LABEL: &str = "k8s:io.kubernetes.pod.namespace";
+
+/// What every pod in a builds namespace may reach, and what may reach
+/// it (CC-50).
+///
+/// A build runs whatever a repository's Dockerfile says, as root in its
+/// own user namespace, on the pod's network: BuildKit's steps share it.
+/// So the pod's policy is every build step's. Nothing connects to a
+/// builder but the kubelet; a runner asks its forge for work. Going
+/// out, a build gets:
+///
+/// - the cluster's DNS;
+/// - everything outside the cluster (`world`): base images, packages,
+///   and a forge somewhere else;
+/// - the Gateway (Cilium's `ingress` identity), on the ports it serves
+///   HTTP on, which is how a push to the cluster's own registry and its
+///   token request arrive, by the public name. That's its identity even
+///   where the Gateway answers on a node's own address. Cilium's Envoy
+///   then asks again whether the pod may reach what the route leads to,
+///   and refuses with a 403 when it may not. So the Gateway is no way
+///   round this policy: the Forgejo builder's push goes through because
+///   its own policy below lets it reach Forgejo, and a build asking the
+///   Gateway for another namespace's application is refused, as it
+///   would be asking the application itself.
+///
+/// And nothing else in the cluster: not another namespace's pods, not
+/// its own namespace's applications or Postgres, not the nodes'
+/// kubelets, not the API server. What's outside the cluster isn't
+/// limited here; that takes a list of names for each namespace, which
+/// is a later piece of work.
+pub fn network_policy(builds: &str) -> Value {
+    json!({
+        "apiVersion": CILIUM_NETWORK_POLICY.api_version(),
+        "kind": CILIUM_NETWORK_POLICY.kind,
+        "metadata": {
+            "name": BUILDS_POLICY,
+            "namespace": builds,
+            "labels": { MANAGED_BY.0: MANAGED_BY.1 },
+        },
+        "spec": {
+            "description": "A build reaches DNS, the Gateway and what's outside the cluster, and nothing else in it. Written by Cirrus.",
+            "endpointSelector": {},
+            "ingress": [
+                { "fromEntities": ["host"] },
+            ],
+            "egress": [
+                {
+                    "toEndpoints": [{
+                        "matchLabels": { NAMESPACE_LABEL: "kube-system", "k8s-app": "kube-dns" },
+                    }],
+                    "toPorts": [{ "ports": [
+                        { "port": "53", "protocol": "UDP" },
+                        { "port": "53", "protocol": "TCP" },
+                    ] }],
+                },
+                { "toEntities": ["world"] },
+                {
+                    "toEntities": ["ingress"],
+                    "toPorts": [{ "ports": [
+                        { "port": "443", "protocol": "TCP" },
+                        { "port": "80", "protocol": "TCP" },
+                    ] }],
+                },
+            ],
+        },
+    })
+}
+
+/// Where a URL inside the cluster goes: its Service's namespace and
+/// its port, from `http://forgejo.cc-office.svc.cluster.local:3000/`.
+/// None for anything that isn't a Service's own name.
+pub fn service_address(url: &str) -> Option<(String, String)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) => (host, port.to_string()),
+        None => (authority, if scheme == "https" { "443" } else { "80" }.to_string()),
+    };
+    let mut labels = host.split('.');
+    let (_service, namespace, kind) = (labels.next()?, labels.next()?, labels.next()?);
+    (kind == "svc" && !namespace.is_empty() && port.parse::<u16>().is_ok()).then(|| (namespace.to_string(), port))
+}
+
+/// What the Forgejo builder may reach beside that: the cluster's own
+/// Forgejo, where it is inside the cluster, for the runner's calls and
+/// `cc-build`'s clone. Only its own pod, so a GitLab job in the same
+/// namespace gets nothing from it.
+pub fn forgejo_policy(builds: &str, forgejo_namespace: &str, port: &str) -> Value {
+    json!({
+        "apiVersion": CILIUM_NETWORK_POLICY.api_version(),
+        "kind": CILIUM_NETWORK_POLICY.kind,
+        "metadata": {
+            "name": FORGEJO_POLICY,
+            "namespace": builds,
+            "labels": { MANAGED_BY.0: MANAGED_BY.1 },
+        },
+        "spec": {
+            "description": "The Forgejo builder reaches the cluster's Forgejo, inside the cluster. Written by Cirrus.",
+            "endpointSelector": { "matchLabels": { "app.kubernetes.io/name": BUILDER } },
+            "egress": [{
+                "toEndpoints": [{ "matchLabels": { NAMESPACE_LABEL: forgejo_namespace } }],
+                "toPorts": [{ "ports": [{ "port": port, "protocol": "TCP" }] }],
+            }],
+        },
+    })
+}
+
+/// Apply one of a builder's policies, or take it away when the cluster
+/// has them turned off. A cluster without Cilium has none to write, and
+/// its builders run as they did. Anything else that stops a policy
+/// being written stops the builder, rather than leave a build with the
+/// whole cluster in reach.
+pub(super) async fn ensure_policy(client: &Client, wanted: bool, object: Value) -> Result<()> {
+    let namespace = object["metadata"]["namespace"].as_str().unwrap_or_default().to_string();
+    let name = object["metadata"]["name"].as_str().unwrap_or_default().to_string();
+    if !wanted {
+        return resources::delete_dynamic(client, &CILIUM_NETWORK_POLICY, &namespace, &name).await;
+    }
+    match resources::apply_dynamic(client, &CILIUM_NETWORK_POLICY, object).await {
+        Ok(_) => Ok(()),
+        Err(crate::error::Error::MissingService(_)) => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 /// A report of a builder, from its Deployment as applied.
@@ -545,11 +679,19 @@ pub async fn ensure(
     org: &str,
     forge: &BuiltinForgejo,
     admin: &Forgejo,
+    policies: bool,
 ) -> Result<BuildsReport> {
     let apply = PatchParams::apply("cirrus").force();
 
-    // Its own namespace, first
-    let (builds, placed) = ensure_namespace(client, namespace).await?;
+    // Its own namespace, first, and what it may reach
+    let (builds, placed) = ensure_namespace(client, namespace, policies).await?;
+    let (forgejo_namespace, port) = service_address(&forge.api_url).ok_or_else(|| {
+        crate::error::Error::Config(format!(
+            "the cluster's Forgejo is recorded at {}, which isn't a Service's address, so its builder can't be let through to it",
+            forge.api_url
+        ))
+    })?;
+    ensure_policy(client, policies, forgejo_policy(&builds, &forgejo_namespace, &port)).await?;
 
     let theirs = Api::<Secret>::namespaced(client.clone(), namespace);
     let ours = Api::<Secret>::namespaced(client.clone(), &builds);
@@ -861,5 +1003,92 @@ mod tests {
         assert_eq!(file["id"], 7);
         assert_eq!(file["labels"][0], "cc-build:host");
         assert_eq!(file["address"], "http://forgejo:3000");
+    }
+
+    #[test]
+    fn a_build_reaches_dns_the_gateway_and_outside_and_nothing_else_in_the_cluster() {
+        let made = network_policy("cirrus-builds-shop");
+        assert_eq!(made["kind"], "CiliumNetworkPolicy");
+        assert_eq!(made["metadata"]["name"], BUILDS_POLICY);
+        assert_eq!(made["metadata"]["namespace"], "cirrus-builds-shop");
+        // Every pod in the namespace: the builder, the runner, each job
+        assert_eq!(made["spec"]["endpointSelector"], json!({}));
+        // Only the kubelet comes in
+        assert_eq!(made["spec"]["ingress"], json!([{ "fromEntities": ["host"] }]));
+
+        let egress = made["spec"]["egress"].as_array().unwrap();
+        // Outside the cluster and the Gateway, and no other identity:
+        // not the nodes, the API server or the cluster as a whole
+        let entities: Vec<String> = egress
+            .iter()
+            .flat_map(|rule| rule["toEntities"].as_array().cloned().unwrap_or_default())
+            .filter_map(|entity| entity.as_str().map(str::to_string))
+            .collect();
+        assert_eq!(entities, ["world", "ingress"]);
+        // The Gateway on its HTTP ports alone
+        let gateway = egress
+            .iter()
+            .find(|rule| rule["toEntities"] == json!(["ingress"]))
+            .unwrap();
+        assert_eq!(
+            gateway["toPorts"][0]["ports"],
+            json!([{ "port": "443", "protocol": "TCP" }, { "port": "80", "protocol": "TCP" }])
+        );
+        // The only pods it names are the cluster's DNS, on 53
+        let endpoints: Vec<&Value> = egress.iter().filter(|rule| rule.get("toEndpoints").is_some()).collect();
+        assert_eq!(endpoints.len(), 1);
+        assert_eq!(
+            endpoints[0]["toEndpoints"],
+            json!([{ "matchLabels": { "k8s:io.kubernetes.pod.namespace": "kube-system", "k8s-app": "kube-dns" } }])
+        );
+        assert_eq!(
+            endpoints[0]["toPorts"][0]["ports"],
+            json!([{ "port": "53", "protocol": "UDP" }, { "port": "53", "protocol": "TCP" }])
+        );
+    }
+
+    #[test]
+    fn only_the_forgejo_builder_reaches_forgejo_and_only_on_its_port() {
+        let made = forgejo_policy("cirrus-builds-shop", "cc-office", "3000");
+        assert_eq!(made["metadata"]["name"], FORGEJO_POLICY);
+        assert_eq!(
+            made["spec"]["endpointSelector"],
+            json!({ "matchLabels": { "app.kubernetes.io/name": BUILDER } })
+        );
+        assert_eq!(
+            made["spec"]["egress"],
+            json!([{
+                "toEndpoints": [{ "matchLabels": { "k8s:io.kubernetes.pod.namespace": "cc-office" } }],
+                "toPorts": [{ "ports": [{ "port": "3000", "protocol": "TCP" }] }],
+            }])
+        );
+        // Nothing about who reaches it: the namespace's policy says
+        assert!(made["spec"].get("ingress").is_none());
+    }
+
+    #[test]
+    fn a_service_s_address_gives_its_namespace_and_port() {
+        let found = |url: &str| service_address(url);
+        assert_eq!(
+            found("http://forgejo.cc-office.svc.cluster.local:3000/"),
+            Some(("cc-office".to_string(), "3000".to_string()))
+        );
+        assert_eq!(
+            found("http://forgejo.cc-office.svc:3000"),
+            Some(("cc-office".to_string(), "3000".to_string()))
+        );
+        assert_eq!(
+            found("https://git.tools.svc/api/v1"),
+            Some(("tools".to_string(), "443".to_string()))
+        );
+        assert_eq!(
+            found("http://git.tools.svc"),
+            Some(("tools".to_string(), "80".to_string()))
+        );
+        // Not a Service's own name, so nothing can be said of where it is
+        assert_eq!(found("https://git.example.org"), None);
+        assert_eq!(found("http://forgejo:3000"), None);
+        assert_eq!(found("http://forgejo.cc-office.svc:http/"), None);
+        assert_eq!(found("forgejo.cc-office.svc:3000"), None);
     }
 }

@@ -177,7 +177,10 @@ async fn reconcile(namespace: Arc<Namespace>, ctx: Arc<Context>) -> Result<Actio
     if crate::forge::provision::wanted(namespace.metadata.labels.as_ref()) {
         capabilities.forge = Some(crate::forge::provision::ensure(&ctx.client, &ctx.settings, &name).await);
     }
-    capabilities.gitlab_builder = crate::forge::gitlab_builder::ensure(&ctx.client, &name).await;
+    capabilities.gitlab_builder = crate::forge::gitlab_builder::ensure(&ctx.client, &ctx.settings, &name).await;
+    // Closed to the other namespaces, or left open and why
+    capabilities.isolation =
+        Some(crate::isolation::ensure(&ctx.client, &ctx.settings, &name, namespace.labels()).await);
     write(&ctx.client, &name, &capabilities).await?;
     Ok(Action::requeue(REQUEUE))
 }

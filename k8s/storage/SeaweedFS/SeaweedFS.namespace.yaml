@@ -10,3 +10,6 @@ metadata:
   labels:
     whereWereGoing: "weDontNeedRoads"
     app.kubernetes.io/managed-by: "community-cloud"
+    # One of the cluster's own namespaces, which Cirrus never closes to
+    # the others (operators/cirrus/src/isolation.rs)
+    community-cloud.technology/platform: "true"

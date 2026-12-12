@@ -166,8 +166,11 @@ rules:
   # Each ServiceOffering's policy, which lets in only the namespaces
   # it's shared with (operators/cirrus/src/offerings/policy.rs), and,
   # read only, the rest, for what a namespace's capabilities say about
-  # egress. Cirrus only ever writes and deletes its own,
-  # cirrus-offering-<name>, owned by their offerings.
+  # egress. Cirrus only ever writes and deletes its own:
+  # cirrus-offering-<name>, owned by their offerings; cirrus-namespace,
+  # which closes a namespace to the others (src/isolation.rs); and the
+  # ones on a namespace's builders, in the namespace it makes for them
+  # (src/forge/builder.rs).
   - apiGroups: ["cilium.io"]
     resources: ["ciliumnetworkpolicies"]
     verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]

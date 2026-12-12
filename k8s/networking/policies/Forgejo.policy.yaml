@@ -1,0 +1,48 @@
+# Who reaches the cluster's own Forgejo.
+#
+# People and their git clients come through the Gateway, HTTPS and SSH
+# both. Inside the cluster it's reached directly by Cirrus, which sets
+# up each namespace's organization and registers its hooks, and by each
+# namespace's builder, whose runner asks it for work and whose builds
+# clone from it. The builders are let in by name, in the namespaces
+# Cirrus makes for them, since those are neither cc-office nor one of
+# the cluster's own: without this, closing cc-office to other
+# namespaces (operators/cirrus/src/isolation.rs) would stop every
+# build.
+#
+# Only its HTTP port for them. A build runs whatever a repository's
+# Dockerfile says, and has no business on Forgejo's SSH port; what it
+# may do over HTTP is what its token allows.
+#
+# The node for probes, the API server for port-forward.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: forgejo
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  description: "Forgejo: the Gateway, cc-office, Cirrus and monitoring, and each namespace's builder on HTTP"
+  endpointSelector:
+    matchLabels:
+      app: forgejo
+  ingress:
+    - fromEndpoints:
+        - {}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: community-cloud
+    - fromEntities:
+        - ingress
+        - host
+        - kube-apiserver
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: cirrus-builder
+          matchExpressions:
+            - key: k8s:io.cilium.k8s.namespace.labels.cirrus.community-cloud.technology/builds-for
+              operator: Exists
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP

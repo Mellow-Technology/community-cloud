@@ -225,6 +225,39 @@ export interface PackageSelection {
 // operators that don't ask for a namespace of their own
 export const CLUSTER_NAMESPACE = "community-cloud";
 
+// Where the applications go
+export const APPS_NAMESPACE = "cc-office";
+
+// What says a namespace is one of the cluster's own, and what says one
+// is closed to the others on the network. Cirrus reads both
+// (operators/cirrus/src/isolation.rs): a namespace labelled as the
+// platform's is never closed, and nothing is left for it to guess from
+// a namespace's name.
+export const PLATFORM_LABEL = "community-cloud.technology/platform";
+export const ISOLATION_LABEL = "network.community-cloud.technology/isolation";
+
+/**
+ * The namespaces the platform itself is installed into, each labelled
+ * as its own when a package goes into it.
+ *
+ * Every one but cc-office: the applications' namespace is a tenant
+ * like any other, and is closed. The label is put on by a command
+ * rather than left to each namespace's manifest because half of these
+ * are made by a chart or by another project's manifests, which don't
+ * carry it.
+ */
+export const PLATFORM_NAMESPACES = [
+  CLUSTER_NAMESPACE,
+  "cert-manager",
+  "cnpg-system",
+  "external-dns",
+  "nvidia-device-plugin",
+  "rabbitmq-system",
+  "seaweedfs",
+  "tailscale",
+  "topolvm-system",
+];
+
 /**
  * The packages Community Cloud knows how to install.
  *
@@ -948,6 +981,7 @@ const builtInPackages: PackageDefinition[] = [
         "embed://apps/forgejo/Forgejo.provision.yaml",
         "embed://apps/forgejo/Forgejo.yaml",
         "embed://apps/forgejo/Forgejo.network.yaml",
+        "embed://networking/policies/Forgejo.policy.yaml",
       ],
     },
 

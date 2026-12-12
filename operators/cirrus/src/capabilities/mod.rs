@@ -156,6 +156,10 @@ pub struct Capabilities {
     /// (../forge/gitlab_builder.rs)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gitlab_builder: Option<crate::forge::gitlab_builder::GitLabBuilderReport>,
+    /// Whether the namespace is closed to the others on the network
+    /// (../isolation.rs)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolation: Option<crate::isolation::Isolation>,
 }
 
 /// One vendor's GPUs across the cluster.
@@ -387,6 +391,7 @@ pub fn decide(facts: &Facts) -> Capabilities {
         // Set by the controller, which is what talks to Forgejo
         forge: None,
         gitlab_builder: None,
+        isolation: None,
         services: Services {
             postgres,
             rabbitmq,

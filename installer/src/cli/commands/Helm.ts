@@ -32,6 +32,8 @@ import {
   buildVerifySecretsCommand,
 } from "./Secrets.ts";
 import {
+  PLATFORM_LABEL,
+  PLATFORM_NAMESPACES,
   PackageDefinition,
   getPackageSelections,
   packageCatalogue,
@@ -386,6 +388,32 @@ function buildEnsureNamespaceCommand(definition: PackageDefinition): CommandSpec
     runOn: CommandTarget.ControlPlane,
     env: buildKubeEnv,
     command: `kubectl get namespace ${namespace} > /dev/null 2>&1 || kubectl create namespace ${namespace} || { echo "Couldn't make the ${definition.namespace} namespace" >&2; exit 1; }`,
+    output: OutputType.Raw,
+  };
+}
+
+/**
+ * Say a package's namespace is one of the cluster's own.
+ *
+ * Cirrus closes tenants' namespaces to each other on the network, and
+ * never one labelled as the platform's. Which those are can't be told
+ * from a namespace alone, so each is labelled here, once something of
+ * the platform's is in it: a chart's own namespace, or one another
+ * project's manifests made, carries nothing that says so.
+ *
+ * @param definition
+ * @returns
+ */
+function buildLabelNamespaceCommand(definition: PackageDefinition): CommandSpec {
+  const namespace = quoteForShell(definition.namespace);
+
+  return {
+    name: `label-namespace-${definition.name}`,
+    description: `Label ${definition.namespace} as one of the cluster's own namespaces`,
+    purpose: CommandPurpose.Apply,
+    runOn: CommandTarget.ControlPlane,
+    env: buildKubeEnv,
+    command: `kubectl label --overwrite namespace ${namespace} ${quoteForShell(`${PLATFORM_LABEL}=true`)} > /dev/null || { echo "Couldn't label the ${definition.namespace} namespace as the cluster's own" >&2; exit 1; }`,
     output: OutputType.Raw,
   };
 }
@@ -799,6 +827,11 @@ export function buildPackageCommands(
   // And what belongs with it but isn't in it
   for (const manifest of definition.manifests?.after ?? []) {
     commands.push(buildManifestCommand(definition, manifest, "after"));
+  }
+
+  // Its namespace, as the cluster's own, now that it's sure to exist
+  if (PLATFORM_NAMESPACES.includes(definition.namespace)) {
+    commands.push(buildLabelNamespaceCommand(definition));
   }
 
   // The gate last, since it only forwards to what's above

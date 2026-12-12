@@ -634,8 +634,7 @@ connections only from:
 | Its own namespace | any port |
 | The namespaces in `shareWith` | the offering's port |
 | The Gateway, for an application that's routed publicly | any port |
-| The node, for the kubelet's probes | any port |
-| The API server, for its proxy (`kubectl get --raw …/services/<name>:<port>/proxy/…`, `kubectl proxy`) | any port |
+| The nodes: the pod's own for the kubelet's probes, and the others for the API server's proxy (`kubectl get --raw …/services/<name>:<port>/proxy/…`, `kubectl proxy`), which arrives as the node it runs on | any port |
 | The cluster's Prometheus (`CIRRUS_PROMETHEUS_NAMESPACE`) | any port |
 
 and nothing else, on any port: a policy closes the pods it covers to
@@ -656,6 +655,13 @@ their namespace, and not the Gateway: a backend is for what's never
 reached any other way. Several offerings may name the same pods, and
 each of their pods may then reach them. A backend the offering stops
 naming has its policy removed.
+
+In a namespace that's [closed to the others](#closed-to-other-namespaces),
+label a backend's pods `network.community-cloud.technology/policy: own`.
+Policies add up, and the namespace's own lets the whole namespace and
+the Gateway in to every pod it covers; the label leaves the backend out
+of that one, so the backend's policy is the only one that speaks for
+it.
 
 The offering's `NetworkPolicy` condition says whether Cilium has the
 policy in force (`Enforced`), or why not: `Pending` until Cilium has
@@ -699,6 +705,104 @@ Cirrus checks for them rather than adding them itself:
 Without the label, `Provisioned` is False and says which label is
 missing.
 
+### Closed to other namespaces
+
+A namespace is a tenant, and Cirrus makes the network agree, for each
+namespace labelled for it:
+
+```yaml
+metadata:
+  labels:
+    network.community-cloud.technology/isolation: "on"
+```
+
+Meteorologist puts the label on every namespace it makes, and the
+installer on `cc-office`. Such a namespace gets a
+CiliumNetworkPolicy, `cirrus-namespace` (`src/isolation.rs`), on its
+pods, which then take connections only from:
+
+| From | Why |
+|---|---|
+| The namespace's own pods | a namespace is one tenant |
+| The Gateway | so routed applications stay reachable from outside. A route can only name a Service in its own namespace |
+| The nodes | the kubelet's probes, and the API server calling a webhook or proxying to a pod |
+| `community-cloud`, `cnpg-system`, `rabbitmq-system`, `tailscale` (`CIRRUS_TRUSTED_NAMESPACES`) | Prometheus and the platform's operators, CloudNativePG's and RabbitMQ's operators, and Tailscale's proxies. Nobody but the cluster's administrators has a role in them |
+| Any namespace labelled `network.community-cloud.technology/trusted: "true"` | other software that has to reach into tenants' namespaces, as an operator does the workloads it runs |
+
+on any port. Nothing else in the cluster gets in: not another
+namespace's applications, and not a build. Only what comes in is
+limited; what a namespace's pods connect out to is left alone.
+
+**Which namespaces.** Only labelled ones, unless the cluster says
+otherwise:
+
+| `CIRRUS_NAMESPACE_POLICIES` | Closes |
+|---|---|
+| `labelled` (the default) | namespaces labelled `isolation: "on"` |
+| `all` | every namespace that isn't the cluster's own, or labelled `isolation: "off"` |
+| `false` | none |
+
+It's a label because Cirrus can't know what a namespace is for.
+Software installed beside the platform often takes a namespace of its
+own and is reached from everywhere, a storage system for one, and
+closing that on sight would break whatever uses it. So the default
+closes what someone has said is a tenant's, and the installer's
+`doctor` lists the namespaces nobody has said anything about. A
+namespace made by hand for a tenant is in that list, and open, until
+it's labelled:
+
+```bash
+kubectl label namespace shop network.community-cloud.technology/isolation=on
+```
+
+Both labels are on the Namespace itself, which nobody with a role
+inside a namespace can change.
+
+**The cluster's own namespaces are never closed this way,** whatever
+the setting or their labels: Kubernetes's, those labelled
+`community-cloud.technology/platform: "true"`, and wherever the
+Gateway, Prometheus, SeaweedFS and ExternalDNS are set to be. The
+installer puts that label on each namespace it installs the platform
+into. What has to reach them differs for each, and the shared services
+that need closing have policies from the installer
+(`k8s/networking/policies`). `cc-office` is not one of them: it's
+closed like any other tenant's.
+
+For other software in a namespace of its own:
+
+- **Nothing to do,** in the default mode, if it only needs to be
+  reached.
+- **Label its namespace `trusted`** if its pods reach into tenants'
+  namespaces.
+- **Label its namespace `platform`** before setting
+  `CIRRUS_NAMESPACE_POLICIES=all`, or it's closed with everything else.
+
+**Policies add up,** so:
+
+- **What's opened on purpose stays open.** An offering's `shareWith`
+  still lets those namespaces in, on its port.
+- **A tighter policy is loosened by this one.** Pods that should be
+  reached by one neighbour alone would be let in to by their whole
+  namespace again. Label such pods
+  `network.community-cloud.technology/policy: own` and they're left
+  out of the namespace's policy, to be closed by their own. With the
+  label and no policy of its own, a pod is open to the whole cluster.
+
+When a namespace stops being one to close — the label comes off or
+changes, or the setting does — Cirrus removes the `cirrus-namespace`
+policy it wrote. A namespace is looked at when it's made or changed
+and every three minutes, so a new one is closed within moments. On a
+cluster without Cilium there's no policy to write, and every namespace
+is reported open.
+
+One thing to know before relying on it: a Service of type LoadBalancer
+or NodePort in a closed namespace is refused when reached from outside
+the cluster, since that traffic is neither a pod's nor the Gateway's.
+Give its pods a policy for that port, or leave the namespace open.
+
+The installer's `doctor` fails on any namespace that's meant to be
+closed and isn't.
+
 ### What's available
 
 Installs differ, and so do namespaces, so Cirrus writes down what it can
@@ -720,6 +824,11 @@ report as JSON under `capabilities.json` (`src/capabilities/`):
   namespace limits egress, naming them. Cluster-wide Cilium policies
   that limit egress are listed apart, since whether they select this
   namespace's pods isn't worked out.
+- `isolation`: whether the namespace is
+  [closed to the others](#closed-to-other-namespaces): `state` is
+  `closed`, `open` (not labelled to be closed, or one of the cluster's
+  own, with the `reason`) or `failed` (meant to be closed and isn't,
+  or the other way round).
 - `offerings`: the ServiceOfferings applications here may connect to,
   their own namespace's and those shared with it, and whether each is
   ready.
@@ -1022,6 +1131,9 @@ names the installer uses.
 | `CIRRUS_CLUSTER_DOMAIN` | empty. The installer sets `{values.domain.main}`, hashed into each instance's TXT owner ID |
 | `CIRRUS_OFFERING_POLICIES` | `true`: each ServiceOffering gets a CiliumNetworkPolicy keeping to `shareWith`. `false` takes them away |
 | `CIRRUS_PROMETHEUS_NAMESPACE` | `community-cloud`, where the Prometheus those policies let scrape runs |
+| `CIRRUS_NAMESPACE_POLICIES` | `labelled`: a namespace labelled `network.community-cloud.technology/isolation: "on"` gets a CiliumNetworkPolicy closing it to the others. `all` closes every namespace that isn't the cluster's own or labelled `"off"`. `false` takes the policies away |
+| `CIRRUS_TRUSTED_NAMESPACES` | the namespaces let in to every closed one by name: Prometheus's, `cnpg-system`, `rabbitmq-system`, `tailscale`. Commas between; replaces the list. Namespaces labelled `network.community-cloud.technology/trusted: "true"` are let in as well |
+| `CIRRUS_BUILDER_POLICIES` | `true`: each builds namespace gets policies limiting what a build can reach. `false` takes them away |
 | `RUST_LOG` | `info` |
 
 ## Developing

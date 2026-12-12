@@ -77,6 +77,11 @@ export interface Capabilities {
   storage: Array<{ type: string; storageClass?: string; available: boolean; nodes?: string[] }>;
   ingress: Availability;
   egress: { restricted: boolean; policies?: string[]; clusterPolicies?: string[] };
+  // Whether the namespace is closed to the others on the network, and
+  // why not when it isn't: not labelled for it, or one of the
+  // cluster's own. "failed" is one meant to be closed that isn't. Missing from a Cirrus before namespaces were closed
+  // (operators/cirrus/src/isolation.rs)
+  isolation?: { state: "closed" | "open" | "failed"; reason?: string };
   offerings: Array<{
     name: string;
     namespace: string;

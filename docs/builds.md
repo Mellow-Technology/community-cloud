@@ -144,9 +144,9 @@ For more:
 - **Two or more build nodes,** so builds don't wait on one machine.
 - **No other roles on a build node.** A build node shouldn't also be a
   gateway or hold storage.
-- **Its network.** A build needs to reach Forgejo, its registry and
-  wherever its dependencies come from, and nothing else. Default-deny
-  network policy (CC-50) covers the cluster side.
+- **Its network.** A build reaches Forgejo, its registry and what's
+  outside the cluster, and nothing else in it. See
+  [What a build can reach](#what-a-build-can-reach).
 
 ## GitLab
 
@@ -282,6 +282,52 @@ the Secrets and Services the executor makes for a job. That reaches
 the other Secrets in the builds namespace too, a Forgejo builder's
 among them. It's the runner that holds it, not the jobs: a job's pod is
 given no Kubernetes token.
+
+## What a build can reach
+
+A build runs whatever a repository says, on its pod's network:
+BuildKit's steps share it. So each builds namespace has a
+CiliumNetworkPolicy from Cirrus, `cirrus-builds`, on every pod in it,
+and a build can reach:
+
+| What | Why |
+|---|---|
+| The cluster's DNS | names |
+| Everything outside the cluster | base images, packages, GitLab |
+| The Gateway, on 443 and 80 | the push to the cluster's own registry, and its token, go by the public name |
+| The cluster's Forgejo, inside the cluster, on its HTTP port (the Forgejo builder's pod alone, `cirrus-builder-forgejo`) | the runner asking for work, and the clone |
+| The API server (a GitLab runner's own pod alone, `cirrus-gitlab-runner`) | making each job's pod. A job's pod doesn't get this |
+
+and nothing else in the cluster:
+
+- not the namespace it builds for, its applications or its Postgres;
+- not any other namespace;
+- not the API server, the nodes or their kubelets;
+- not the cloud provider's metadata service, which no pod reaches.
+
+The Gateway is no way round it. Cilium's Envoy asks again whether the
+pod may reach what a route leads to, and answers 403 when it may not.
+So a build can push to Forgejo's registry through the Gateway, because
+its policy lets it reach Forgejo, and can't fetch another namespace's
+application by its public name. That includes a GitLab job, which
+can't pull from the cluster's own Forgejo registry either.
+
+Nothing connects in to a builds namespace but the kubelet.
+
+Two limits:
+
+- **Outside the cluster isn't limited.** A build can send what it can
+  read to anywhere on the internet, and reach machines on the nodes'
+  own networks that aren't part of the cluster. Narrowing that to a
+  list of hosts for each namespace is planned (CC-116).
+- **It needs Cilium.** On a cluster without it there are no policies
+  and builds reach what they always could. `CIRRUS_BUILDER_POLICIES=false`
+  turns them off where Cilium is there.
+
+Forgejo's own policy (`k8s/networking/policies/Forgejo.policy.yaml`)
+is the other half: it lets each namespace's builder in on HTTP, which
+`cc-office` being closed to other namespaces would otherwise stop. See
+[Closed to other namespaces](../operators/cirrus/README.md#closed-to-other-namespaces).
 
 ## What isn't covered yet
 

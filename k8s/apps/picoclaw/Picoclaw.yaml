@@ -40,6 +40,11 @@ spec:
       labels:
         app: picoclaw
         app.kubernetes.io/managed-by: "community-cloud"
+        # Left out of cc-office's own policy, which would let the whole
+        # namespace in again, round its gate: Picoclaw.policy.yaml is
+        # the only one that speaks for it
+        # (operators/cirrus/src/isolation.rs)
+        network.community-cloud.technology/policy: "own"
     spec:
       nodeSelector:
         node-role.kubernetes.io/worker: worker
