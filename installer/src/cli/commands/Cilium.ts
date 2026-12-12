@@ -32,6 +32,7 @@
 import { CommandPurpose, CommandSpec, CommandTarget, OutputType } from "./Command.ts";
 import CloudConfig from "../../util/CloudConfig.ts";
 import { getWaitSeconds, quoteForShell, writeFileCommand } from "../../util/shell.ts";
+import { ISOLATION_LABEL, PLATFORM_LABEL } from "./packages.ts";
 import { renderInstallerFile } from "../../util/template.ts";
 import { buildKubeEnv } from "../../util/kube.ts";
 
@@ -78,6 +79,17 @@ const DEFAULT_VALUES_FILE = "embed://networking/cilium/Cilium.values.yaml";
 
 // Policies for the whole cluster rather than one package's workloads
 const CLUSTER_POLICY_MANIFESTS = ["embed://networking/policies/Metadata.policy.yaml"];
+
+// Where Cirrus writes what it found for each namespace, and how its
+// closing of the namespace is said there once the white space is out.
+// operators/cirrus/src/capabilities and isolation.rs decide both, and
+// networkPolicies.test.ts holds these to them.
+export const CAPABILITIES_CONFIG_MAP = "cirrus-capabilities";
+export const ISOLATION_STATE = '"isolation":{"state":';
+
+// What Cirrus labels the namespaces it makes for builders with, which
+// have a policy of their own (operators/cirrus/src/forge/builder.rs)
+export const BUILDS_FOR_LABEL = "cirrus.community-cloud.technology/builds-for";
 
 // The Gateway API release to install, and the one the Cilium above
 // says it supports. Pinned rather than taken from latest: the pairing
@@ -479,6 +491,61 @@ export const CiliumCommands: CommandSpec[] = [
 
       return checks;
     },
+    output: OutputType.Raw,
+  },
+
+  /**
+   * Check no namespace that's meant to be closed to the others is open.
+   *
+   * Cirrus closes each namespace with a policy of its own and writes
+   * how that went into the namespace's cirrus-capabilities ConfigMap
+   * (operators/cirrus/src/isolation.rs). A namespace it couldn't close
+   * looks, from inside, exactly like one it did, since being reachable
+   * breaks nothing. So this reads what Cirrus wrote: "failed" is a
+   * namespace meant to be closed whose policy isn't in force.
+   *
+   * Cirrus is asked rather than the policies counted, because which
+   * namespaces are left open on purpose is its to say: the cluster's
+   * own, and any not labelled to be closed. A cluster without Cirrus,
+   * or with one from before it did this, has nothing to report, and
+   * that's said rather than failed.
+   *
+   * Namespaces with no label either way are listed, without failing:
+   * only labelled ones are closed, so a tenant's namespace made by
+   * hand stays open until someone says what it is.
+   */
+  {
+    name: "verify-namespace-isolation",
+    purpose: CommandPurpose.Verify,
+    description: "Verify every namespace meant to be closed to the others is",
+    runOn: CommandTarget.ControlPlane,
+    env: buildKubeEnv,
+    command: [
+      `namespaces=$(kubectl get configmap -A --field-selector metadata.name=${CAPABILITIES_CONFIG_MAP} -o jsonpath='{range .items[*]}{.metadata.namespace}{"\\n"}{end}') || { echo "Couldn't read what Cirrus says of each namespace" >&2; exit 1; }`,
+      'closed=0; open=0; unsaid=0; failed=""',
+      "for namespace in $namespaces; do",
+      // Written pretty, so the white space comes out before it's read
+      `  report=$(kubectl -n "$namespace" get configmap ${CAPABILITIES_CONFIG_MAP} -o jsonpath='{.data.capabilities\\.json}' | tr -d ' \\n')`,
+      '  case "$report" in',
+      `    *'${ISOLATION_STATE}"failed"'*) failed="$failed $namespace" ;;`,
+      `    *'${ISOLATION_STATE}"closed"'*) closed=$((closed + 1)) ;;`,
+      `    *'${ISOLATION_STATE}"open"'*) open=$((open + 1)) ;;`,
+      "    *) unsaid=$((unsaid + 1)) ;;",
+      "  esac",
+      "done",
+      `[ -z "$failed" ] || { echo "These namespaces are meant to be closed to the others and aren't:$failed. Each one's ${CAPABILITIES_CONFIG_MAP} ConfigMap says why, under isolation. Until it's fixed, any pod in the cluster can reach theirs." >&2; exit 1; }`,
+      `if [ "$closed" -eq 0 ] && [ "$open" -eq 0 ]; then echo "Cirrus says nothing about closing namespaces to each other: it isn't installed, or is older than the one that does"; exit 0; fi`,
+      'echo "$closed namespaces closed to the others, $open left open on purpose"',
+      '[ "$unsaid" -eq 0 ] || echo "$unsaid not yet looked at by Cirrus"',
+      // Neither closed, nor the cluster's own, nor left open on purpose:
+      // namespaces nobody has said anything about. Not a failure, since
+      // other software's namespaces are meant to be left alone, but a
+      // tenant's made by hand is in this list until it's labelled.
+      // Kubernetes's own aren't the platform's to label, and Cilium's
+      // holds only Secrets, so neither is worth listing.
+      `unlabelled=$(kubectl get namespaces -l '!${ISOLATION_LABEL},!${PLATFORM_LABEL},!${BUILDS_FOR_LABEL}' -o jsonpath='{range .items[*]}{.metadata.name}{"\\n"}{end}' | grep -v -e '^kube-' -e '^cilium-secrets$' | tr '\\n' ' ')`,
+      `[ -z "$unlabelled" ] || echo "Open to every pod in the cluster, with nothing said either way: $unlabelled. Label a tenant's namespace ${ISOLATION_LABEL}=on to close it, or ${ISOLATION_LABEL}=off to say it's meant to be open."`,
+    ],
     output: OutputType.Raw,
   },
 ];

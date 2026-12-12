@@ -80,7 +80,9 @@ use super::builder::{self, BUILDKIT_IMAGE, BuildsReport, CACHE_LIMIT, Placement}
 use super::provision::MANAGED_BY;
 use crate::error::{Error, Result};
 use crate::naming::{builds_namespace, short_hash};
+use crate::offerings::policy::CILIUM_NETWORK_POLICY;
 use crate::resources::is_not_found;
+use crate::settings::Settings;
 
 /// The Secret someone makes in a namespace to give it a GitLab
 /// builder, and its keys.
@@ -96,6 +98,9 @@ pub const BUILDER: &str = "cirrus-gitlab-builder";
 /// What the runner may do in its builds namespace, as the installer
 /// makes it (k8s/operators/cirrus/Cirrus.rbac.yaml).
 pub const RUNNER_ROLE: &str = "cirrus-gitlab-runner";
+
+// The runner's own network policy, beside the builds namespace's
+pub const RUNNER_POLICY: &str = "cirrus-gitlab-runner";
 
 /// Where a job finds Cirrus's scripts, and so how it runs a build.
 pub const SCRIPTS_PATH: &str = "/opt/cc";
@@ -472,7 +477,7 @@ async fn verify(registration: &Registration) -> Result<()> {
 /// Make sure a namespace has its GitLab builder if it has the Secret
 /// for one, and hasn't if it hasn't. Says how the builder is, or
 /// nothing when the namespace hasn't asked for one.
-pub async fn ensure(client: &Client, namespace: &str) -> Option<GitLabBuilderReport> {
+pub async fn ensure(client: &Client, settings: &Settings, namespace: &str) -> Option<GitLabBuilderReport> {
     let wanted = match Api::<Secret>::namespaced(client.clone(), namespace)
         .get_opt(RUNNER_SECRET)
         .await
@@ -494,7 +499,7 @@ pub async fn ensure(client: &Client, namespace: &str) -> Option<GitLabBuilderRep
         tag: RUNS_ON.to_string(),
         builds: BuildsReport::default(),
     };
-    match build(client, namespace, &secret).await {
+    match build(client, namespace, &secret, settings.builder_policies).await {
         Ok((url, builds)) => {
             report.url = url;
             report.builds = builds;
@@ -507,12 +512,35 @@ pub async fn ensure(client: &Client, namespace: &str) -> Option<GitLabBuilderRep
     Some(report)
 }
 
-async fn build(client: &Client, namespace: &str, secret: &Secret) -> Result<(String, BuildsReport)> {
+/// What the runner may reach beside what every pod in a builds
+/// namespace may (builder::network_policy): the API server, which it
+/// makes each job's pod through. Only the runner's own pod, by its
+/// label, which a job's pod doesn't carry: a job has no business there
+/// and no token to use if it had.
+pub fn runner_policy(builds: &str) -> serde_json::Value {
+    serde_json::json!({
+        "apiVersion": CILIUM_NETWORK_POLICY.api_version(),
+        "kind": CILIUM_NETWORK_POLICY.kind,
+        "metadata": {
+            "name": RUNNER_POLICY,
+            "namespace": builds,
+            "labels": { MANAGED_BY.0: MANAGED_BY.1 },
+        },
+        "spec": {
+            "description": "The GitLab runner reaches the API server, to make each job's pod. Written by Cirrus.",
+            "endpointSelector": { "matchLabels": { "app.kubernetes.io/name": BUILDER } },
+            "egress": [{ "toEntities": ["kube-apiserver"] }],
+        },
+    })
+}
+
+async fn build(client: &Client, namespace: &str, secret: &Secret, policies: bool) -> Result<(String, BuildsReport)> {
     let registration = registration(secret)?;
     verify(&registration).await?;
 
     let apply = PatchParams::apply("cirrus").force();
-    let (builds, placed) = builder::ensure_namespace(client, namespace).await?;
+    let (builds, placed) = builder::ensure_namespace(client, namespace, policies).await?;
+    builder::ensure_policy(client, policies, runner_policy(&builds)).await?;
     let config = config_toml(&registration, &format!("cirrus-{namespace}"), &builds, &placed);
     Api::<ServiceAccount>::namespaced(client.clone(), &builds)
         .patch(BUILDER, &apply, &Patch::Apply(&service_account(&builds)))
@@ -567,6 +595,8 @@ async fn remove(client: &Client, namespace: &str) -> Result<()> {
             .await
             .map(|_| ()),
     )?;
+    // With the runner gone, nothing is left for its policy to select
+    crate::resources::delete_dynamic(client, &CILIUM_NETWORK_POLICY, &builds, RUNNER_POLICY).await?;
     let secrets = Api::<Secret>::namespaced(client.clone(), &builds);
     if secrets
         .get_opt(BUILDER)
@@ -793,5 +823,30 @@ mod tests {
         let buildx = &scripts["cc-buildx"];
         assert!(buildx.contains("--driver remote"));
         assert!(buildx.contains("tcp://127.0.0.1:1234"));
+    }
+
+    #[test]
+    fn only_the_runner_reaches_the_api_server() {
+        let made = runner_policy("cirrus-builds-shop");
+        assert_eq!(made["kind"], "CiliumNetworkPolicy");
+        assert_eq!(made["metadata"]["name"], RUNNER_POLICY);
+        assert_eq!(made["metadata"]["namespace"], "cirrus-builds-shop");
+        // By the label the runner's pods carry and a job's don't
+        assert_eq!(
+            made["spec"]["endpointSelector"],
+            json!({ "matchLabels": { "app.kubernetes.io/name": BUILDER } })
+        );
+        assert_eq!(
+            deployment("cirrus-builds-shop", "")
+                .spec
+                .unwrap()
+                .template
+                .metadata
+                .unwrap()
+                .labels
+                .unwrap()["app.kubernetes.io/name"],
+            BUILDER
+        );
+        assert_eq!(made["spec"]["egress"], json!([{ "toEntities": ["kube-apiserver"] }]));
     }
 }

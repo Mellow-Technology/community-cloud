@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 
 import {
@@ -213,5 +215,19 @@ describe("validation", () => {
 
 test("capabilities become labels", () => {
   const labels = initialLabels(form({ capabilities: { gateway: true, buckets: false } }));
-  expect(labels).toEqual({ "app.kubernetes.io/created-by": "meteorologist", whereWereGoing: "weDontNeedRoads" });
+  expect(labels).toEqual({
+    "app.kubernetes.io/created-by": "meteorologist",
+    "network.community-cloud.technology/isolation": "on",
+    whereWereGoing: "weDontNeedRoads",
+  });
+});
+
+test("a new namespace is closed to the others, whatever else it's given", () => {
+  // The label Cirrus reads, as Cirrus spells it
+  const cirrus = readFileSync(join(import.meta.dir, "../../../../../operators/cirrus/src/isolation.rs"), "utf8");
+  expect(cirrus).toContain('pub const ISOLATION_LABEL: &str = "network.community-cloud.technology/isolation";');
+  expect(cirrus).toContain('pub const ISOLATION_ON: &str = "on";');
+
+  const labels = initialLabels(form({ capabilities: { gateway: false, buckets: false } }));
+  expect(labels["network.community-cloud.technology/isolation"]).toBe("on");
 });

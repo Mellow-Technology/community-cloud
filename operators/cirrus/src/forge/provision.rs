@@ -200,7 +200,15 @@ pub async fn ensure(client: &Client, settings: &Settings, namespace: &str) -> Fo
     }
     let built = async {
         let admin = admin_client(client, &forge).await?;
-        super::builder::ensure(client, namespace, &report.organization, &forge, &admin).await
+        super::builder::ensure(
+            client,
+            namespace,
+            &report.organization,
+            &forge,
+            &admin,
+            settings.builder_policies,
+        )
+        .await
     };
     report.builds = Some(match built.await {
         Ok(builds) => builds,

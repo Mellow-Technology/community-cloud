@@ -66,7 +66,45 @@ pub struct Settings {
     /// Where the cluster's Prometheus runs, which those policies let
     /// scrape the pods they cover.
     pub prometheus_namespace: String,
+    /// Which namespaces get a CiliumNetworkPolicy that closes them to
+    /// the others (isolation.rs): CIRRUS_NAMESPACE_POLICIES.
+    pub namespace_policies: NamespacePolicies,
+    /// The namespaces let in to every closed one by name, beside any
+    /// labelled as trusted: what looks after workloads wherever they
+    /// are. CIRRUS_TRUSTED_NAMESPACES, with commas between, replaces
+    /// the list.
+    pub trusted_namespaces: Vec<String>,
+    /// Whether a namespace's builders get policies limiting what a
+    /// build can reach (forge/builder.rs). On unless
+    /// CIRRUS_BUILDER_POLICIES is "false".
+    pub builder_policies: bool,
 }
+
+/// Which namespaces are closed to the others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NamespacePolicies {
+    /// None, and any policy Cirrus wrote is taken away: "false"
+    Off,
+    /// The ones labelled for it, which is what Meteorologist does to
+    /// each it makes and the installer to cc-office. Anything else is
+    /// left as it is, so software installed into a namespace of its
+    /// own keeps working without Cirrus being told about it. The
+    /// default.
+    Labelled,
+    /// Every namespace that isn't the cluster's own or labelled to
+    /// be left open: "all". For a cluster where every namespace of
+    /// other software has been labelled as the platform's.
+    All,
+}
+
+// Who's let in to every closed namespace by name, beside Prometheus's:
+// the operators that reach the workloads they run (CloudNativePG its
+// instances, RabbitMQ's its clusters), and Tailscale's proxies, which
+// forward to the Service each was made for. By name, so a cluster
+// whose namespaces were made before the trusted label keeps working;
+// anything installed since is let in by the label instead
+// (isolation.rs).
+pub const TRUSTED_NAMESPACES: [&str; 3] = ["cnpg-system", "rabbitmq-system", "tailscale"];
 
 impl Default for Settings {
     fn default() -> Self {
@@ -99,14 +137,60 @@ impl Default for Settings {
             rsync_image: None,
             offering_policies: true,
             prometheus_namespace: "community-cloud".to_string(),
+            namespace_policies: NamespacePolicies::Labelled,
+            // Prometheus's namespace is the platform's operators' too
+            trusted_namespaces: std::iter::once("community-cloud")
+                .chain(TRUSTED_NAMESPACES)
+                .map(str::to_string)
+                .collect(),
+            builder_policies: true,
         }
     }
+}
+
+impl NamespacePolicies {
+    /// As the environment says it: "false" or "off" for none, "all"
+    /// for every namespace, and anything else the labelled ones.
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "false" | "off" => Self::Off,
+            "all" => Self::All,
+            _ => Self::Labelled,
+        }
+    }
+}
+
+/// The names in a list with commas between, without the blanks.
+pub fn names(list: &str) -> Vec<String> {
+    list.split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 impl Settings {
     pub fn from_env() -> Self {
         let defaults = Self::default();
         let read = |name: &str, default: String| env::var(name).ok().filter(|v| !v.is_empty()).unwrap_or(default);
+        let switch = |name: &str, default: bool| {
+            env::var(name)
+                .map(|v| !v.trim().eq_ignore_ascii_case("false"))
+                .unwrap_or(default)
+        };
+        let list = |name: &str, default: Vec<String>| {
+            env::var(name)
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .map(|v| names(&v))
+                .unwrap_or(default)
+        };
+        let prometheus_namespace = read("CIRRUS_PROMETHEUS_NAMESPACE", defaults.prometheus_namespace);
+        // Wherever Prometheus is, it's let in, unless the list is given
+        let trusted = std::iter::once(prometheus_namespace.as_str())
+            .chain(TRUSTED_NAMESPACES)
+            .map(str::to_string)
+            .collect();
         Self {
             webhook_base_url: env::var("CIRRUS_WEBHOOK_BASE_URL")
                 .ok()
@@ -139,11 +223,29 @@ impl Settings {
             dns_namespace: read("CIRRUS_DNS_NAMESPACE", defaults.dns_namespace),
             cluster_domain: read("CIRRUS_CLUSTER_DOMAIN", defaults.cluster_domain),
             rsync_image: env::var("CIRRUS_RSYNC_IMAGE").ok().filter(|v| !v.is_empty()),
-            offering_policies: env::var("CIRRUS_OFFERING_POLICIES")
-                .map(|v| !v.trim().eq_ignore_ascii_case("false"))
-                .unwrap_or(defaults.offering_policies),
-            prometheus_namespace: read("CIRRUS_PROMETHEUS_NAMESPACE", defaults.prometheus_namespace),
+            offering_policies: switch("CIRRUS_OFFERING_POLICIES", defaults.offering_policies),
+            namespace_policies: env::var("CIRRUS_NAMESPACE_POLICIES")
+                .map(|v| NamespacePolicies::parse(&v))
+                .unwrap_or(defaults.namespace_policies),
+            trusted_namespaces: list("CIRRUS_TRUSTED_NAMESPACES", trusted),
+            builder_policies: switch("CIRRUS_BUILDER_POLICIES", defaults.builder_policies),
+            prometheus_namespace,
         }
+    }
+
+    /// The namespaces these settings say the platform's own things
+    /// are in, which are the cluster's own whether or not they're
+    /// labelled as it.
+    pub fn platform_namespaces(&self) -> Vec<String> {
+        let mut all = vec![
+            self.gateway_namespace.clone(),
+            self.prometheus_namespace.clone(),
+            self.seaweed_namespace.clone(),
+            self.dns_namespace.clone(),
+        ];
+        all.sort();
+        all.dedup();
+        all
     }
 
     pub fn postgres_host(&self, namespace: &str) -> String {

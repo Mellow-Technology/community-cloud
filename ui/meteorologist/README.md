@@ -34,6 +34,12 @@ know about:
   here belongs in one; `?system=show` lists them, and the
   `community-cloud.technology/system` label marks another either way.
 
+  A namespace made here is labelled
+  `network.community-cloud.technology/isolation: "on"`, which has
+  Cirrus close it to other namespaces on the network (see
+  [Closed to other namespaces](../../operators/cirrus/README.md#closed-to-other-namespaces)).
+  There's no screen for network policy yet (CC-116).
+
   A namespace can be created from here, and each one has a page in
   seven tabs: General (capabilities, Postgres, usage against its quota
   and settings), Applications (the applications list, for that

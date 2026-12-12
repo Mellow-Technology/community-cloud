@@ -68,6 +68,14 @@ export const AMD_GPU_QUOTA = "requests.amd.com/gpu";
 // The type of Secret Kubernetes reads registry credentials from
 export const PULL_SECRET_TYPE = "kubernetes.io/dockerconfigjson";
 
+// What has Cirrus close a namespace to the others on the network: only
+// its own pods, the Gateway and the cluster's operators get in
+// (operators/cirrus/src/isolation.rs). A namespace made here is a
+// tenant's, so it's closed from the start. One made any other way is
+// left open until someone labels it.
+export const ISOLATION_LABEL = "network.community-cloud.technology/isolation";
+export const ISOLATED = { [ISOLATION_LABEL]: "on" };
+
 // A namespace name is an RFC 1123 label
 const NAMESPACE_NAME = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 
@@ -293,7 +301,7 @@ export function toLimitRange(form: NamespaceForm): LimitRange | undefined {
  * @returns
  */
 export function initialLabels(form: NamespaceForm): Record<string, string> {
-  const labels: Record<string, string> = { ...CREATED_BY };
+  const labels: Record<string, string> = { ...CREATED_BY, ...ISOLATED };
   for (const capability of CAPABILITIES) {
     if (form.capabilities[capability.id]) {
       Object.assign(labels, capabilityLabelPatch(capability, true));

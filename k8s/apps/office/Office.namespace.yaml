@@ -15,3 +15,10 @@ metadata:
     # buckets.
     storage.community-cloud.technology/buckets: "true"
     app.kubernetes.io/managed-by: "community-cloud"
+    # Closed to other namespaces on the network, as a tenant's is:
+    # Cirrus gives it a policy that lets in only its own pods, the
+    # Gateway and the cluster's operators
+    # (operators/cirrus/src/isolation.rs). The shared services the
+    # other namespaces do use have policies of their own in
+    # networking/policies.
+    network.community-cloud.technology/isolation: "on"
