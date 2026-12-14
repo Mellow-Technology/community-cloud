@@ -1,0 +1,72 @@
+# What the API server writes down about each request, written to
+# /etc/rancher/k3s/audit-policy.yaml on each server by the k3s bundle
+# (installer/src/cli/commands/AuditLog.ts) and read when it starts.
+#
+# The log answers "who did that, and when": who made a request, what
+# for, on which resource, and how the API server answered. It never
+# holds what was sent or returned, so a Secret's value doesn't end up
+# in a file on the server's disk, and the log stays small.
+#
+# What's left out is what the cluster says to itself all day, which
+# would bury everything else: the kubelets, the control plane and the
+# operators reading and watching, and the leases and events they write
+# to say they're alive. What any of them changes is kept, and so is
+# everything a person or a token of theirs does, reads included.
+#
+# Rules are tried in order and the first that matches decides.
+apiVersion: audit.k8s.io/v1
+kind: Policy
+
+# One line per request, when it's answered, and none when it arrives
+omitStages:
+  - RequestReceived
+
+rules:
+  # The API server's own health and discovery, asked for constantly
+  - level: None
+    nonResourceURLs:
+      - /healthz*
+      - /readyz*
+      - /livez*
+      - /version
+      - /metrics
+      - /openapi/*
+
+  # Leases are how components say they're alive, and events are a log
+  # of their own
+  - level: None
+    resources:
+      - group: coordination.k8s.io
+        resources: ["leases"]
+      - group: ""
+        resources: ["events"]
+      - group: events.k8s.io
+        resources: ["events"]
+
+  # The control plane reading what it manages, K3s's own parts of it
+  # included
+  - level: None
+    users:
+      - system:apiserver
+      - system:kube-controller-manager
+      - system:kube-scheduler
+      - system:kube-proxy
+      - system:k3s-supervisor
+      - system:k3s-controller
+      - k3s-cloud-controller-manager
+    verbs: ["get", "list", "watch"]
+
+  # The kubelets reading what they run
+  - level: None
+    userGroups: ["system:nodes"]
+    verbs: ["get", "list", "watch"]
+
+  # Operators and applications reading what they work on. What they
+  # change is kept, below.
+  - level: None
+    userGroups: ["system:serviceaccounts"]
+    verbs: ["get", "list", "watch"]
+
+  # Everything else: who, what, when and the answer, and nothing of
+  # what was sent or returned
+  - level: Metadata

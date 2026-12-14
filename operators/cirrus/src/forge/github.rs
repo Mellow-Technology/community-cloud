@@ -123,7 +123,8 @@ impl GitHub {
     pub fn at(api: &str, token: &str) -> Self {
         crate::install_crypto_provider();
         Self {
-            http: reqwest::Client::builder()
+            // The GitHub is whatever the application's source names
+            http: crate::outbound::client()
                 .connect_timeout(CONNECT_TIMEOUT)
                 .timeout(TIMEOUT)
                 .user_agent(USER_AGENT)
@@ -146,11 +147,11 @@ impl GitHub {
     /// Send a request; Ok(None) for a 404, an error that says what was
     /// being done for anything else that isn't success.
     async fn send(&self, request: reqwest::RequestBuilder, what: &str) -> Result<Option<reqwest::Response>> {
-        let response = request
+        let request = request
             .bearer_auth(&self.token)
             .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", API_VERSION)
-            .send()
+            .header("X-GitHub-Api-Version", API_VERSION);
+        let response = crate::outbound::send(request)
             .await
             .map_err(|error| Error::Forge(format!("{what}: GitHub couldn't be reached: {error}")))?;
         let status = response.status();

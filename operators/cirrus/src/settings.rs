@@ -86,6 +86,11 @@ pub struct Settings {
     /// CIRRUS_DNS_RESOLVERS, with commas between. The pod's own when
     /// there are none.
     pub dns_resolvers: Vec<std::net::SocketAddr>,
+    /// The private addresses an application may send Cirrus to after
+    /// all, such as a GitLab on the cluster's own LAN: names and
+    /// networks. Anything else an application names has to be a public
+    /// address. See outbound.rs.
+    pub outbound_allow: crate::outbound::Policy,
 }
 
 /// What's asked of an application's hostnames.
@@ -189,6 +194,7 @@ impl Default for Settings {
             builder_policies: true,
             hostname_ownership: HostnameOwnership::Report,
             dns_resolvers: Vec::new(),
+            outbound_allow: crate::outbound::Policy::default(),
         }
     }
 }
@@ -295,6 +301,20 @@ impl Settings {
             dns_resolvers: env::var("CIRRUS_DNS_RESOLVERS")
                 .map(|v| v.split(',').filter_map(resolver_address).collect())
                 .unwrap_or(defaults.dns_resolvers),
+            outbound_allow: env::var("CIRRUS_OUTBOUND_ALLOW")
+                .map(|v| {
+                    let (policy, unread) = crate::outbound::Policy::parse(&v);
+                    // Said, since an entry left out is an address
+                    // someone expected to be allowed
+                    for entry in unread {
+                        tracing::warn!(
+                            entry,
+                            "CIRRUS_OUTBOUND_ALLOW has an entry that's neither a name nor a network, which is ignored"
+                        );
+                    }
+                    policy
+                })
+                .unwrap_or(defaults.outbound_allow),
             prometheus_namespace,
         }
     }

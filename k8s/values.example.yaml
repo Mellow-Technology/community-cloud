@@ -41,6 +41,17 @@ hostnameOwnership: "report"
 #   favicon: "https://example.com/favicon.ico"
 #   background: "https://example.com/background.jpg"
 
+# An application names its own forge and image registry, and Cirrus
+# connects to them from inside the cluster. It only connects to public
+# addresses for one, so an application can't have it call the
+# cluster's own services. A forge or registry on a private address,
+# such as a GitLab on the same LAN, is allowed here: names
+# ("gitlab.lan"), names with everything under them ("*.corp.example"),
+# and addresses or networks ("10.20.0.0/16"), with commas between.
+# The cluster's own Forgejo needs no entry. Left out, nothing private
+# is allowed.
+# cirrusOutboundAllow: "gitlab.lan, 10.20.0.0/16"
+
 # -------------------------------------------------------------------
 # Domains
 # -------------------------------------------------------------------

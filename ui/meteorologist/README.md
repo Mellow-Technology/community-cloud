@@ -75,7 +75,11 @@ know about:
     LimitRange with each container's defaults, which a quota needs:
     without them, Kubernetes refuses every pod that doesn't state its
     own. Both are named `community-cloud`, and quotas made by hand are
-    left alone.
+    left alone. A new namespace's form starts with a quota filled in
+    (`DEFAULT_QUOTA`: 4 CPUs reserved, 8Gi of memory, 50Gi of volumes
+    and no GPUs), so a tenant can't take the whole cluster unless
+    whoever makes the namespace raises or empties it. An existing
+    namespace keeps whatever it has, including none.
   - **Private registries**: `kubernetes.io/dockerconfigjson` Secrets,
     named on the namespace's `default` ServiceAccount, so every pod
     pulls with them unless it names its own. Each one made here

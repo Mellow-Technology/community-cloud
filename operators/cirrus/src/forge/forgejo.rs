@@ -64,6 +64,9 @@ pub struct Forgejo {
     http: reqwest::Client,
     base: String,
     auth: Auth,
+    // Whether an application chose the address, and so whether it's
+    // held to public addresses. See outbound.rs.
+    guarded: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -113,8 +116,21 @@ struct RegistrationToken {
 
 impl Forgejo {
     /// `base` is where Forgejo is reached, without /api/v1.
+    ///
+    /// For the cluster's own Forgejo, whose address the cluster chose:
+    /// it's inside the cluster, where a tenant's choice may not point.
     pub fn with_token(base: &str, token: &str) -> Self {
-        Self::new(base, Auth::Token(token.to_string()))
+        Self::new(base, Auth::Token(token.to_string()), false)
+    }
+
+    /// A Forgejo somewhere else, at an address an application's source
+    /// names, which is held to public addresses.
+    ///
+    /// @param base
+    /// @param token
+    /// @returns
+    pub fn elsewhere(base: &str, token: &str) -> Self {
+        Self::new(base, Auth::Token(token.to_string()), true)
     }
 
     /// Signed in with a username and password: the administrator, or
@@ -126,19 +142,26 @@ impl Forgejo {
                 username: username.to_string(),
                 password: password.to_string(),
             },
+            false,
         )
     }
 
-    fn new(base: &str, auth: Auth) -> Self {
+    fn new(base: &str, auth: Auth, guarded: bool) -> Self {
         crate::install_crypto_provider();
+        let builder = if guarded {
+            crate::outbound::client()
+        } else {
+            reqwest::Client::builder()
+        };
         Self {
-            http: reqwest::Client::builder()
+            http: builder
                 .connect_timeout(CONNECT_TIMEOUT)
                 .timeout(TIMEOUT)
                 .build()
                 .expect("a reqwest client builds"),
             base: base.trim_end_matches('/').to_string(),
             auth,
+            guarded,
         }
     }
 
@@ -162,10 +185,12 @@ impl Forgejo {
             Auth::Token(token) => request.header("Authorization", format!("token {token}")),
             Auth::Basic { username, password } => request.basic_auth(username, Some(password)),
         };
-        let response = request
-            .send()
-            .await
-            .map_err(|error| Error::Forge(format!("{what}: Forgejo couldn't be reached: {error}")))?;
+        let sent = if self.guarded {
+            crate::outbound::send(request).await.map_err(|error| error.to_string())
+        } else {
+            request.send().await.map_err(|error| error.to_string())
+        };
+        let response = sent.map_err(|error| Error::Forge(format!("{what}: Forgejo couldn't be reached: {error}")))?;
         let status = response.status();
         if status.is_success() {
             return Ok(Some(response));
