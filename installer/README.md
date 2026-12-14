@@ -562,9 +562,10 @@ and background if the cluster has its own; an image it doesn't name is
 left as Authentik has it, so one chosen in Authentik's settings stays.
 Each application the installer registers shows on that dashboard with
 its own logo, fetched from the application, under "Office" or
-"Cluster". The stylesheet imports Space Grotesk and IBM Plex from
-Google Fonts, so everyone sees the same page; that's the one request
-the sign in page makes outside the cluster. It's written against the Authentik the package pins, and
+"Cluster". Space Grotesk and IBM Plex are served by Authentik itself,
+from a ConfigMap mounted among its static files
+(`Authentik.config.yaml`), so everyone sees the same page and signing
+in asks nothing of anyone outside the cluster. It's written against the Authentik the package pins, and
 worth a look after an upgrade
 (`k8s/apps/authentik/Authentik.blueprint.yaml`).
 

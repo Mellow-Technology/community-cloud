@@ -35,18 +35,33 @@ entries:
       branding_default_flow_background: {{ .Values.branding.background | quote }}
 {{ end }}
       branding_custom_css: |
-        /* The typefaces Meteorologist and the website are set in, so
-           everyone sees the same page whatever their machine has. From
-           Google Fonts, which is the one thing here fetched from
-           somewhere else. An import has to come before every rule, and
-           counts only in the page's own copy of this sheet: the copies
-           in shadow roots ignore it, and the faces it loads reach them
-           anyway. One import a family, since Authentik writes an
-           ampersand into the page as an escape CSS doesn't read, which
-           breaks an address that asks for several at once. */
-        @import url("https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600");
-        @import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600");
-        @import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Mono");
+        /* The typefaces Meteorologist and the website are set in, from
+           Authentik's own server (Authentik.config.yaml), so everyone
+           sees the same page whatever their machine has and nothing is
+           fetched from anywhere else. The two sans are variable: one
+           file, every weight. Faces declared in the page's copy of
+           this sheet reach every shadow root. */
+        @font-face {
+          font-family: "Space Grotesk";
+          font-style: normal;
+          font-weight: 300 700;
+          font-display: swap;
+          src: url("/static/dist/assets/fonts/community-cloud/space-grotesk.woff2") format("woff2");
+        }
+        @font-face {
+          font-family: "IBM Plex Sans";
+          font-style: normal;
+          font-weight: 100 700;
+          font-display: swap;
+          src: url("/static/dist/assets/fonts/community-cloud/ibm-plex-sans.woff2") format("woff2");
+        }
+        @font-face {
+          font-family: "IBM Plex Mono";
+          font-style: normal;
+          font-weight: 400;
+          font-display: swap;
+          src: url("/static/dist/assets/fonts/community-cloud/ibm-plex-mono.woff2") format("woff2");
+        }
 
         /* Community Cloud's look for Authentik: GUI Mellow's colours, type and
            shapes, which Meteorologist and the Prime palette of the website
@@ -144,8 +159,11 @@ entries:
           --ak-dark-foreground: var(--cc-text);
         }
 
-        /* Headings in the display face, set tight */
+        /* Headings in the display face, set tight. A title is named with
+           its size class as well, which is how PatternFly sets its
+           weight and would otherwise win */
         .pf-c-title,
+        .pf-c-title[class*="pf-m-"],
         .pf-c-page__title,
         h1,
         h2 {

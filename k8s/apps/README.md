@@ -75,6 +75,7 @@ it's reached at `values.domain.auth`.
 | `Authentik.database.yaml` | Its CloudNativePG database. |
 | `Authentik.storage.yaml` | Its bucket in SeaweedFS, for icons, backgrounds and reports, and keys to only that. |
 | `Authentik.network.yaml` | Its listeners on the cluster Gateway, and its routes. |
+| `Authentik.config.yaml` | The typefaces its pages are set in, with their licence, which the server mounts among its static files. |
 | `Authentik.blueprint.yaml` | Its name and look: Community Cloud's title, and the stylesheet that gives it GUI Mellow's colours and shapes — a blueprint, not a manifest. |
 
 The chart bundles its own PostgreSQL. Community Cloud turns that off

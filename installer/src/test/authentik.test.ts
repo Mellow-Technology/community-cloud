@@ -33,7 +33,7 @@ describe("the authentik package", () => {
   it("has its database and bucket before the chart that reads them", () => {
     const names = buildPackageCommands(AUTHENTIK).map((command) => command.name);
     const chart = names.findIndex((name) => name.startsWith("helm-install-authentik"));
-    for (const manifest of ["authentik-database", "authentik-storage"]) {
+    for (const manifest of ["authentik-database", "authentik-storage", "authentik-config"]) {
       const at = names.findIndex((name) => name.includes(manifest));
       assert.ok(at >= 0 && at < chart, manifest);
     }
@@ -60,25 +60,39 @@ describe("the authentik package", () => {
     assert.equal(plain.attrs.branding_title, "Community Cloud");
     assert.equal(flow.attrs.title, "Welcome to Community Cloud!");
 
-    // The stylesheet carries both themes. Its typefaces are imported,
-    // before any rule or the import doesn't count, and they're the only
-    // thing it fetches from anywhere else
+    // The stylesheet carries both themes, and fetches nothing from
+    // anywhere else
     const css: string = plain.attrs.branding_custom_css;
     assert.match(css, /html\[data-theme="dark"\]/);
-    assert.match(css.replace(/\/\*.*?\*\//gs, "").trim(), /^@import url\("https:\/\/fonts\.googleapis\.com\//);
-    for (const family of ["Space\\+Grotesk", "IBM\\+Plex\\+Sans", "IBM\\+Plex\\+Mono"]) {
-      assert.match(css, new RegExp(family));
-    }
-    assert.deepEqual(
-      [...new Set([...css.matchAll(/https?:\/\/([^/"')]+)/g)].map((match) => match[1]))].filter(
-        (host) => host !== "www.w3.org",
-      ),
-      ["fonts.googleapis.com"],
-    );
+    assert.doesNotMatch(css, /@import/);
+    assert.doesNotMatch(css, /https?:\/\/(?!www\.w3\.org)/);
 
-    // Authentik writes "&" into the page as an escape CSS can't read,
-    // so no address in the stylesheet may have one
-    assert.doesNotMatch(css, /@import[^;]*&/);
+    // Its typefaces are files Authentik's own server hands out: each
+    // one the stylesheet names is in the ConfigMap, which is mounted
+    // where the stylesheet looks
+    const config = configFrom({});
+    const fonts = parse(renderInstallerFile(config, "embed://apps/authentik/Authentik.config.yaml"));
+    const values = parse(renderInstallerFile(config, "embed://apps/authentik/Authentik.values.yaml"));
+    const mount = values.server.volumeMounts.find((each: any) => each.name === "fonts");
+    const volume = values.server.volumes.find((each: any) => each.name === "fonts");
+    assert.equal(volume.configMap.name, fonts.metadata.name);
+    assert.ok(mount.mountPath.startsWith("/web/dist/"));
+
+    const named_files = [...css.matchAll(/url\("(\/static\/dist\/[^"]+)"\)/g)].map((match) => match[1]!);
+    assert.equal(named_files.length, 3);
+    for (const file of named_files) {
+      const at = file.replace("/static/dist/", "/web/dist/");
+      assert.ok(at.startsWith(`${mount.mountPath}/`), file);
+
+      // And it's a font: WOFF2 files open with "wOF2"
+      const bytes = Buffer.from(fonts.binaryData[at.slice(mount.mountPath.length + 1)], "base64");
+      assert.equal(bytes.subarray(0, 4).toString("latin1"), "wOF2", file);
+    }
+
+    // Their licence asks to travel with them
+    assert.match(fonts.data["OFL.txt"], /SIL OPEN FONT LICENSE Version 1\.1/);
+    assert.match(fonts.data["OFL.txt"], /Space Grotesk Project Authors/);
+    assert.match(fonts.data["OFL.txt"], /IBM Corp/);
 
     const [named, named_flow] = brand(
       configFrom({
