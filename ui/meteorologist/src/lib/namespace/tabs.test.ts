@@ -30,11 +30,13 @@ describe("forge tabs", () => {
     expect(forgeTab("gitlab")).toBe("gitlab");
     expect(forgeTab("forgejo")).toBe("forgejo");
     expect(forgeTab(undefined)).toBe("forgejo");
-    expect(forgeTab("github")).toBe("forgejo");
+    expect(forgeTab("github")).toBe("github");
+    expect(forgeTab("bitbucket")).toBe("forgejo");
   });
 
   test("knows where each forge is, Forgejo being the Forges tab itself", () => {
     expect(forgeTabHref("team a", "forgejo")).toBe("/namespaces/team%20a?tab=forges");
     expect(forgeTabHref("team", "gitlab")).toBe("/namespaces/team?tab=forges&forge=gitlab");
+    expect(forgeTabHref("team", "github")).toBe("/namespaces/team?tab=forges&forge=github");
   });
 });

@@ -89,6 +89,7 @@ export interface ApplicationChanges {
     | null;
   gitlab?: { project: string; connection: string; url?: string; ref?: string };
   forgejo?: { repository: string; connection?: string; url?: string; ref?: string; tags?: string };
+  github?: { repository: string; connection: string; url?: string; ref?: string; tags?: string };
 }
 
 // The form's fields, as an agent knows them: its own names for them
@@ -111,6 +112,9 @@ const FIELD_NAMES: Partial<Record<keyof WebApplicationForm, string>> = {
   forgejoConnection: "forgejo.connection",
   forgejoRepository: "forgejo.repository",
   forgejoTags: "forgejo.tags",
+  githubConnection: "github.connection",
+  githubRepository: "github.repository",
+  githubTags: "github.tags",
 };
 
 /**
@@ -323,6 +327,26 @@ export function applyChanges(
     }
     if (!builtin && form.forgejoUrl === "") {
       problems.push("forgejo.url: another Forgejo's connection needs its address, as its connection shows.");
+    }
+  }
+
+  if (changes.github !== undefined) {
+    const { repository, connection, url, ref, tags } = changes.github;
+    form.imageSource = "github";
+    form.github = true;
+    form.githubRepository = repository;
+    form.githubConnection = connection;
+    // Left out, the GitHub it followed before, and github.com for one
+    // that followed none
+    form.githubUrl = url ?? (base.github ? base.githubUrl : "");
+    form.githubRef = ref ?? (base.github ? base.githubRef : DEFAULT_GITLAB_REF);
+    // Given, tags decides; an empty one goes back to the branch; left
+    // out, whatever it followed stays
+    if (tags !== undefined) {
+      form.githubFollow = tags.trim() === "" ? "branch" : "tags";
+      if (tags.trim() !== "") form.githubTags = tags.trim();
+    } else if (!base.github) {
+      form.githubFollow = "branch";
     }
   }
 

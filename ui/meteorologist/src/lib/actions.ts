@@ -37,6 +37,19 @@ import {
   type ForgejoConnection,
   type ForgejoRepository,
 } from "./forgejo/connections";
+import { gitHubFor } from "./github/api";
+import {
+  CONNECTION_KEY as GITHUB_CONNECTION_KEY,
+  FORGE as GITHUB_FORGE,
+  connectionProblem as githubConnectionProblem,
+  connectionsIn as githubConnectionsIn,
+  imageFor as githubImageFor,
+  normaliseUrl as githubNormaliseUrl,
+  registryOf as githubRegistryOf,
+  type GitHubConnection,
+  type GitHubRepository,
+} from "./github/connections";
+import { WORKFLOW_PATH as GITHUB_WORKFLOW_PATH, buildWorkflow as buildGitHubWorkflow } from "./github/workflow";
 import { ENV_LABEL, SHARED_ENV, appSecretName, secretChanges, sharedValueUsers, type SharedKind } from "./environment";
 import {
   credentialsData,
@@ -847,6 +860,182 @@ export async function addForgejoBuild(
       repository,
       WORKFLOW_PATH,
       buildWorkflow(tags ? { tags } : { branch }),
+      branch,
+      "Build the image on each push, for Cirrus to roll out",
+    );
+    return { commit };
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * A namespace's GitHub connection and the token in it.
+ *
+ * @param kube
+ * @param namespace
+ * @param name
+ * @returns
+ */
+async function githubConnectionWithToken(
+  kube: KubeClient,
+  namespace: string,
+  name: string,
+): Promise<{ connection: GitHubConnection; token: string }> {
+  const connection = githubConnectionsIn(await kube.listSecrets(namespace)).find((each) => each.name === name);
+  if (connection === undefined) {
+    throw new Error(`${name} isn't a GitHub connection in ${namespace}.`);
+  }
+  const token = await kube.readSecretValue(namespace, name, GITHUB_CONNECTION_KEY);
+  if (token === undefined || token.trim() === "") {
+    throw new Error(`${name} has no token in it.`);
+  }
+  return { connection, token: token.trim() };
+}
+
+/**
+ * Adds a connection to GitHub, once GitHub has said the token works.
+ *
+ * @param namespace
+ * @param name
+ * @param url the GitHub: github.com, or a GitHub Enterprise's address
+ * @param token
+ * @returns the account the token is for
+ */
+export async function createGitHubConnection(
+  namespace: string,
+  name: string,
+  url: string,
+  token: string,
+): Promise<ActionResult<{ login: string }>> {
+  const problem = githubConnectionProblem(name, url, token);
+  if (problem !== undefined) {
+    return { ok: false, error: problem };
+  }
+  const instance = githubNormaliseUrl(url);
+  const result = await run(async () => {
+    const login = await gitHubFor(instance, token.trim()).whoAmI();
+    await (
+      await getKube()
+    ).createSecret(
+      namespace,
+      name.trim(),
+      { [GITHUB_CONNECTION_KEY]: token.trim() },
+      { ...CREATED_BY, [FORGEJO_CONNECTION_LABEL]: "true" },
+      "Opaque",
+      {
+        [FORGE_ANNOTATION]: GITHUB_FORGE,
+        [FORGEJO_URL_ANNOTATION]: instance,
+        [FORGEJO_REGISTRY_ANNOTATION]: githubRegistryOf(instance),
+      },
+    );
+    return { login };
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * Removes a GitHub connection, unless an application still updates
+ * through it.
+ *
+ * @param namespace
+ * @param name
+ * @returns
+ */
+export async function deleteGitHubConnection(namespace: string, name: string): Promise<ActionResult> {
+  const result = await run(async () => {
+    const kube = await getKube();
+    await githubConnectionWithToken(kube, namespace, name);
+    const users = (await kube.listWebApplications(namespace))
+      .filter((app) => app.spec.source?.github?.tokenSecret.name === name)
+      .map((app) => app.metadata.name);
+    if (users.length > 0) {
+      throw new Error(`${users.join(", ")} still update through ${name}. Switch them to another connection first.`);
+    }
+    await kube.deleteSecret(namespace, name);
+    return undefined;
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * The repositories a GitHub connection's token can see, optionally
+ * only those matching a search.
+ *
+ * @param namespace
+ * @param connection
+ * @param search
+ * @returns each with the image its builds are pushed as
+ */
+export async function findGitHubRepositories(
+  namespace: string,
+  connection: string,
+  search?: string,
+): Promise<ActionResult<Array<GitHubRepository & { image: string }>>> {
+  return run(async () => {
+    const found = await githubConnectionWithToken(await getKube(), namespace, connection);
+    const repositories = await gitHubFor(found.connection.url, found.token).searchRepositories(search);
+    return repositories.map((repository) => ({
+      ...repository,
+      image: githubImageFor(found.connection, repository.fullName),
+    }));
+  });
+}
+
+/**
+ * Whether a repository on GitHub has the build workflow on a branch.
+ *
+ * @param namespace
+ * @param connection
+ * @param repository owner/name
+ * @param branch
+ * @returns
+ */
+export async function hasGitHubBuild(
+  namespace: string,
+  connection: string,
+  repository: string,
+  branch: string,
+): Promise<ActionResult<boolean>> {
+  return run(async () => {
+    const found = await githubConnectionWithToken(await getKube(), namespace, connection);
+    return gitHubFor(found.connection.url, found.token).hasFile(repository, GITHUB_WORKFLOW_PATH, branch);
+  });
+}
+
+/**
+ * Commits the build workflow to a repository on GitHub, so each push
+ * to the branch, or each tag matching a pattern for an application
+ * following tags, builds its image on GitHub's runners and pushes it
+ * to GitHub's registry, for Cirrus to roll out.
+ *
+ * @param namespace
+ * @param connection
+ * @param repository owner/name
+ * @param branch where the workflow is committed, and what's built when
+ *   no tags are given
+ * @param tags what's built instead, for an application following tags
+ * @returns the commit
+ */
+export async function addGitHubBuild(
+  namespace: string,
+  connection: string,
+  repository: string,
+  branch: string,
+  tags?: string,
+): Promise<ActionResult<{ commit: string }>> {
+  const result = await run(async () => {
+    const found = await githubConnectionWithToken(await getKube(), namespace, connection);
+    const github = gitHubFor(found.connection.url, found.token);
+    if (await github.hasFile(repository, GITHUB_WORKFLOW_PATH, branch)) {
+      throw new Error(`${repository} already has ${GITHUB_WORKFLOW_PATH} on ${branch}.`);
+    }
+    const commit = await github.addFile(
+      repository,
+      GITHUB_WORKFLOW_PATH,
+      buildGitHubWorkflow(tags ? { tags } : { branch }, found.connection.registry),
       branch,
       "Build the image on each push, for Cirrus to roll out",
     );

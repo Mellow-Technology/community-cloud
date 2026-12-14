@@ -528,7 +528,7 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
             "CheckFailed",
             format!(
                 "couldn't check {} for the newest release, so it's tried again shortly: {problem}",
-                if app.forgejo().is_some() { "Forgejo" } else { "GitLab" }
+                app.forge_name().unwrap_or("the forge")
             ),
             generation,
         );

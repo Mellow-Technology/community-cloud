@@ -74,10 +74,10 @@ function forge(state: ForgeState, ...messages: Array<string | undefined>): Forge
  */
 export function forgeStatus(app: WebApplication): ForgeStatus | undefined {
   const source = app.spec.source;
-  if (source?.gitlab === undefined && source?.forgejo === undefined) {
+  if (source?.gitlab === undefined && source?.forgejo === undefined && source?.github === undefined) {
     return undefined;
   }
-  const name = source.forgejo !== undefined ? "Forgejo" : "GitLab";
+  const name = source.forgejo !== undefined ? "Forgejo" : source.github !== undefined ? "GitHub" : "GitLab";
   const conditions = app.status?.conditions;
   const webhook = findCondition(conditions, CONDITION_WEBHOOK);
   const checked = findCondition(conditions, CONDITION_RELEASE_CHECKED);

@@ -8,6 +8,10 @@ rolls it out.
 It can do the same for projects on a GitLab somewhere else, with a
 GitLab runner on the cluster. See [GitLab](#gitlab) below.
 
+Repositories on GitHub aren't built on the cluster. Their images are
+built on GitHub's runners and rolled out from its registry. See
+[GitHub](#github).
+
 This page covers how that works, the risk it carries, and the two ways to
 run it: on your ordinary nodes, or on a node kept for builds.
 
@@ -282,6 +286,25 @@ the Secrets and Services the executor makes for a job. That reaches
 the other Secrets in the builds namespace too, a Forgejo builder's
 among them. It's the runner that holds it, not the jobs: a job's pod is
 given no Kubernetes token.
+
+## GitHub
+
+Nothing on GitHub is built on the cluster: Cirrus keeps no GitHub
+Actions runner. An application from a GitHub repository is rolled out
+when an image for one of its commits is in a registry, whatever built
+it.
+
+Meteorologist can add a workflow that does the build on GitHub's own
+runners: `.github/workflows/cirrus-build.yaml`, from the application's
+"Building on GitHub" section. It builds the repository's Dockerfile and
+pushes `ghcr.io/<owner>/<repository>:<commit>`, and under a tag's name
+for a tag, with the workflow's own token. `CONTEXT` and `DOCKERFILE`
+under `env` point it at a Dockerfile elsewhere in the repository.
+
+So none of this page's risk applies to it: the build's code never runs
+on the cluster's nodes. What does apply is that the image is private
+when first pushed, and the namespace needs a pull Secret for
+`ghcr.io`, made from a classic token with `read:packages`.
 
 ## What a build can reach
 

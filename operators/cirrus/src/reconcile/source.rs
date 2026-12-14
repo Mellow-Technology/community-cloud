@@ -24,9 +24,10 @@
 //! past it to the newest pipeline that did publish one, so a pipeline
 //! that only ran tests can't hold up the one before it.
 //!
-//! Each webhook is registered with a token of its own, kept in
-//! `<app>-cirrus-webhook`, so a request for one application can't be
-//! forged by knowing another's.
+//! Each GitLab or GitHub webhook is registered with a token of its
+//! own, kept in `<app>-cirrus-webhook`, so a request for one
+//! application can't be forged by knowing another's. GitLab sends it
+//! back as it is; GitHub signs each delivery with it.
 
 use std::collections::BTreeMap;
 
@@ -38,7 +39,7 @@ use kube::api::{ObjectMeta, PostParams};
 
 use super::postgres::{generate_password, secret_text};
 use super::{Context, owner_reference};
-use crate::crd::{ForgejoSource, GitLabSource, Release, WebApplication, WebhookStatus, labels};
+use crate::crd::{ForgejoSource, GitHubSource, GitLabSource, Release, WebApplication, WebhookStatus, labels};
 use crate::error::Result;
 use crate::forge::{self, Lookup, provision};
 
@@ -109,14 +110,15 @@ pub async fn webhook_token(ctx: &Context, app: &WebApplication) -> Result<String
 }
 
 pub async fn sync(ctx: &Context, app: &WebApplication) -> SourceResult {
-    match (app.gitlab(), app.forgejo()) {
-        (Some(_), Some(_)) => SourceResult {
-            problem: Some("spec.source names both GitLab and Forgejo; an application follows one forge".to_string()),
+    match (app.gitlab(), app.forgejo(), app.github()) {
+        (Some(source), None, None) => sync_gitlab(ctx, app, source).await,
+        (None, Some(source), None) => sync_forgejo(ctx, app, source).await,
+        (None, None, Some(source)) => sync_github(ctx, app, source).await,
+        (None, None, None) => SourceResult::default(),
+        _ => SourceResult {
+            problem: Some("spec.source names more than one forge; an application follows one".to_string()),
             ..Default::default()
         },
-        (Some(source), None) => sync_gitlab(ctx, app, source).await,
-        (None, Some(source)) => sync_forgejo(ctx, app, source).await,
-        (None, None) => SourceResult::default(),
     }
 }
 
@@ -275,6 +277,64 @@ async fn sync_forgejo(ctx: &Context, app: &WebApplication, source: &ForgejoSourc
                     None => why,
                 });
                 result.release = release;
+                result.checked_at = Some(now.to_string());
+            }
+            Err(error) => result.problem = Some(error.to_string()),
+        }
+    }
+    result
+}
+
+/// GitHub: a hook on the repository, and a poll of the branch's
+/// newest commits, or the newest matching tags, for one with an image.
+async fn sync_github(ctx: &Context, app: &WebApplication, source: &GitHubSource) -> SourceResult {
+    let mut result = SourceResult::default();
+    let (namespace, name) = super::identity(app);
+    let status = app.status.clone().unwrap_or_default();
+
+    let github = match forge::github_client(&ctx.client, app, source).await {
+        Ok(github) => github,
+        Err(error) => {
+            result.problem = Some(error.to_string());
+            result.webhook_problem = Some(error.to_string());
+            return result;
+        }
+    };
+
+    // The hook, registered again only when its address changes
+    match ctx.settings.github_hook_url(&namespace, &name) {
+        None => {
+            result.webhook_problem = Some(
+                "Cirrus has no public address (CIRRUS_WEBHOOK_BASE_URL), so new images are found by polling"
+                    .to_string(),
+            )
+        }
+        Some(url) if status.webhook.as_ref().is_some_and(|hook| hook.url == url) => {
+            result.webhook = status.webhook.clone()
+        }
+        Some(url) => {
+            let registered = async {
+                let secret = webhook_token(ctx, app).await?;
+                github.ensure_hook(&source.repository, &url, &secret).await
+            };
+            match registered.await {
+                Ok(hook_id) => result.webhook = Some(WebhookStatus { hook_id, url }),
+                Err(error) => result.webhook_problem = Some(error.to_string()),
+            }
+        }
+    }
+
+    // The poll
+    let now = Timestamp::now();
+    if poll_due(status.last_checked.as_deref(), now) {
+        let known = status.release.as_ref().map(|release| release.commit.as_str());
+        match forge::github_newest(ctx, app, source, known, PIPELINES_LOOKED_AT).await {
+            Ok(newest) => {
+                result.no_image = newest.passed_over.map(|why| match &newest.release {
+                    Some(release) => format!("{why}. Rolling out {} instead, the newest that has one", release.commit),
+                    None => why,
+                });
+                result.release = newest.release;
                 result.checked_at = Some(now.to_string());
             }
             Err(error) => result.problem = Some(error.to_string()),

@@ -21,6 +21,7 @@
 import { secretsSet } from "../environment";
 import type { GitLabConnection } from "../gitlab/connections";
 import { BUILTIN_CONNECTION as FORGEJO_BUILTIN_CONNECTION, type ForgejoConnection } from "../forgejo/connections";
+import { DEFAULT_URL as GITHUB_DEFAULT_URL, type GitHubConnection } from "../github/connections";
 import type { EnvVar, ResourceRequirements } from "../kube/types";
 import { apiProblem, tidyApis, type ApiSpec } from "../offerings/apis";
 import { parseQuantity } from "../quantity";
@@ -35,6 +36,7 @@ import {
   NVIDIA_GPU_MAX,
   type ConnectionSpec,
   type ForgejoSource,
+  type GitHubSource,
   type GpuVendor,
   type OfferSpec,
   type StorageType,
@@ -86,9 +88,9 @@ export interface WebApplicationForm {
   namespace: string;
   name: string;
 
-  // Whether the image is one of a GitLab project's or a Forgejo
-  // repository's, chosen through a connection, or typed in. Only the
-  // first two can update themselves.
+  // Whether the image is one of a GitLab project's, or a Forgejo or
+  // GitHub repository's, chosen through a connection, or typed in.
+  // Only the first three can update themselves.
   imageSource: ImageSource;
   repository: string;
   tag: string;
@@ -158,6 +160,19 @@ export interface WebApplicationForm {
   forgejoTags: string;
   forgejoImageTag: string;
 
+  // Whether new images are rolled out as they're pushed for a
+  // repository on GitHub
+  github: boolean;
+  // The connection it goes through, and the GitHub that's for
+  githubConnection: string;
+  githubUrl: string;
+  githubRepository: string;
+  githubRef: string;
+  // Whether it follows commits on githubRef, or tags matching githubTags
+  githubFollow: "branch" | "tags";
+  githubTags: string;
+  githubImageTag: string;
+
   env: EnvRow[];
   // The namespace's shared values it reads
   sharedEnv: SharedEnvRow[];
@@ -167,7 +182,7 @@ export interface WebApplicationForm {
   preservedEnv: EnvVar[];
 }
 
-export type ImageSource = "gitlab" | "forgejo" | "other";
+export type ImageSource = "gitlab" | "forgejo" | "github" | "other";
 
 /**
  * The tags followed when following tags is first chosen: release tags,
@@ -235,6 +250,14 @@ export function emptyForm(namespace = ""): WebApplicationForm {
     forgejoFollow: "branch",
     forgejoTags: DEFAULT_TAG_PATTERN,
     forgejoImageTag: "",
+    github: false,
+    githubConnection: "",
+    githubUrl: "",
+    githubRepository: "",
+    githubRef: DEFAULT_GITLAB_REF,
+    githubFollow: "branch",
+    githubTags: DEFAULT_TAG_PATTERN,
+    githubImageTag: "",
     env: [],
     sharedEnv: [],
     preservedEnv: [],
@@ -249,7 +272,13 @@ export function emptyForm(namespace = ""): WebApplicationForm {
  * @returns
  */
 export function soleConnection(
-  namespace: { gitlabConnections?: GitLabConnection[]; forgejoConnections?: ForgejoConnection[] } | undefined,
+  namespace:
+    | {
+        gitlabConnections?: GitLabConnection[];
+        forgejoConnections?: ForgejoConnection[];
+        githubConnections?: GitHubConnection[];
+      }
+    | undefined,
 ): Partial<WebApplicationForm> {
   const only = namespace?.gitlabConnections?.length === 1 ? namespace.gitlabConnections[0] : undefined;
   const gitlab = only
@@ -265,12 +294,27 @@ export function soleConnection(
   // otherwise a namespace's only Forgejo connection
   const forgejos = namespace?.forgejoConnections ?? [];
   const forgejo = forgejos.find((each) => each.builtin) ?? (forgejos.length === 1 ? forgejos[0] : undefined);
+  const githubs = namespace?.githubConnections ?? [];
   return {
     ...gitlab,
     ...forgejoConnectionFields(forgejo),
     forgejoRepository: "",
+    ...githubConnectionFields(githubs.length === 1 ? githubs[0] : undefined),
+    githubRepository: "",
     ...(forgejo?.builtin ? { imageSource: "forgejo" as const } : {}),
   };
+}
+
+/**
+ * The form's fields for a GitHub connection, or for none.
+ *
+ * @param connection
+ * @returns
+ */
+export function githubConnectionFields(
+  connection: GitHubConnection | undefined,
+): Pick<WebApplicationForm, "githubConnection" | "githubUrl"> {
+  return { githubConnection: connection?.name ?? "", githubUrl: connection?.url ?? "" };
 }
 
 /**
@@ -330,12 +374,14 @@ export function toForm(app: WebApplication, storedSecrets?: string[]): WebApplic
   const spec = app.spec;
   const gitlab = spec.source?.gitlab;
   const forgejo = spec.source?.forgejo;
+  const github = spec.source?.github;
   const env = spec.env ?? [];
 
   return {
     namespace: app.metadata.namespace ?? "",
     name: app.metadata.name,
-    imageSource: gitlab !== undefined ? "gitlab" : forgejo !== undefined ? "forgejo" : "other",
+    imageSource:
+      gitlab !== undefined ? "gitlab" : forgejo !== undefined ? "forgejo" : github !== undefined ? "github" : "other",
     repository: spec.image.repository,
     tag: spec.image.tag ?? DEFAULT_TAG,
     imagePullSecrets: (spec.imagePullSecrets ?? []).join(", "),
@@ -396,6 +442,14 @@ export function toForm(app: WebApplication, storedSecrets?: string[]): WebApplic
     forgejoFollow: forgejo?.tags !== undefined ? "tags" : "branch",
     forgejoTags: forgejo?.tags ?? DEFAULT_TAG_PATTERN,
     forgejoImageTag: forgejo?.imageTag ?? "",
+    github: github !== undefined,
+    githubConnection: github?.tokenSecret.name ?? "",
+    githubUrl: github === undefined ? "" : (github.url ?? GITHUB_DEFAULT_URL),
+    githubRepository: github?.repository ?? "",
+    githubRef: github?.ref ?? DEFAULT_GITLAB_REF,
+    githubFollow: github?.tags !== undefined ? "tags" : "branch",
+    githubTags: github?.tags ?? DEFAULT_TAG_PATTERN,
+    githubImageTag: github?.imageTag ?? "",
     env: [
       ...env
         .filter((variable) => variable.valueFrom === undefined)
@@ -678,6 +732,25 @@ export function fromForm(form: WebApplicationForm, base?: WebApplication): WebAp
   } else if (spec.source !== undefined) {
     delete spec.source.forgejo;
   }
+
+  if (form.github && form.imageSource === "github") {
+    const github: GitHubSource = {
+      ...spec.source?.github,
+      repository: form.githubRepository.trim(),
+      ref: nonEmpty(form.githubRef) ?? DEFAULT_GITLAB_REF,
+      tokenSecret: { name: form.githubConnection.trim(), key: DEFAULT_TOKEN_KEY },
+    };
+    // github.com is what Cirrus takes a source without a url to mean
+    const url = nonEmpty(form.githubUrl)?.replace(/\/+$/, "");
+    setOrDelete(github, "url", url === undefined || url === GITHUB_DEFAULT_URL ? undefined : url);
+    setOrDelete(github, "tags", form.githubFollow === "tags" ? nonEmpty(form.githubTags) : undefined);
+    setOrDelete(github, "imageTag", nonEmpty(form.githubImageTag));
+    spec.source = { ...spec.source, github };
+    delete spec.source.gitlab;
+    delete spec.source.forgejo;
+  } else if (spec.source !== undefined) {
+    delete spec.source.github;
+  }
   if (spec.source !== undefined && Object.keys(spec.source).length === 0) {
     delete spec.source;
   }
@@ -865,6 +938,24 @@ export function validateForm(form: WebApplicationForm): Partial<Record<keyof Web
     }
     if (form.forgejoFollow === "tags" && form.forgejoTags.trim() === "") {
       errors.forgejoTags = "Which tags, such as v* for every one starting with v.";
+    }
+  }
+
+  if (form.github && form.imageSource === "github") {
+    const secret = form.githubConnection.trim();
+    if (secret === "") {
+      errors.githubConnection = "Choose the GitHub connection it updates through.";
+    } else if (secret.length > 253 || !SECRET_NAME.test(secret)) {
+      errors.githubConnection = "Not a valid Secret name.";
+    }
+    if (form.githubUrl.trim() !== "" && !/^https?:\/\/[^\s/]+/.test(form.githubUrl.trim())) {
+      errors.githubConnection = "The connection has no GitHub address. Choose another.";
+    }
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(form.githubRepository.trim())) {
+      errors.githubRepository = "Choose the repository whose images it runs.";
+    }
+    if (form.githubFollow === "tags" && form.githubTags.trim() === "") {
+      errors.githubTags = "Which tags, such as v* for every one starting with v.";
     }
   }
 

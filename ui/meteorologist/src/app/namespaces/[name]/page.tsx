@@ -3,7 +3,8 @@
  * One namespace, in tabs: General (its capabilities, its Postgres, what
  * it's using and its settings), Environment (values its applications
  * share), DNS (the providers publishing it),
- * Forges (its Forgejo and GitLab connections and builds, a tab each),
+ * Forges (its Forgejo, GitLab and GitHub connections and builds, a tab
+ * each),
  * and Agents (tokens for managing its
  * applications over MCP). Applications, the other tab, is a
  * route of its own: ./applications/page.tsx.
@@ -32,6 +33,8 @@ import { PageHeader } from "@/components/PageHeader";
 import styles from "@/components/page.module.scss";
 import { getCapability, hasCapability, offeredCapabilities } from "@/lib/capabilities";
 import { ForgejoConnections } from "@/components/ForgejoConnections";
+import { GitHubConnections } from "@/components/GitHubConnections";
+import { connectionsIn as githubConnectionsIn } from "@/lib/github/connections";
 import { ForgeTabs } from "@/components/ForgeTabs";
 import {
   BUILTIN_CONNECTION as FORGEJO_BUILTIN_CONNECTION,
@@ -175,6 +178,7 @@ export default async function NamespacePage({
   const canChangeSettings = canLabel && limiting.size > 0;
   const connections = secrets.ok ? connectionsIn(secrets.value) : [];
   const forgejoConnections = secrets.ok ? forgejoConnectionsIn(secrets.value) : [];
+  const githubConnections = secrets.ok ? githubConnectionsIn(secrets.value) : [];
   const gitLabRunner = secrets.ok && hasRunner(secrets.value);
   // Cirrus's report, for how setting the namespace up on Forgejo went,
   // and how its GitLab runner is
@@ -186,6 +190,7 @@ export default async function NamespacePage({
     const forgejo = app.spec.source?.forgejo;
     const secret =
       app.spec.source?.gitlab?.tokenSecret.name ??
+      app.spec.source?.github?.tokenSecret.name ??
       (forgejo === undefined ? undefined : (forgejo.tokenSecret?.name ?? FORGEJO_BUILTIN_CONNECTION));
     if (secret !== undefined) {
       (usedBy[secret] ??= []).push(app.metadata.name);
@@ -363,6 +368,16 @@ export default async function NamespacePage({
                     ) : isForbidden(secrets.error) ? (
                       <p className={styles.empty}>
                         Forgejo connections are kept in Secrets, and you don&apos;t have access to the Secrets in this
+                        namespace.
+                      </p>
+                    ) : (
+                      <ErrorNotice error={secrets.error} title="Couldn't list this namespace's Secrets" />
+                    ),
+                    github: secrets.ok ? (
+                      <GitHubConnections namespace={name} connections={githubConnections} usedBy={usedBy} />
+                    ) : isForbidden(secrets.error) ? (
+                      <p className={styles.empty}>
+                        GitHub connections are kept in Secrets, and you don&apos;t have access to the Secrets in this
                         namespace.
                       </p>
                     ) : (

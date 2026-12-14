@@ -63,5 +63,15 @@ pub async fn run(ctx: &Context, app: &WebApplication) -> Result<()> {
             tracing::warn!(%namespace, %name, %error, "couldn't remove the Forgejo webhook; leaving it");
         }
     }
+    let hook = app.status.as_ref().and_then(|status| status.webhook.clone());
+    if let (Some(hook), Some(source)) = (hook, app.github()) {
+        let removed = async {
+            let github = forge::github_client(&ctx.client, app, source).await?;
+            github.delete_hook(&source.repository, hook.hook_id).await
+        };
+        if let Err(error) = removed.await {
+            tracing::warn!(%namespace, %name, %error, "couldn't remove the GitHub webhook; leaving it");
+        }
+    }
     Ok(())
 }

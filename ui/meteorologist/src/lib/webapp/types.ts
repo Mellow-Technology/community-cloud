@@ -167,9 +167,23 @@ export interface ForgejoSource {
   imageTag?: string;
 }
 
+// A repository on GitHub, or a GitHub Enterprise when url says so,
+// whose images are rolled out as they're pushed to a registry
+// (operators/cirrus/src/forge/github.rs).
+export interface GitHubSource {
+  url?: string;
+  repository: string;
+  ref?: string;
+  // Follow tags matching this pattern, such as v*, instead of ref
+  tags?: string;
+  tokenSecret: SecretKeyRef;
+  imageTag?: string;
+}
+
 export interface SourceSpec {
   gitlab?: GitLabSource;
   forgejo?: ForgejoSource;
+  github?: GitHubSource;
 }
 
 /**

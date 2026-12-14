@@ -41,9 +41,11 @@ import { publisherOf } from "@/lib/dns/providers";
 import type { DnsProvider } from "@/lib/dns/types";
 import { CONNECTION_KEY, type GitLabConnection } from "@/lib/gitlab/connections";
 import type { ForgejoConnection } from "@/lib/forgejo/connections";
+import type { GitHubConnection } from "@/lib/github/connections";
 import {
   DEFAULT_TAG_PATTERN,
   forgejoConnectionFields,
+  githubConnectionFields,
   soleConnection,
   splitList,
   validateForm,
@@ -68,6 +70,7 @@ import {
 import { ChoiceField } from "@/components/ChoiceField";
 import { FormFooter } from "@/components/FormFooter";
 import { ForgejoImagePicker } from "./ForgejoImagePicker";
+import { GitHubImagePicker } from "./GitHubImagePicker";
 import { GitLabImagePicker } from "./GitLabImagePicker";
 import { ServiceConnections } from "./ServiceConnections";
 import type { OfferingChoice } from "@/lib/offerings/present";
@@ -96,6 +99,7 @@ export interface NamespaceChoice {
   gitlabConnections?: GitLabConnection[];
   // Its Forgejo connections, the cluster's own first
   forgejoConnections?: ForgejoConnection[];
+  githubConnections?: GitHubConnection[];
   // Its registry credentials, and which registries each is for
   pullSecrets?: PullSecret[];
   // The DNS providers publishing its routes
@@ -180,8 +184,11 @@ export function WebApplicationForm({
   const forgejoChosen = forgejoConnections.find((each) => each.name === form.forgejoConnection);
   // Whether the image comes from a forge that can say when there's a
   // new one, and whether it's set to roll those out
-  const fromForge = fromGitLab || fromForgejo;
-  const following = (form.gitlab && fromGitLab) || (form.forgejo && fromForgejo);
+  const fromGitHub = form.imageSource === "github";
+  const githubConnections = namespace?.githubConnections ?? [];
+  const githubChosen = githubConnections.find((each) => each.name === form.githubConnection);
+  const fromForge = fromGitLab || fromForgejo || fromGitHub;
+  const following = (form.gitlab && fromGitLab) || (form.forgejo && fromForgejo) || (form.github && fromGitHub);
 
   // GitLab is slow to list projects, so each connection's are asked for
   // as the form opens, and are there by the time anyone reaches the
@@ -315,6 +322,7 @@ export function WebApplicationForm({
             options={[
               { value: "forgejo", label: "A Forgejo repository" },
               { value: "gitlab", label: "A GitLab project" },
+              { value: "github", label: "A GitHub repository" },
               { value: "other", label: "Any registry" },
             ]}
           />
@@ -365,6 +373,53 @@ export function WebApplicationForm({
                   }))
                 }
                 onImage={(image) => set("repository", image)}
+              />
+            ))}
+          {fromGitHub &&
+            (form.namespace === "" ? (
+              <p className={styles.note}>Choose a namespace first: its GitHub connections are what reach GitHub.</p>
+            ) : githubConnections.length === 0 ? (
+              <Alert
+                tone="primary"
+                title={`${form.namespace} has no GitHub connections yet`}
+                actions={
+                  <Button size="sm" variant="secondary" href={forgeTabHref(form.namespace, "github")}>
+                    Add a connection
+                  </Button>
+                }
+              >
+                A connection is a GitHub token kept in the namespace, shared by its applications. With one, the
+                repository is chosen here, and Cirrus rolls out each image pushed for it.
+              </Alert>
+            ) : (
+              <GitHubImagePicker
+                key={`${form.namespace}/${form.githubConnection}`}
+                namespace={form.namespace}
+                connections={githubConnections}
+                connection={form.githubConnection}
+                repository={form.githubRepository}
+                error={shownErrors.githubConnection ?? shownErrors.githubRepository}
+                onConnection={(connection) =>
+                  setForm((current) => ({
+                    ...current,
+                    ...githubConnectionFields(connection),
+                    githubRepository: "",
+                  }))
+                }
+                onChoose={({ connection, repository, image }) =>
+                  setForm((current) => ({
+                    ...current,
+                    ...githubConnectionFields(connection),
+                    githubRepository: repository.fullName,
+                    githubRef:
+                      current.githubRef === DEFAULT_GITLAB_REF && repository.defaultBranch
+                        ? repository.defaultBranch
+                        : current.githubRef,
+                    repository: image,
+                    // A first choice of repository is one to keep up to date
+                    github: current.githubRepository === "" && !editing ? true : current.github,
+                  }))
+                }
               />
             ))}
           {fromGitLab &&
@@ -428,7 +483,9 @@ export function WebApplicationForm({
                 ? "Filled in from the project's container registry. Without the tag."
                 : fromForgejo
                   ? `Filled in from the repository: where its image is pushed${forgejoChosen ? ` on ${forgejoChosen.registry}` : ""}. Without the tag.`
-                  : "Without the tag, such as ghcr.io/owner/app."
+                  : fromGitHub
+                    ? `Filled in from the repository: where the build workflow pushes it${githubChosen ? ` on ${githubChosen.registry}` : ""}. Change it if the image is pushed somewhere else. Without the tag.`
+                    : "Without the tag, such as ghcr.io/owner/app."
             }
             {...text("repository")}
           />
@@ -441,7 +498,9 @@ export function WebApplicationForm({
                 ? "What runs until the first pipeline Cirrus hears about."
                 : form.forgejo && fromForgejo
                   ? "What runs until Cirrus finds an image pushed for a commit on the branch."
-                  : undefined
+                  : form.github && fromGitHub
+                    ? "What runs until Cirrus finds an image pushed for a commit on the branch."
+                    : undefined
             }
             {...text("tag")}
           />
@@ -752,7 +811,7 @@ export function WebApplicationForm({
             label="Update automatically on image builds"
             checked={following}
             disabled={!fromForge}
-            onChange={(event) => set(fromForgejo ? "forgejo" : "gitlab", event.target.checked)}
+            onChange={(event) => set(fromForgejo ? "forgejo" : fromGitHub ? "github" : "gitlab", event.target.checked)}
             description={
               fromForgejo ? (
                 <>
@@ -771,6 +830,20 @@ export function WebApplicationForm({
                     : "It adds a webhook to the repository to hear about them."}{" "}
                   It also checks every few minutes in case one is missed.
                 </>
+              ) : fromGitHub ? (
+                <>
+                  When an image for{" "}
+                  {form.githubFollow === "tags" ? "a tag matching the pattern below" : "a commit on the branch below"}{" "}
+                  is pushed
+                  {form.githubRepository ? (
+                    <>
+                      {" "}
+                      for <code>{form.githubRepository}</code>
+                    </>
+                  ) : null}
+                  , Cirrus rolls it out, whatever built it. It adds a webhook to the repository to hear about them, and
+                  checks every few minutes in case one is missed.
+                </>
               ) : fromGitLab ? (
                 <>
                   When a pipeline on the branch below succeeds, Cirrus rolls out the image it built
@@ -784,7 +857,7 @@ export function WebApplicationForm({
                   is missed.
                 </>
               ) : (
-                "Only for an image from a Forgejo repository or a GitLab project, chosen under What it runs. Otherwise, change the tag here to roll out a new one."
+                "Only for an image from a Forgejo or GitHub repository or a GitLab project, chosen under What it runs. Otherwise, change the tag here to roll out a new one."
               )
             }
           />
@@ -822,6 +895,42 @@ export function WebApplicationForm({
                   }
                   hint="Only if images aren't tagged as cc-build tags them. {commit_sha}, {short_sha} and {ref} are filled in; {ref} is the branch or the tag."
                   {...text("forgejoImageTag")}
+                />
+              </div>
+            </div>
+          )}
+          {form.github && fromGitHub && (
+            <div className={styles.indented}>
+              <ChoiceField<"branch" | "tags">
+                label="Roll out"
+                value={form.githubFollow}
+                onChange={(value) => set("githubFollow", value)}
+                options={[
+                  { value: "branch", label: "Commits on a branch" },
+                  { value: "tags", label: "Tags" },
+                ]}
+              />
+              <div className={styles.row}>
+                {form.githubFollow === "tags" ? (
+                  <TextField
+                    label="Tags"
+                    placeholder={DEFAULT_TAG_PATTERN}
+                    hint="Which tags: * matches anything, ? one character. The newest version with an image is rolled out."
+                    {...text("githubTags")}
+                  />
+                ) : (
+                  <TextField
+                    label="Branch"
+                    placeholder={DEFAULT_GITLAB_REF}
+                    hint="Whose commits' images are rolled out."
+                    {...text("githubRef")}
+                  />
+                )}
+                <TextField
+                  label="Image tag"
+                  placeholder={form.githubFollow === "tags" ? "The tag's name, or its commit" : "Found from the commit"}
+                  hint="Only if images aren't tagged with their commit's SHA, whole or shortened, or sha- and its first seven characters. {commit_sha}, {short_sha} and {ref} are filled in; {ref} is the branch or the tag."
+                  {...text("githubImageTag")}
                 />
               </div>
             </div>

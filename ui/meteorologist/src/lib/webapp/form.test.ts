@@ -519,6 +519,78 @@ describe("secret and shared variables", () => {
   });
 });
 
+describe("GitHub", () => {
+  const github = { name: "github", url: "https://github.com", registry: "ghcr.io" };
+  const work = { name: "work", url: "https://git.example.test", registry: "containers.git.example.test" };
+
+  test("a namespace's only connection is the one a new application starts with", () => {
+    expect(soleConnection({ githubConnections: [github] })).toMatchObject({
+      githubConnection: "github",
+      githubUrl: "https://github.com",
+    });
+    expect(soleConnection({ githubConnections: [github, work] })).toMatchObject({ githubConnection: "" });
+  });
+
+  test("github.com is named by nothing, and a GitHub Enterprise by its address", () => {
+    const app = fromForm(
+      form({
+        imageSource: "github",
+        github: true,
+        ...soleConnection({ githubConnections: [github] }),
+        githubRepository: "acme/shop",
+      }),
+    );
+    expect(app.spec.source).toEqual({
+      github: { repository: "acme/shop", ref: "main", tokenSecret: { name: "github", key: "token" } },
+    });
+    expect(toForm(app)).toMatchObject({
+      imageSource: "github",
+      github: true,
+      githubConnection: "github",
+      githubUrl: "https://github.com",
+      githubRepository: "acme/shop",
+      githubFollow: "branch",
+    });
+
+    const elsewhere = fromForm(
+      form({
+        imageSource: "github",
+        github: true,
+        ...soleConnection({ githubConnections: [work] }),
+        githubRepository: "acme/shop",
+        githubFollow: "tags",
+        githubTags: "v*",
+        githubImageTag: "{ref}",
+      }),
+    );
+    expect(elsewhere.spec.source?.github).toEqual({
+      url: "https://git.example.test",
+      repository: "acme/shop",
+      ref: "main",
+      tags: "v*",
+      imageTag: "{ref}",
+      tokenSecret: { name: "work", key: "token" },
+    });
+    expect(toForm(elsewhere)).toMatchObject({ githubFollow: "tags", githubTags: "v*", githubImageTag: "{ref}" });
+  });
+
+  test("needs a connection and a repository, and goes when the image comes from somewhere else", () => {
+    const errors = validateForm(form({ imageSource: "github", github: true }));
+    expect(errors.githubConnection).toContain("GitHub connection");
+    expect(errors.githubRepository).toContain("repository");
+
+    const following = form({
+      imageSource: "github",
+      github: true,
+      githubConnection: "github",
+      githubRepository: "acme/shop",
+    });
+    expect(validateForm(following).githubRepository).toBeUndefined();
+    const moved = fromForm({ ...following, imageSource: "other" }, fromForm(following));
+    expect(moved.spec.source).toBeUndefined();
+  });
+});
+
 describe("Forgejo", () => {
   const builtin = {
     name: "cirrus-forgejo",

@@ -75,6 +75,9 @@ export function deletionSummary(app: WebApplication): DeletionSummary {
   if (spec.source?.forgejo?.url !== undefined) {
     removed.push(`The webhook on ${spec.source.forgejo.repository} that tells it about new releases.`);
   }
+  if (spec.source?.github !== undefined) {
+    removed.push(`The webhook on ${spec.source.github.repository} that tells it about new releases.`);
+  }
 
   return { removed, kept };
 }

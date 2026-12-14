@@ -14,6 +14,7 @@ import { providersFor } from "../dns/providers";
 import { SHARED_ENV, type SharedKind } from "../environment";
 import { connectionsIn } from "../gitlab/connections";
 import { connectionsIn as forgejoConnectionsIn } from "../forgejo/connections";
+import { connectionsIn as githubConnectionsIn } from "../github/connections";
 import { settle, type KubeClient } from "../kube/client";
 import type { Namespace, SecretSummary } from "../kube/types";
 import { acrossNamespaces, namespacesAllowing } from "./access";
@@ -136,6 +137,7 @@ export async function namespaceChoices(
         storageUsed: storage?.status?.used?.["requests.storage"],
         gitlabConnections: listed?.ok ? connectionsIn(listed.value) : undefined,
         forgejoConnections: listed?.ok ? forgejoConnectionsIn(listed.value) : undefined,
+        githubConnections: listed?.ok ? githubConnectionsIn(listed.value) : undefined,
         pullSecrets: pullSecrets[index],
         dnsProviders: dns.ok ? providersFor(dns.value, name) : undefined,
         sharedEnv: shared[index],

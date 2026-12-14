@@ -520,6 +520,65 @@ spec:
                     required:
                     - repository
                     type: object
+                  github:
+                    description: |-
+                      A repository on GitHub, whose images are rolled out as they're
+                      pushed to a container registry, GitHub's own (ghcr.io) or any
+                      other.
+                    nullable: true
+                    properties:
+                      imageTag:
+                        description: |-
+                          The tag an image is published under for a commit.
+                          "{commit_sha}", "{short_sha}" and "{ref}" are replaced. Left
+                          out, the commit's SHA, whole or its first 8 characters, with or
+                          without "{ref}-" in front; or "sha-" and its first 7, as
+                          docker/metadata-action tags it.
+                        nullable: true
+                        type: string
+                      ref:
+                        default: main
+                        description: |-
+                          The branch whose commits are rolled out, once an image for one
+                          is pushed. Not used when tags is set.
+                        type: string
+                      repository:
+                        description: The repository, as owner/name.
+                        pattern: ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$
+                        type: string
+                      tags:
+                        description: |-
+                          Roll out tags matching this pattern instead, such as "v*" ("*"
+                          matches anything, "?" one character): the newest such tag with an
+                          image. An image for a tag is found under the tag's name (with
+                          any "/" as "-") or its commit, unless imageTag says otherwise,
+                          where "{ref}" is the tag's name.
+                        nullable: true
+                        type: string
+                      tokenSecret:
+                        description: |-
+                          A Secret in this namespace with an access token for the
+                          repository: one that can read its commits, and manage its
+                          webhooks for new images to be heard of at once.
+                        properties:
+                          key:
+                            default: token
+                            type: string
+                          name:
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      url:
+                        default: https://github.com
+                        description: |-
+                          The GitHub instance: github.com, or a GitHub Enterprise's own
+                          address.
+                        type: string
+                    required:
+                    - repository
+                    - tokenSecret
+                    type: object
                   gitlab:
                     nullable: true
                     properties:

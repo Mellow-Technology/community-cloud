@@ -462,6 +462,49 @@ pub struct SourceSpec {
     pub gitlab: Option<GitLabSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forgejo: Option<ForgejoSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<GitHubSource>,
+}
+
+/// A repository on GitHub, whose images are rolled out as they're
+/// pushed to a container registry, GitHub's own (ghcr.io) or any
+/// other.
+#[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubSource {
+    /// The GitHub instance: github.com, or a GitHub Enterprise's own
+    /// address.
+    #[serde(default = "default_github_url")]
+    pub url: String,
+    /// The repository, as owner/name.
+    #[schemars(regex(pattern = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))]
+    pub repository: String,
+    /// The branch whose commits are rolled out, once an image for one
+    /// is pushed. Not used when tags is set.
+    #[serde(rename = "ref", default = "default_ref")]
+    pub git_ref: String,
+    /// Roll out tags matching this pattern instead, such as "v*" ("*"
+    /// matches anything, "?" one character): the newest such tag with an
+    /// image. An image for a tag is found under the tag's name (with
+    /// any "/" as "-") or its commit, unless imageTag says otherwise,
+    /// where "{ref}" is the tag's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<String>,
+    /// A Secret in this namespace with an access token for the
+    /// repository: one that can read its commits, and manage its
+    /// webhooks for new images to be heard of at once.
+    pub token_secret: SecretKeyRef,
+    /// The tag an image is published under for a commit.
+    /// "{commit_sha}", "{short_sha}" and "{ref}" are replaced. Left
+    /// out, the commit's SHA, whole or its first 8 characters, with or
+    /// without "{ref}-" in front; or "sha-" and its first 7, as
+    /// docker/metadata-action tags it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_tag: Option<String>,
+}
+
+fn default_github_url() -> String {
+    "https://github.com".to_string()
 }
 
 /// A repository on a Forgejo, whose images are rolled out as they're
@@ -800,9 +843,27 @@ impl WebApplication {
         self.spec.source.as_ref().and_then(|source| source.forgejo.as_ref())
     }
 
+    pub fn github(&self) -> Option<&GitHubSource> {
+        self.spec.source.as_ref().and_then(|source| source.github.as_ref())
+    }
+
     /// Whether it follows a forge at all.
     pub fn has_forge(&self) -> bool {
-        self.gitlab().is_some() || self.forgejo().is_some()
+        self.forge_name().is_some()
+    }
+
+    /// The forge it follows, as people call it. The first, for a spec
+    /// that names more than one, which the reconciler refuses.
+    pub fn forge_name(&self) -> Option<&'static str> {
+        if self.gitlab().is_some() {
+            Some("GitLab")
+        } else if self.forgejo().is_some() {
+            Some("Forgejo")
+        } else if self.github().is_some() {
+            Some("GitHub")
+        } else {
+            None
+        }
     }
 }
 

@@ -19,6 +19,7 @@ services the cluster already runs:
 | `shared` | a variable for each of the namespace's shared values, from `community-cloud-env` | Kubernetes |
 | `source.gitlab` | a project webhook; each successful pipeline on `ref` rolls out | GitLab's API |
 | `source.forgejo` | a hook for images pushed to Forgejo's registry; each one for a commit on `ref` rolls out | Forgejo's API |
+| `source.github` | a repository webhook; each image pushed for a commit on `ref` rolls out | GitHub's API |
 
 It runs in `community-cloud`, and the installer's `cirrus` package
 installs it along with everything above.
@@ -64,6 +65,7 @@ More in [examples/](./examples):
 | [`static-site.yaml`](./examples/static-site.yaml) | The least there is: an image on two hostnames, no source |
 | [`rails-app.yaml`](./examples/rails-app.yaml) | Everything at once — Postgres, a bucket, RabbitMQ, migrations, GitLab — with the labelled namespace and token Secret it needs |
 | [`forgejo-app.yaml`](./examples/forgejo-app.yaml) | Deployed from the cluster's own Forgejo, with the namespace's Forgejo capability and no token to give |
+| [`github-app.yaml`](./examples/github-app.yaml) | Deployed from a repository on GitHub, with its image in GitHub's registry |
 | [`internal-api.yaml`](./examples/internal-api.yaml) | No hostname, a self-managed GitLab, a release branch and a custom image tag |
 | [`uploads-app.yaml`](./examples/uploads-app.yaml) | Volumes: uploads on spinning disks and a cache on NVMe |
 | [`connected-apps.yaml`](./examples/connected-apps.yaml) | Connections: one application offering itself to another namespace, another connecting to it, and an offering written by hand for a Redis |
@@ -1028,12 +1030,90 @@ repository: Forgejo links one with the repository's name by itself.
 Anything else is found by the poll. The hook needs Cirrus's public
 address, `CIRRUS_WEBHOOK_BASE_URL`.
 
+### From GitHub
+
+With `spec.source.github`, GitHub is followed the way another Forgejo
+is: an image is rolled out when one for a commit on `ref` is in the
+registry, whatever built it.
+
+```yaml
+source:
+  github:
+    repository: acme/shop
+    ref: main                  # or tags: "v*"
+    tokenSecret:
+      name: github             # key "token" by default
+    # url: https://git.acme.example   # a GitHub Enterprise; github.com when left out
+image:
+  repository: ghcr.io/acme/shop       # in lower case
+```
+
+1. Cirrus adds a webhook to the repository, at
+   `/hooks/github/<namespace>/<name>`, signed with the application's
+   own secret (`<app>-cirrus-webhook`), for three events:
+   `registry_package` and `package` (an image published to GitHub's
+   registry and linked to the repository) and `workflow_run` (a
+   workflow finishing, which covers an image pushed to any other
+   registry).
+2. A signed delivery of one of those is taken only as a reason to
+   look. Cirrus answers at once, then asks GitHub for the branch's
+   newest commits (or the newest tags matching `tags`) and the
+   registry for an image tagged for one, newest first, stopping at
+   what's already running. What the delivery says is never what's
+   rolled out.
+3. The first found becomes `status.release`, by digest, and the
+   rollout goes as for GitLab.
+
+The same question is asked every ten minutes, so a missed delivery, or
+a token that can't manage webhooks, costs minutes.
+
+**Tags.** An image for a commit is looked for under the commit's SHA,
+whole or its first 8 characters, with or without the branch in front,
+and under `sha-` and its first 7, which is what
+`docker/metadata-action` makes. `imageTag` says otherwise. Following
+`tags`, it's the tag's name, then its commit. GitHub lists a
+repository's tags a hundred at a time in no useful order, and only
+the first hundred are looked through.
+
+**The token.** A personal access token, of either kind:
+
+| | Fine-grained | Classic |
+|---|---|---|
+| Read commits and tags | Contents: read | `repo` |
+| Manage the webhook | Webhooks: read and write | `repo`, or `admin:repo_hook` |
+
+and its user must be an administrator of the repository for the
+webhook. Without that, `WebhookRegistered` says so and new images are
+found by the poll.
+
+**The image.** Any registry the namespace can pull from, read with the
+namespace's pull Secrets as the kubelet would. On ghcr.io:
+
+- the path is lower case, whatever the repository's name is;
+- a package is private when first pushed, even from a public
+  repository;
+- GitHub's registry takes only classic tokens, so a private image's
+  pull Secret needs one with `read:packages`;
+- a package tells the repository's webhook about itself only when it's
+  linked to the repository: pushed by the repository's own workflow
+  with `GITHUB_TOKEN`, or labelled
+  `org.opencontainers.image.source`. Otherwise `workflow_run` and the
+  poll find it.
+
+Meteorologist can commit a workflow that builds the Dockerfile on
+GitHub's runners and pushes it this way
+(`ui/meteorologist/src/lib/github/workflow.ts`). Cirrus keeps no
+GitHub runner on the cluster.
+
+**GitHub Enterprise.** Give `url`. The API is taken to be at
+`<url>/api/v3`, or `api.<host>` for `<name>.ghe.com`.
+
 ## Deleting
 
 Everything in the application's namespace is owned by the
 WebApplication and is removed with it, its Postgres role and
 Database resources included. What's in `cc-office` (the vhost, the
-user and the permission) and the GitLab webhook are removed by
+user and the permission) and the webhook on GitLab or GitHub are removed by
 Cirrus's finalizer. **Data is kept:** CloudNativePG keeps the
 database, the namespace's Postgres stays, SeaweedFS keeps the bucket,
 and the volumes' claims aren't owned by the application, so they and
@@ -1154,8 +1234,8 @@ cluster, not a real one.
 | `src/crd.rs` | The WebApplication types; the CRD is generated from them |
 | `src/dns/` | DnsProvider: its types, the domain conflict check, the ExternalDNS it runs, and its controller |
 | `src/reconcile/` | The reconciler. `mod.rs` runs the steps in order, with one module per thing it makes |
-| `src/forge/` | GitLab: webhooks, pipelines, registry digests |
-| `src/webhook.rs` | The HTTP server: `/hooks/gitlab/<namespace>/<name>`, `/healthz`, `/readyz` |
+| `src/forge/` | GitLab (webhooks, pipelines, registry digests), Forgejo, GitHub, and the builders |
+| `src/webhook.rs` | The HTTP server: `/hooks/gitlab/<namespace>/<name>`, `/hooks/forgejo/<namespace>`, `/hooks/github/<namespace>/<name>`, `/healthz`, `/readyz` |
 | `src/resources.rs` | The other operators' kinds, and server-side apply |
 
 ## Releasing
@@ -1191,5 +1271,8 @@ script won't go out before it.
   of its own.
 - Redis. The shared Redis is divided by database number, and handing
   out numbers safely needs a design of its own.
-- Forges other than GitLab and Forgejo. `src/forge/` is where they'd go.
+- Forges other than GitLab, Forgejo and GitHub. `src/forge/` is where
+  they'd go.
+- A GitHub Actions runner on the cluster, and signing in to GitHub as a
+  GitHub App rather than with a person's token.
 - Leader election. Cirrus runs as one replica.
