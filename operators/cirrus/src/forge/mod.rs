@@ -1,7 +1,7 @@
 //! @file
 //! Code forges: where new images come from.
 //!
-//! GitLab and Forgejo. Everything outside this module asks for a
+//! GitLab, Forgejo and GitHub. Everything outside this module asks for a
 //! Release — a commit, the tag its image was published under, and the
 //! digest if the registry could say — and never touches a forge's API
 //! itself. Each forge is a file here and a block under `spec.source`:
@@ -10,7 +10,10 @@
 //!   registry API is asked which tag that pipeline pushed;
 //! - Forgejo (./forgejo.rs) says when an image is pushed, and the tag
 //!   is matched to a commit on the tracked branch, with the digest
-//!   read from the registry itself.
+//!   read from the registry itself;
+//! - GitHub (./github.rs) is followed as another Forgejo is: its hook
+//!   says to look, and the branch's newest commits are matched to
+//!   images in the registry by their tags.
 //!
 //! The cluster's own Forgejo, when there is one, is found from the
 //! installer's record of it (./builtin.rs), and each namespace that
@@ -24,6 +27,7 @@
 pub mod builder;
 pub mod builtin;
 pub mod forgejo;
+pub mod github;
 pub mod gitlab;
 pub mod gitlab_builder;
 pub mod provision;
@@ -31,11 +35,12 @@ pub mod provision;
 use k8s_openapi::api::core::v1::Secret;
 use kube::{Api, Client};
 
-use crate::crd::{ForgejoSource, GitLabSource, Release, WebApplication};
+use crate::crd::{ForgejoSource, GitHubSource, GitLabSource, Release, WebApplication};
 use crate::error::{Error, Result};
 use crate::reconcile::Context;
 use crate::registry::{ImageReference, Registry};
 use forgejo::Forgejo;
+use github::GitHub;
 use gitlab::{Finding, GitLab, Image, LIKELY_TEMPLATES, Pipeline, render_tag};
 
 /// A GitLab client with the token the application's spec points at.
@@ -165,10 +170,30 @@ const TAG_TEMPLATES: [&str; 3] = ["{ref}", "{commit_sha}", "{short_sha}"];
 /// the order they're tried. `git_ref` is the branch, or the git tag
 /// when the source follows tags.
 pub fn forgejo_tags(source: &ForgejoSource, commit: &str, git_ref: &str) -> Vec<String> {
-    let templates: Vec<&str> = match (&source.image_tag, &source.tags) {
-        (Some(template), _) => vec![template.as_str()],
-        (None, Some(_)) => TAG_TEMPLATES.to_vec(),
-        (None, None) => LIKELY_TEMPLATES.to_vec(),
+    likely_tags(source.image_tag.as_deref(), source.tags.is_some(), commit, git_ref)
+}
+
+/// The same for a GitHub source, with one more when nothing says
+/// which: "sha-" and the commit's first seven characters, which is
+/// how docker/metadata-action's `type=sha` tags an image, and so what
+/// a great many workflows on GitHub push.
+pub fn github_tags(source: &GitHubSource, commit: &str, git_ref: &str) -> Vec<String> {
+    let mut tags = likely_tags(source.image_tag.as_deref(), source.tags.is_some(), commit, git_ref);
+    if source.image_tag.is_none() {
+        let metadata_action = format!("sha-{}", &commit[..commit.len().min(7)]);
+        if !tags.contains(&metadata_action) {
+            tags.push(metadata_action);
+        }
+    }
+    tags
+}
+
+// The tags for a commit: the one imageTag makes, or the usual ones
+fn likely_tags(image_tag: Option<&str>, following_tags: bool, commit: &str, git_ref: &str) -> Vec<String> {
+    let templates: Vec<&str> = match (image_tag, following_tags) {
+        (Some(template), _) => vec![template],
+        (None, true) => TAG_TEMPLATES.to_vec(),
+        (None, false) => LIKELY_TEMPLATES.to_vec(),
     };
     let mut tags: Vec<String> = templates
         .iter()
@@ -252,8 +277,18 @@ pub async fn forgejo_release(
     commit: &str,
     git_ref: &str,
 ) -> Result<Lookup> {
+    registry_release(ctx, app, forgejo_tags(source, commit, git_ref), commit, git_ref).await
+}
+
+// The first of a commit's tags the application's registry has
+async fn registry_release(
+    ctx: &Context,
+    app: &WebApplication,
+    tags: Vec<String>,
+    commit: &str,
+    git_ref: &str,
+) -> Result<Lookup> {
     let repository = app.spec.image.repository.clone();
-    let tags = forgejo_tags(source, commit, git_ref);
     let first = tags.first().cloned().unwrap_or_default();
     let reference = ImageReference::parse(&format!("{repository}:{first}"))?;
     let credentials = crate::reconcile::port::credentials(ctx, app, &reference.registry).await?;
@@ -275,6 +310,73 @@ pub async fn forgejo_release(
         git_ref,
         tags.join(", ")
     )))
+}
+
+// ---- GitHub ----
+
+/// A GitHub client with the token the application's spec points at.
+pub async fn github_client(client: &Client, app: &WebApplication, source: &GitHubSource) -> Result<GitHub> {
+    let namespace = app.metadata.namespace.as_deref().unwrap_or("default");
+    let token = read_secret_key(client, namespace, &source.token_secret.name, &source.token_secret.key).await?;
+    Ok(GitHub::new(&source.url, &token))
+}
+
+/// What an application might roll out, newest first: (git ref, commit)
+/// for the newest commits on its branch, or its newest matching tags.
+pub async fn github_candidates(github: &GitHub, source: &GitHubSource, limit: u8) -> Result<Vec<(String, String)>> {
+    match &source.tags {
+        Some(pattern) => Ok(newest_tags(github.tags(&source.repository).await?, pattern)
+            .into_iter()
+            .take(usize::from(limit))
+            .collect()),
+        None => Ok(github
+            .commits(&source.repository, &source.git_ref, limit)
+            .await?
+            .into_iter()
+            .map(|commit| (source.git_ref.clone(), commit))
+            .collect()),
+    }
+}
+
+/// What looking at GitHub found.
+#[derive(Default)]
+pub struct Newest {
+    /// The newest release that isn't the one already known
+    pub release: Option<Release>,
+
+    /// Why a newer commit than that was passed over, for having no
+    /// image
+    pub passed_over: Option<String>,
+}
+
+/// The newest of an application's commits, or tags, that has an image,
+/// stopping at the one already rolled out. Both the poll and the
+/// webhook ask this, so what a hook says is never what decides.
+pub async fn github_newest(
+    ctx: &Context,
+    app: &WebApplication,
+    source: &GitHubSource,
+    known: Option<&str>,
+    limit: u8,
+) -> Result<Newest> {
+    let github = github_client(&ctx.client, app, source).await?;
+    let mut newest = Newest::default();
+    for (git_ref, commit) in github_candidates(&github, source, limit).await? {
+        if Some(commit.as_str()) == known {
+            break;
+        }
+        let tags = github_tags(source, &commit, &git_ref);
+        match registry_release(ctx, app, tags, &commit, &git_ref).await? {
+            Lookup::Release(release) => {
+                newest.release = Some(release);
+                break;
+            }
+            Lookup::NoImage(why) => {
+                newest.passed_over.get_or_insert(why);
+            }
+        }
+    }
+    Ok(newest)
 }
 
 #[cfg(test)]
@@ -306,6 +408,40 @@ mod tests {
             ..source
         };
         assert_eq!(forgejo_tags(&pinned, sha, "main"), vec!["v-01234567"]);
+    }
+
+    #[test]
+    fn github_tags_add_the_one_metadata_action_makes() {
+        let source = GitHubSource {
+            repository: "acme/shop".into(),
+            git_ref: "main".into(),
+            ..Default::default()
+        };
+        let sha = "0123456789abcdef";
+        assert_eq!(
+            github_tags(&source, sha, "main"),
+            vec![
+                "0123456789abcdef",
+                "01234567",
+                "main-0123456789abcdef",
+                "main-01234567",
+                "sha-0123456"
+            ]
+        );
+        let following_tags = GitHubSource {
+            tags: Some("v*".into()),
+            ..source.clone()
+        };
+        assert_eq!(
+            github_tags(&following_tags, sha, "v1.2.0"),
+            vec!["v1.2.0", "0123456789abcdef", "01234567", "sha-0123456"]
+        );
+        // Told which, only that one
+        let pinned = GitHubSource {
+            image_tag: Some("{ref}-{short_sha}".into()),
+            ..source
+        };
+        assert_eq!(github_tags(&pinned, sha, "main"), vec!["main-01234567"]);
     }
 
     #[test]

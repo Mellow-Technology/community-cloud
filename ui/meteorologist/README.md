@@ -45,7 +45,7 @@ know about:
   and settings), Applications (the applications list, for that
   namespace alone), Storage (its buckets and S3 users), Environment (values its applications share; see
   [Environment and secrets](#environment-and-secrets)), DNS, Forges
-  (Forgejo and GitLab connections) and Agents
+  (Forgejo, GitLab and GitHub connections) and Agents
   (tokens for managing its applications over MCP; see
   [Agents and MCP](#agents-and-mcp)). The tab shown
   is in the address, as `?tab=dns` or `?tab=forges`, except
@@ -82,6 +82,7 @@ know about:
     records its registry in the `community-cloud.technology/registry`
     annotation.
   - **Forgejo** (the Forges tab). See [Forgejo](#forgejo).
+  - **GitHub connections** (the Forges tab). See [GitHub](#github).
   - **GitLab connections** (the Forges tab): GitLab
     tokens kept in the namespace, apart from any one application. Each
     is an Opaque Secret labelled
@@ -366,6 +367,47 @@ costs are that a bug here could expose namespace names and labels, and
 that a page load makes one request per namespace in the cluster for
 these people. It's expected to be replaced with something more
 sophisticated; see CC-41.
+
+### GitHub
+
+An application's image can come from a repository on GitHub, or a
+GitHub Enterprise. Cirrus rolls out each image pushed for a commit on
+its branch, or for its newest matching tag (`spec.source.github`; see
+"From GitHub" in `operators/cirrus/README.md`).
+
+**Connections.** A connection is added on the Forges tab, under
+GitHub, from a personal access token, checked with GitHub first. It's
+an Opaque Secret labelled
+`community-cloud.technology/forge-connection=true`, with
+`community-cloud.technology/forge: github`, the address in
+`community-cloud.technology/forge-url` and the registry in
+`community-cloud.technology/registry`, and the token under `token`.
+The tab says what each kind of token needs. A GitHub App isn't
+supported yet.
+
+**Choosing a repository.** "Where the image comes from" offers "A
+GitHub repository". The picker lists the token's hundred most recently
+pushed repositories and searches those; one typed in full, as
+`owner/name`, is asked for by name. The image is filled in as
+`ghcr.io/<owner>/<name>` in lower case (`containers.<host>` for a
+GitHub Enterprise) and can be changed, since GitHub's registry isn't
+looked through: listing it needs a classic token.
+
+**Builds.** An application from GitHub has a "Building on GitHub"
+section. **Add the build workflow** commits
+`.github/workflows/cirrus-build.yaml` (`src/lib/github/workflow.ts`),
+which builds the Dockerfile on GitHub's own runners and pushes it to
+GitHub's registry with the workflow's token, tagged with the commit.
+Nothing is built on the cluster. A repository that already pushes an
+image for each commit needs nothing added.
+
+A private repository's image is private, and GitHub's registry takes
+only classic tokens: the namespace needs a pull Secret from one with
+`read:packages`, in its settings.
+
+Over MCP, `github: { repository, connection }` with `image.repository`
+set to where the image is pushed. Connections are only made by a
+person, here.
 
 ### Forgejo
 

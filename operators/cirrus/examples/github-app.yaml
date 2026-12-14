@@ -1,0 +1,42 @@
+# An application deployed from a repository on GitHub.
+#
+# Cirrus adds a webhook to the repository and rolls out each image
+# pushed for a commit on main, whatever built it. Here that's GitHub's
+# own registry, where a workflow in the repository pushes
+# ghcr.io/acme/shop tagged with the commit.
+#
+# The token is a personal access token that can read the repository's
+# contents and manage its webhooks. A private image also needs a pull
+# Secret for ghcr.io in the namespace, from a classic token with
+# read:packages.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: github
+  namespace: team-a
+  labels:
+    community-cloud.technology/forge-connection: "true"
+  annotations:
+    community-cloud.technology/forge: github
+    community-cloud.technology/forge-url: https://github.com
+stringData:
+  token: github_pat_replace-me
+---
+apiVersion: community-cloud.technology/v1alpha1
+kind: WebApplication
+metadata:
+  name: shop
+  namespace: team-a
+spec:
+  image:
+    # In lower case, whatever the repository's called
+    repository: ghcr.io/acme/shop
+    tag: latest
+  hostnames:
+    - shop.example.org
+  source:
+    github:
+      repository: acme/shop
+      ref: main
+      tokenSecret:
+        name: github

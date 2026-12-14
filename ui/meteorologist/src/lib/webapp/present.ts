@@ -20,6 +20,7 @@ export function requestedServices(app: WebApplication): string[] {
     spec.rabbitmq !== undefined && "RabbitMQ",
     spec.source?.gitlab !== undefined && "GitLab",
     spec.source?.forgejo !== undefined && "Forgejo",
+    spec.source?.github !== undefined && "GitHub",
     spec.migrations !== undefined && "Migrations",
   ].filter((name): name is string => name !== false);
 }

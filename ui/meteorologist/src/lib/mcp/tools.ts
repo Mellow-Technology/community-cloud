@@ -191,6 +191,13 @@ export function describeApplication(app: WebApplication, publicUrl: string): Rec
       ref: spec.source.forgejo.ref,
       tags: spec.source.forgejo.tags,
     },
+    github: spec.source?.github && {
+      repository: spec.source.github.repository,
+      connection: spec.source.github.tokenSecret.name,
+      url: spec.source.github.url,
+      ref: spec.source.github.ref,
+      tags: spec.source.github.tags,
+    },
     latestRelease: app.status?.release,
     conditions: (app.status?.conditions ?? []).map(({ type, status, reason, message }) => ({
       type,
@@ -408,6 +415,23 @@ const CHANGES_PROPERTIES: Record<string, unknown> = {
       },
     },
     required: ["repository"],
+  },
+  github: {
+    type: "object",
+    description:
+      "Roll out each image pushed for a commit on the branch of a repository on GitHub, whatever built it. connection is the namespace's GitHub connection, as another application's github.connection shows, or ask a person: tokens are added in Meteorologist, never here. Set image.repository to where the image is pushed, in lower case: ghcr.io/<owner>/<name> with Meteorologist's build workflow.",
+    properties: {
+      repository: { type: "string", description: "owner/name, such as acme/shop." },
+      connection: { type: "string" },
+      url: { type: "string", description: "A GitHub Enterprise's address. Left out for github.com." },
+      ref: { type: "string", description: "The branch; defaults to main." },
+      tags: {
+        type: "string",
+        description:
+          "Roll out tags matching this pattern instead of commits on ref, such as v* (* anything, ? one character): the newest version with an image. Empty goes back to following ref.",
+      },
+    },
+    required: ["repository", "connection"],
   },
 };
 
@@ -694,7 +718,7 @@ export const TOOLS: Tool[] = [
           health: appHealth(app).label,
           url: app.status?.url,
           // What Cirrus gives it: Postgres, a bucket, volumes, RabbitMQ,
-          // migrations, GitLab
+          // migrations, and the forge it follows
           uses: requestedServices(app),
           gitlab: app.spec.source?.gitlab && {
             project: app.spec.source.gitlab.project,
@@ -703,6 +727,10 @@ export const TOOLS: Tool[] = [
           forgejo: app.spec.source?.forgejo && {
             repository: app.spec.source.forgejo.repository,
             ...(app.spec.source.forgejo.url === undefined ? { builtin: true } : { url: app.spec.source.forgejo.url }),
+          },
+          github: app.spec.source?.github && {
+            repository: app.spec.source.github.repository,
+            connection: app.spec.source.github.tokenSecret.name,
           },
         })),
       });

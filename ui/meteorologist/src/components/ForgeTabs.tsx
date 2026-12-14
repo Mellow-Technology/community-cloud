@@ -1,6 +1,6 @@
 /**
  * @file
- * The Forges tab's own tabs, Forgejo and GitLab, each an address of its
+ * The Forges tab's own tabs, Forgejo, GitLab and GitHub, each an address of its
  * own (RouteTabs): ?forge= on the Forges tab (lib/namespace/tabs.ts).
  * Nested ones, so they read as inside Forges.
  */

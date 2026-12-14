@@ -57,12 +57,13 @@ export function namespaceTabHref(namespace: string, tab: NamespaceTab): string {
  * The Forges tab's own tabs, one for each kind of forge, picked by
  * ?forge=. Forgejo comes first, being the cluster's own.
  */
-export const FORGE_TABS = ["forgejo", "gitlab"] as const;
+export const FORGE_TABS = ["forgejo", "gitlab", "github"] as const;
 export type ForgeTab = (typeof FORGE_TABS)[number];
 
 export const FORGE_TAB_LABELS: Record<ForgeTab, string> = {
   forgejo: "Forgejo",
   gitlab: "GitLab",
+  github: "GitHub",
 };
 
 /**

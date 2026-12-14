@@ -26,6 +26,7 @@ import { LiveRefresh } from "@/components/LiveRefresh";
 import { PageHeader } from "@/components/PageHeader";
 import { ProjectBuild } from "@/components/ProjectBuild";
 import { ForgejoBuild } from "@/components/ForgejoBuild";
+import { GitHubBuild } from "@/components/GitHubBuild";
 import styles from "@/components/page.module.scss";
 import { getPublicUrl } from "@/lib/config";
 import { BUILDS_CONFIG_MAP, buildSettingsFrom, includeUrl } from "@/lib/gitlab/builds";
@@ -118,6 +119,8 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
   const status = app.status;
   const gitlab = app.spec.source?.gitlab;
   const forgejo = app.spec.source?.forgejo;
+  const github = app.spec.source?.github;
+  const githubUrl = (github?.url ?? "https://github.com").replace(/\/+$/, "");
   const forgeReport = capabilities.ok ? capabilities.value?.forge : undefined;
   const editHref = `/apps/${namespace}/${name}/edit`;
   const buildSettings = builds.ok ? buildSettingsFrom(builds.value) : undefined;
@@ -315,6 +318,23 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
                     <code>{gitlab.project}</code> at <code>{gitlab.ref ?? "main"}</code> on{" "}
                     {gitlab.url ?? "https://gitlab.com"}
                   </>
+                ) : github ? (
+                  <>
+                    <a href={`${githubUrl}/${github.repository}`}>
+                      <code>{github.repository}</code>
+                    </a>
+                    ,{" "}
+                    {github.tags !== undefined ? (
+                      <>
+                        tags matching <code>{github.tags}</code>
+                      </>
+                    ) : (
+                      <>
+                        at <code>{github.ref ?? "main"}</code>
+                      </>
+                    )}
+                    , on {githubUrl.replace(/^https?:\/\//, "")}
+                  </>
                 ) : (
                   forgejo && (
                     <>
@@ -336,9 +356,9 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
               {
                 label: "Image tag",
                 value:
-                  (gitlab ?? forgejo) &&
-                  ((gitlab ?? forgejo)?.imageTag !== undefined ? (
-                    <code>{(gitlab ?? forgejo)?.imageTag}</code>
+                  (gitlab ?? forgejo ?? github) &&
+                  ((gitlab ?? forgejo ?? github)?.imageTag !== undefined ? (
+                    <code>{(gitlab ?? forgejo ?? github)?.imageTag}</code>
                   ) : (
                     "Found from the commit"
                   )),
@@ -394,6 +414,19 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
           tags={forgejo.tags}
           builds={forgeReport?.builds}
           webUrl={forgeReport ? `${forgeReport.url}/${forgejo.repository}` : undefined}
+          canEdit={canEdit}
+        />
+      )}
+
+      {github && (
+        <GitHubBuild
+          namespace={appNamespace}
+          connection={github.tokenSecret.name}
+          repository={github.repository}
+          branch={github.ref ?? "main"}
+          tags={github.tags}
+          image={app.spec.image.repository}
+          webUrl={`${githubUrl}/${github.repository}`}
           canEdit={canEdit}
         />
       )}

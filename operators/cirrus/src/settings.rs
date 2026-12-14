@@ -336,6 +336,14 @@ impl Settings {
             .map(|base| format!("{base}/hooks/gitlab/{namespace}/{name}"))
     }
 
+    /// Where an application's GitHub hook goes, when Cirrus has a
+    /// public address for GitHub to reach.
+    pub fn github_hook_url(&self, namespace: &str, name: &str) -> Option<String> {
+        self.webhook_base_url
+            .as_ref()
+            .map(|base| format!("{base}/hooks/github/{namespace}/{name}"))
+    }
+
     /// Where a namespace's Forgejo hooks go: inside the cluster for
     /// the cluster's own Forgejo, and the public address for any
     /// other, when Cirrus has one.

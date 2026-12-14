@@ -36,6 +36,20 @@ describe("forge status", () => {
     expect(forgeStatus({ ...plain, spec: { image: plain.spec.image } })).toBeUndefined();
   });
 
+  test("says GitHub couldn't be asked, for an application that follows it", () => {
+    const base = app([["ReleaseChecked", false, "CheckFailed", ""]]);
+    const following = {
+      ...base,
+      spec: {
+        image: { repository: "ghcr.io/acme/shop" },
+        source: { github: { repository: "acme/shop", tokenSecret: { name: "github" } } },
+      },
+    };
+    const status = forgeStatus(following);
+    expect(status?.state).toBe("failing");
+    expect(status?.message).toContain("GitHub");
+  });
+
   test("is pending until Cirrus reports on it", () => {
     expect(forgeStatus(app([["Ready", true, "Ready"]]))?.state).toBe("pending");
   });

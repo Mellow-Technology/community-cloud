@@ -9,6 +9,12 @@
 //! and to a commit on each one's branch by its tag (see the bottom of
 //! this file, and ../forge/forgejo.rs).
 //!
+//! GitHub's are one per application again, at
+//! `/hooks/github/<namespace>/<name>`, signed with the application's
+//! own secret. What one says is only taken as a reason to look: the
+//! branch's commits and the registry are asked, as the poll asks
+//! them (see the bottom of this file, and ../forge/github.rs).
+//!
 //! A webhook does as little as it can. It checks the request came
 //! from the forge, decides whether the pipeline is one to roll out,
 //! works out which image that pipeline published, and records it as
@@ -65,6 +71,7 @@ pub fn router(ctx: Arc<Context>) -> Router {
         .route("/readyz", get(|| async { "ok" }))
         .route("/hooks/gitlab/{namespace}/{name}", post(gitlab))
         .route("/hooks/forgejo/{namespace}", post(forgejo))
+        .route("/hooks/github/{namespace}/{name}", post(github))
         .with_state(ctx)
 }
 
@@ -320,6 +327,124 @@ async fn forgejo(
     }
 }
 
+// ---- GitHub ----
+
+#[derive(Deserialize)]
+struct GitHubEvent {
+    #[serde(default)]
+    action: String,
+    #[serde(default)]
+    workflow_run: Option<WorkflowRun>,
+}
+
+#[derive(Deserialize)]
+struct WorkflowRun {
+    #[serde(default)]
+    conclusion: Option<String>,
+}
+
+/// Whether a GitHub event is a reason to look for a new image: a
+/// package published, or a workflow that finished well. Which package
+/// or which workflow isn't read. The registry is asked what's there,
+/// so the worst a stray event does is ask a question.
+pub fn worth_a_look(event: &str, body: &[u8]) -> Result<bool, String> {
+    match event {
+        "registry_package" | "package" => {
+            let event: GitHubEvent = serde_json::from_slice(body).map_err(|error| error.to_string())?;
+            Ok(event.action == "published" || event.action == "updated")
+        }
+        "workflow_run" => {
+            let event: GitHubEvent = serde_json::from_slice(body).map_err(|error| error.to_string())?;
+            Ok(event.action == "completed"
+                && event
+                    .workflow_run
+                    .is_some_and(|run| run.conclusion.as_deref() == Some("success")))
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Whether `given`, GitHub's X-Hub-Signature-256, is `body` signed
+/// with `secret`.
+pub fn github_signature_matches(given: &str, secret: &str, body: &[u8]) -> bool {
+    !secret.is_empty() && token_matches(given, &format!("sha256={}", sign(secret.as_bytes(), body)))
+}
+
+async fn github(
+    State(ctx): State<Arc<Context>>,
+    Path((namespace, name)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> (StatusCode, String) {
+    let header = |key: &str| {
+        headers
+            .get(key)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_string()
+    };
+
+    let apps = Api::<WebApplication>::namespaced(ctx.client.clone(), &namespace);
+    let app = match apps.get_opt(&name).await {
+        Ok(Some(app)) => app,
+        Ok(None) => return (StatusCode::NOT_FOUND, "no such application".to_string()),
+        Err(error) => {
+            tracing::warn!(%namespace, %name, %error, "couldn't read the application");
+            return (StatusCode::SERVICE_UNAVAILABLE, "try again later".to_string());
+        }
+    };
+    let Some(source) = app.github().cloned() else {
+        return (
+            StatusCode::NOT_FOUND,
+            "this application has no GitHub source".to_string(),
+        );
+    };
+
+    let secret = forge::read_secret_key(&ctx.client, &namespace, &webhook_secret_name(&name), WEBHOOK_TOKEN_KEY)
+        .await
+        .unwrap_or_default();
+    if !github_signature_matches(&header("X-Hub-Signature-256"), &secret, &body) {
+        return (StatusCode::UNAUTHORIZED, "wrong signature".to_string());
+    }
+
+    match worth_a_look(&header("X-GitHub-Event"), &body) {
+        Ok(true) => {}
+        // A ping, when the hook is made, among them
+        Ok(false) => return (StatusCode::OK, "ignored".to_string()),
+        Err(error) => return (StatusCode::BAD_REQUEST, error),
+    }
+
+    // Answered before looking. GitHub waits ten seconds for an answer,
+    // and the registry may take longer than that to say what it has;
+    // a look cut short would be a release missed until the poll.
+    tokio::spawn(async move {
+        let known = app
+            .status
+            .as_ref()
+            .and_then(|status| status.release.as_ref())
+            .map(|release| release.commit.clone());
+        match forge::github_newest(&ctx, &app, &source, known.as_deref(), PIPELINES_LOOKED_AT).await {
+            Ok(forge::Newest {
+                release: Some(release), ..
+            }) => {
+                let patch = json!({ "status": { "release": release } });
+                match apps
+                    .patch_status(&name, &PatchParams::default(), &Patch::Merge(patch))
+                    .await
+                {
+                    Ok(_) => tracing::info!(%namespace, %name, image = %release.reference(), "new release"),
+                    Err(error) => tracing::warn!(%namespace, %name, %error, "couldn't record the release"),
+                }
+            }
+            // Nothing newer with an image. The poll reports a commit
+            // that has none in ReleaseChecked.
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%namespace, %name, %error, "couldn't look for a new image on GitHub's word"),
+        }
+    });
+    (StatusCode::ACCEPTED, "looking".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,6 +489,65 @@ mod tests {
         assert!(is_pushed_repository("git.example.org/team-a/shop/web", &pushed));
         assert!(!is_pushed_repository("git.example.org/team-a/shop", &pushed));
         assert!(!is_pushed_repository("git.example.org/team-b/shop/web", &pushed));
+    }
+
+    #[test]
+    fn github_s_signature_is_the_body_signed_with_the_application_s_secret() {
+        // GitHub's own example, from its documentation on validating
+        // deliveries
+        let (secret, body) = ("It's a Secret to Everybody", b"Hello, World!");
+        let signature = "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17";
+        assert!(github_signature_matches(signature, secret, body));
+        assert!(!github_signature_matches(signature, "another", body));
+        assert!(!github_signature_matches(signature, secret, b"Hello, World?"));
+        // Without the prefix it isn't GitHub's header
+        assert!(!github_signature_matches(&signature["sha256=".len()..], secret, body));
+        // No secret yet is never a match, whatever is sent
+        assert!(!github_signature_matches(
+            &format!("sha256={}", sign(b"", body)),
+            "",
+            body
+        ));
+    }
+
+    #[test]
+    fn github_says_to_look_when_a_package_is_published_or_a_workflow_finishes_well() {
+        let event = |value: serde_json::Value| serde_json::to_vec(&value).unwrap();
+        let published = event(json!({
+            "action": "published",
+            "registry_package": {
+                "name": "shop", "package_type": "CONTAINER",
+                "package_version": {"container_metadata": {"tag": {"name": "0123"}}}
+            }
+        }));
+        assert_eq!(worth_a_look("registry_package", &published), Ok(true));
+        assert_eq!(worth_a_look("package", &published), Ok(true));
+        assert_eq!(
+            worth_a_look("registry_package", &event(json!({"action": "updated"}))),
+            Ok(true)
+        );
+
+        let run = |action: &str, conclusion: Option<&str>| {
+            event(json!({"action": action, "workflow_run": {"conclusion": conclusion, "head_branch": "main"}}))
+        };
+        assert_eq!(
+            worth_a_look("workflow_run", &run("completed", Some("success"))),
+            Ok(true)
+        );
+        assert_eq!(
+            worth_a_look("workflow_run", &run("completed", Some("failure"))),
+            Ok(false)
+        );
+        assert_eq!(worth_a_look("workflow_run", &run("requested", None)), Ok(false));
+        assert_eq!(worth_a_look("workflow_run", &run("in_progress", None)), Ok(false));
+
+        // The ping a new hook gets, and anything not asked for
+        assert_eq!(
+            worth_a_look("ping", &event(json!({"zen": "Keep it logically awesome."}))),
+            Ok(false)
+        );
+        assert_eq!(worth_a_look("push", b"not even json"), Ok(false));
+        assert!(worth_a_look("registry_package", b"not json").is_err());
     }
 
     #[test]

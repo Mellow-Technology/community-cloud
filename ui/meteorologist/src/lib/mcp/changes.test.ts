@@ -153,6 +153,53 @@ describe("Forgejo", () => {
   });
 });
 
+describe("GitHub", () => {
+  const fresh = () => ({ ...emptyForm("team"), name: "shop", imageSource: "other" as const });
+
+  test("is a repository through the namespace's connection, on github.com unless told", () => {
+    const { form, problems } = applyChanges(fresh(), {
+      image: { repository: "ghcr.io/acme/shop", tag: "latest" },
+      github: { repository: "acme/shop", connection: "github" },
+    });
+    expect(problems).toEqual([]);
+    expect(fromForm(form).spec.source).toEqual({
+      github: { repository: "acme/shop", ref: "main", tokenSecret: { name: "github", key: "token" } },
+    });
+  });
+
+  test("takes a GitHub Enterprise's address, a branch and tags to follow", () => {
+    const { form, problems } = applyChanges(fresh(), {
+      image: { repository: "containers.git.example.test/acme/shop", tag: "latest" },
+      github: { repository: "acme/shop", connection: "work", url: "https://git.example.test/", tags: "v*" },
+    });
+    expect(problems).toEqual([]);
+    expect(fromForm(form).spec.source?.github).toEqual({
+      url: "https://git.example.test",
+      repository: "acme/shop",
+      ref: "main",
+      tags: "v*",
+      tokenSecret: { name: "work", key: "token" },
+    });
+    // An empty pattern goes back to the branch
+    const back = applyChanges(form, { github: { repository: "acme/shop", connection: "work", tags: "" } });
+    expect(fromForm(back.form).spec.source?.github?.tags).toBeUndefined();
+    expect(fromForm(back.form).spec.source?.github?.url).toBe("https://git.example.test");
+  });
+
+  test("needs a repository as owner/name, and moving from GitLab drops it", () => {
+    const wrong = applyChanges(fresh(), {
+      image: { repository: "ghcr.io/acme/shop", tag: "latest" },
+      github: { repository: "shop", connection: "github" },
+    });
+    expect(wrong.problems.some((problem) => problem.startsWith("github.repository"))).toBe(true);
+
+    const { app, problems } = updated({ github: { repository: "acme/shop", connection: "github" } });
+    expect(problems).toEqual([]);
+    expect(app.spec.source?.gitlab).toBeUndefined();
+    expect(app.spec.source?.github?.repository).toBe("acme/shop");
+  });
+});
+
 describe("Forgejo tags", () => {
   test("following tags, and back to the branch", () => {
     const fresh = { ...emptyForm("team"), name: "shop", imageSource: "other" as const };

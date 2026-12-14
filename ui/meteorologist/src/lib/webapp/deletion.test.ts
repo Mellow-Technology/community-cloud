@@ -52,6 +52,13 @@ describe("what deleting an application does", () => {
     );
     expect(summary.removed.join(" ")).toContain("team/shop");
   });
+
+  test("names the GitHub repository whose webhook is removed", () => {
+    const summary = deletionSummary(
+      app({ source: { github: { repository: "acme/storefront", tokenSecret: { name: "github", key: "token" } } } }),
+    );
+    expect(summary.removed.join(" ")).toContain("The webhook on acme/storefront");
+  });
 });
 
 test("keeps the volumes, and says how to get them back", () => {
