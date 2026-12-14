@@ -16,6 +16,7 @@ pub mod capabilities;
 pub mod conditions;
 pub mod crd;
 pub mod dns;
+pub mod domains;
 pub mod error;
 pub mod forge;
 pub mod isolation;

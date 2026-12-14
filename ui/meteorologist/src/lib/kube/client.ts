@@ -28,6 +28,7 @@ import type { Agent, AgentToken } from "../agents/tokens";
 import type { ClusterUsage } from "../cluster";
 import type { MapNode } from "../map/sites";
 import type { DnsProvider } from "../dns/types";
+import type { Domain } from "../domains/types";
 import type { ServiceOffering } from "../offerings/types";
 import type { Bucket, NewS3Credentials, S3CredentialsSummary, S3Identity } from "../storage/types";
 import type { WebApplication } from "../webapp/types";
@@ -397,6 +398,33 @@ export interface KubeClient {
    * @returns
    */
   replaceServiceOffering(offering: ServiceOffering): Promise<ServiceOffering>;
+
+  /**
+   * The Domains a namespace says are its own, proved or not. Empty
+   * when Cirrus's CRD for them isn't installed.
+   *
+   * @param namespace
+   * @returns
+   */
+  listDomains(namespace: string): Promise<Domain[]>;
+
+  /**
+   * Makes a Domain. Cirrus then says what record proves it.
+   *
+   * @param domain
+   * @returns
+   */
+  createDomain(domain: Domain): Promise<Domain>;
+
+  /**
+   * Removes a Domain, and with it the namespace's hold on the domain.
+   * Does nothing if it's already gone.
+   *
+   * @param namespace
+   * @param name
+   * @returns
+   */
+  deleteDomain(namespace: string, name: string): Promise<void>;
 
   /**
    * SeaweedFS's Buckets, in one namespace or in all of them. Empty when

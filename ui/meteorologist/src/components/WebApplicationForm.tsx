@@ -75,6 +75,8 @@ import type { Gpus } from "@/lib/mcp/capabilities";
 import { allHeld, gpuSharing, gpuSupply, volumeKeepsFromGpu } from "@/lib/webapp/gpu";
 import { projectsFor } from "@/lib/gitlab/projects";
 import { postgresDatabase } from "@/lib/postgres";
+import { hostnameWarning } from "@/lib/domains/domains";
+import type { DomainsReport } from "@/lib/domains/types";
 import { capabilityWarnings, postgresNote, type CapabilityWarning } from "@/lib/webapp/warnings";
 import styles from "./WebApplicationForm.module.scss";
 import { useAnnounce } from "@/components/StatusBar";
@@ -106,6 +108,9 @@ export interface NamespaceChoice {
   gpus?: Gpus[];
   // Each disk type's nodes, where a volume of it can be
   diskNodes?: Partial<Record<string, string[]>>;
+  // The domains it holds, and whether hostnames have to be under one;
+  // missing when Cirrus hasn't said
+  domains?: DomainsReport;
 }
 
 export interface WebApplicationFormProps {
@@ -665,6 +670,14 @@ export function WebApplicationForm({
                   })}
               </ul>
             )}
+          {form.hostnames
+            .map((hostname) => hostnameWarning(namespace?.domains, hostname))
+            .filter((warning) => warning !== undefined)
+            .map((warning) => (
+              <Alert key={warning} tone="warning">
+                {warning}
+              </Alert>
+            ))}
           {warningFor("hostnames")}
         </div>
       ),

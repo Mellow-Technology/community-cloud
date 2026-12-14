@@ -560,6 +560,13 @@ rolls out each image a successful pipeline publishes, running the
 application's migrations first. See
 [operators/cirrus](../operators/cirrus/README.md).
 
+`values.hostnameOwnership` says whether an application's hostnames have
+to be under a domain its namespace holds: `report` (the default) serves
+one that isn't and says so, `enforce` refuses it, and `off` checks
+nothing. A cluster shared with other people's applications wants
+`enforce`, once each namespace has been given or has proved its
+domains. See "Whose hostname it is" in Cirrus's README.
+
 `meteorologist` installs Meteorologist, Community Cloud's web
 interface, into `community-cloud` on `values.domain.meteorologist`. It
 makes namespaces and WebApplications, and like Headlamp it signs people

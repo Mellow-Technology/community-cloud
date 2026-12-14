@@ -39,6 +39,16 @@ import {
   readShape,
 } from "./storage.ts";
 
+// What "values.hostnameOwnership" may be, and so what Cirrus is told
+// (CIRRUS_HOSTNAME_OWNERSHIP; operators/cirrus/src/domains). "report"
+// by default: a hostname outside its namespace's domains is still
+// served, and said to be, so a cluster whose applications had
+// hostnames before domains were held isn't taken off the air by an
+// upgrade. "enforce" is for once those are sorted out, and is what a
+// cluster shared with other people's applications wants.
+export const HOSTNAME_OWNERSHIP = ["report", "enforce", "off"];
+export const DEFAULT_HOSTNAME_OWNERSHIP = "report";
+
 // Tags that @ctrl/golang-template handles on its own.
 // A tag opening with any of these is left untouched.
 const CONTROL_TAG = /^(?:if|else|end|with|range|join|index|re_replace)\b|^\.$/;
@@ -482,6 +492,12 @@ export function buildTemplateValues(config: CloudConfig, context?: any) {
   // in through Headlamp. See ClusterSignIn.ts.
   if (values.clusterAdminGroup === undefined) {
     values.clusterAdminGroup = DEFAULT_CLUSTER_ADMIN_GROUP;
+  }
+
+  // Whether Cirrus holds an application's hostnames to the domains
+  // its namespace holds. See HOSTNAME_OWNERSHIP.
+  if (values.hostnameOwnership === undefined) {
+    values.hostnameOwnership = DEFAULT_HOSTNAME_OWNERSHIP;
   }
 
   // The Headlamp plugins the installer carries, for the headlamp

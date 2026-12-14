@@ -20,6 +20,18 @@ adminEmail: "admin@example.com"
 # to the cluster. Defaults to "k8s-admins".
 clusterAdminGroup: "k8s-admins"
 
+# Whether an application's hostnames have to be under a domain its
+# namespace holds: one it proved with a TXT record, was given by the
+# namespace's "network.community-cloud.technology/domains" annotation,
+# or publishes through a DnsProvider.
+#   "report"  serves a hostname outside them and says so. The default.
+#   "enforce" doesn't serve it. For a cluster other people's
+#             applications share; switch to it once "report" shows
+#             nothing left to sort out.
+#   "off"     checks nothing.
+# A hostname something else already serves is refused either way.
+hostnameOwnership: "report"
+
 # -------------------------------------------------------------------
 # Domains
 # -------------------------------------------------------------------

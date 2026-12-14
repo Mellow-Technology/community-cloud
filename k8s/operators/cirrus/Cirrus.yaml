@@ -53,6 +53,12 @@ spec:
             - name: CIRRUS_S3_PUBLIC_ENDPOINT
               value: "https://{{ .Values.domain.storage }}"
 {{ end }}
+            # Whether an application's hostnames have to be under a domain
+            # its namespace holds: "report" serves one that isn't and says
+            # so, "enforce" refuses it, "off" checks nothing
+            # (operators/cirrus/src/domains)
+            - name: CIRRUS_HOSTNAME_OWNERSHIP
+              value: "{{ .Values.hostnameOwnership }}"
             - name: RUST_LOG
               value: info
           readinessProbe:

@@ -24,6 +24,7 @@ import { GitLabBuilds } from "@/components/GitLabBuilds";
 import { GitLabConnections } from "@/components/GitLabConnections";
 import { GitLabRunner } from "@/components/GitLabRunner";
 import { NamespaceDns } from "@/components/NamespaceDns";
+import { NamespaceDomains } from "@/components/NamespaceDomains";
 import { NamespaceHeader } from "@/components/NamespaceHeader";
 import { SharedEnvironment, type SharedValue } from "@/components/SharedEnvironment";
 import { NamespaceSettingsForm } from "@/components/NamespaceSettingsForm";
@@ -37,6 +38,8 @@ import {
   BUILTIN_CONNECTION as FORGEJO_BUILTIN_CONNECTION,
   connectionsIn as forgejoConnectionsIn,
 } from "@/lib/forgejo/connections";
+import { annotatedDomains } from "@/lib/domains/domains";
+import { DOMAINS_ANNOTATION } from "@/lib/domains/types";
 import { readCapabilities } from "@/lib/mcp/capabilities";
 import { findBuiltinForgejo } from "@/lib/forgejo/builtin";
 
@@ -134,6 +137,8 @@ export default async function NamespacePage({
     sharedConfig,
     sharedSecretKeys,
     changingConfig,
+    domains,
+    held,
   ] = await Promise.all([
     settle(() => kube.listResourceQuotas(name)),
     settle(() => kube.getLimitRange(name, SETTINGS_NAME)),
@@ -153,6 +158,10 @@ export default async function NamespacePage({
     settle(() => kube.listSecretKeys(name, SHARED_ENV)),
     // Saving writes a ConfigMap or a Secret, which "edit" may
     namespacesAllowing(kube, { verb: "update", resource: "secrets" }, [name]),
+    settle(() => kube.listDomains(name)),
+    // Cirrus's report on the namespace: the domains it holds, how
+    // setting it up on Forgejo went, and how its GitLab runner is
+    settle(() => readCapabilities(kube, name)),
   ]);
   const appList = apps.ok ? apps.value : [];
   const sharedValues: SharedValue[] = [
@@ -178,8 +187,7 @@ export default async function NamespacePage({
   const gitLabRunner = secrets.ok && hasRunner(secrets.value);
   // Cirrus's report, for how setting the namespace up on Forgejo went,
   // and how its GitLab runner is
-  const report =
-    builtinForgejo !== undefined || gitLabRunner ? await settle(() => readCapabilities(kube, name)) : undefined;
+  const report = builtinForgejo !== undefined || gitLabRunner ? held : undefined;
   const buildSettings = builds.ok ? buildSettingsFrom(builds.value) : undefined;
   const usedBy: Record<string, string[]> = {};
   for (const app of apps.ok ? apps.value : []) {
@@ -334,7 +342,20 @@ export default async function NamespacePage({
             ),
             dns: (
               <section className={styles.section}>
-                <h2 className={styles.heading}>DNS</h2>
+                <h2 className={styles.heading}>Domains</h2>
+                {domains.ok ? (
+                  <NamespaceDomains
+                    namespace={name}
+                    domains={domains.value}
+                    report={held.ok ? held.value?.domains : undefined}
+                    granted={annotatedDomains(namespace.metadata.annotations?.[DOMAINS_ANNOTATION])}
+                    canGrant={canLabel}
+                    canChange={deploying.size > 0}
+                  />
+                ) : (
+                  <ErrorNotice error={domains.error} title="Couldn't list this namespace's domains" />
+                )}
+                <h2 className={styles.heading}>DNS records</h2>
                 {dns.ok ? (
                   <NamespaceDns namespace={name} providers={dns.value} />
                 ) : isForbidden(dns.error) ? (

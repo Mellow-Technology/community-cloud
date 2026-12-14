@@ -141,6 +141,7 @@ export async function namespaceChoices(
         sharedEnv: shared[index],
         gpus: capabilities[index]?.ok ? capabilities[index].value?.gpus : undefined,
         diskNodes: capabilities[index]?.ok ? diskNodesFrom(capabilities[index].value?.storage) : undefined,
+        domains: capabilities[index]?.ok ? capabilities[index].value?.domains : undefined,
       };
     })
     .toSorted((a, b) => a.name.localeCompare(b.name));

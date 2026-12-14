@@ -34,6 +34,7 @@ import { AFFINITIES, getPlacement } from "../util/placement.ts";
 import { findHomeProblems, findObjectStorageWarnings, getObjectStorageShape } from "../util/objectStorage.ts";
 import { checkMailConfig, getMailSecurity, getNamespaceMail } from "../util/mail.ts";
 import { checkDnsConfig } from "../util/dns.ts";
+import { DEFAULT_HOSTNAME_OWNERSHIP, HOSTNAME_OWNERSHIP } from "../util/template.ts";
 import { checkProjectSendConfig } from "../util/projectsend.ts";
 import { checkSchema } from "../util/configSchema.ts";
 import { API_KEY_ENV, hasApiKey, usesNebula } from "../cli/commands/NebulaNetwork.ts";
@@ -382,6 +383,13 @@ export function checkConfiguration(config: CloudConfig): Problem[] {
     if (typeof adminGroup !== "string" || !adminGroup.startsWith(CLUSTER_GROUP_PREFIX)) {
       say(`"values.clusterAdminGroup" is ${JSON.stringify(adminGroup)}, and only members of a group starting "${CLUSTER_GROUP_PREFIX}" may sign in to the cluster, so its members never could.`);
     }
+  }
+
+  // Cirrus takes anything it doesn't know as "report", so a typo for
+  // "enforce" would quietly leave hostnames unchecked
+  const ownership = raw.values?.hostnameOwnership ?? DEFAULT_HOSTNAME_OWNERSHIP;
+  if (!HOSTNAME_OWNERSHIP.includes(ownership)) {
+    say(`"values.hostnameOwnership" is ${JSON.stringify(ownership)}, where it can be ${HOSTNAME_OWNERSHIP.map((each) => `"${each}"`).join(", ")}.`);
   }
 
   return problems;

@@ -18,8 +18,9 @@ import { parseAllDocuments } from "yaml";
 import { buildPackageCommands } from "../cli/commands/Helm.ts";
 import { getPackage, resolveInstallOrder } from "../cli/commands/packages.ts";
 import { DNS_NAMESPACE } from "../util/dns.ts";
+import { checkConfiguration } from "../runners/preflight.ts";
 import { renderInstallerFile } from "../util/template.ts";
-import { loadFixtureConfig, withoutConsole } from "./helpers.ts";
+import { configFrom, loadFixtureConfig, withoutConsole } from "./helpers.ts";
 
 const CIRRUS = getPackage("cirrus")!;
 
@@ -153,6 +154,62 @@ describe("installing Cirrus", () => {
   });
 });
 
+describe("Domain", () => {
+  it("is namespaced, with a status only its subresource can write", async () => {
+    const crds = await render(
+      ...CIRRUS.manifests!.before!.filter((path) =>
+        path.endsWith("Cirrus.crd.yaml"),
+      ),
+    );
+    const crd = crds.find((each) => each.spec.names.kind === "Domain");
+
+    assert.equal(crd.spec.group, "community-cloud.technology");
+    assert.equal(crd.spec.scope, "Namespaced");
+    // Without the subresource, anyone who can write a Domain could
+    // write "verified" along with it
+    assert.deepEqual(crd.spec.versions[0].subresources, { status: {} });
+  });
+});
+
+describe("whether hostnames have to be under a namespace's domains", () => {
+  const ownership = async (values: Record<string, unknown> = {}) => {
+    const base = await loadFixtureConfig();
+    const config = await loadFixtureConfig({
+      values: { ...base.getConfig().values, ...values },
+    });
+    const deployment = parseAllDocuments(
+      renderInstallerFile(config, "embed://operators/cirrus/Cirrus.yaml", {
+        templateNamespace: "community-cloud",
+      }),
+    )
+      .map((document) => document.toJS() as any)
+      .find((each) => each?.kind === "Deployment");
+    return deployment.spec.template.spec.containers[0].env.find(
+      (each: any) => each.name === "CIRRUS_HOSTNAME_OWNERSHIP",
+    ).value;
+  };
+
+  it("is reported unless the configuration says to enforce it", async () => {
+    assert.equal(await ownership(), "report");
+    assert.equal(await ownership({ hostnameOwnership: "enforce" }), "enforce");
+  });
+
+  it("has to be a value Cirrus knows, since it takes anything else as report", async () => {
+    const base = await loadFixtureConfig();
+    const raw = {
+      ...base.getConfig(),
+      values: { ...base.getConfig().values, hostnameOwnership: "enforced" },
+    };
+    const problems = checkConfiguration(configFrom(raw)).map(
+      (problem) => problem.what,
+    );
+    assert.ok(
+      problems.some((problem) => problem.includes("hostnameOwnership")),
+      problems.join("\n"),
+    );
+  });
+});
+
 describe("ServiceOffering", () => {
   it("is namespaced, since an offering belongs to the namespace its Service is in", async () => {
     const crds = await render(
@@ -189,8 +246,36 @@ describe("the ExternalDNS instances Cirrus runs", () => {
     );
     assert.deepEqual(
       role.rules.flatMap((rule: any) => rule.resources),
-      ["webapplications", "serviceofferings", "configmaps"],
+      ["webapplications", "serviceofferings", "domains", "configmaps"],
     );
+  });
+
+  it("lets a team say a domain is theirs, and only Cirrus say that it is", async () => {
+    const roles = await rbac();
+    // A Domain's status is where "verified" lives, and that's what
+    // gives a namespace a domain. No role a team is bound to may
+    // write it, or a team could give itself anyone's.
+    for (const role of roles.filter((each) =>
+      Object.keys(each.metadata.labels ?? {}).some((label) =>
+        label.startsWith("rbac.authorization.k8s.io/aggregate-to-"),
+      ),
+    )) {
+      for (const rule of role.rules) {
+        assert.ok(
+          !rule.resources.some((resource: string) => resource.endsWith("/status")),
+          `${role.metadata.name} may write ${rule.resources}`,
+        );
+      }
+    }
+
+    const cirrus = roles.find(
+      (each) => each.kind === "ClusterRole" && each.metadata.name === "cirrus",
+    );
+    const over = (resource: string) =>
+      cirrus.rules.find((rule: any) => rule.resources.includes(resource))?.verbs;
+    assert.deepEqual(over("domains/status"), ["get", "patch", "update"]);
+    // And Cirrus never makes or changes one itself
+    assert.deepEqual(over("domains"), ["get", "list", "watch"]);
   });
 
   it("lets the roles read Cirrus's capabilities report, and no other ConfigMap", async () => {

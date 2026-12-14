@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { appHealth, countHealth } from "./health";
+import { appHealth, countHealth, unheldHostnames } from "./health";
 import type { WebApplication } from "./types";
 import type { Condition } from "../kube/types";
 
@@ -61,6 +61,31 @@ describe("application health", () => {
       ]),
     );
     expect(health).toEqual({ state: "healthy", tone: "success", label: "Healthy" });
+  });
+
+  test("is degraded when a hostname is refused, with Cirrus's reason", () => {
+    const refused = appHealth(
+      app([
+        ["Provisioned", true, "Provisioned"],
+        ["RolledOut", true, "RolledOut"],
+        ["Healthy", true, "Healthy"],
+        ["HostnamesAccepted", false, "Refused", "bank.example isn't under a domain this namespace holds"],
+        ["Ready", false, "NotReady"],
+      ]),
+    );
+    expect(refused.state).toBe("degraded");
+    expect(refused.message).toContain("bank.example");
+  });
+
+  test("stays healthy on a hostname that's served but not held, and says so beside it", () => {
+    const served = app([
+      ["HostnamesAccepted", true, "NotHeld", "shop.example isn't under a domain this namespace holds. It's served…"],
+      ["Ready", true, "Ready"],
+    ]);
+    expect(appHealth(served).state).toBe("healthy");
+    expect(unheldHostnames(served)).toContain("shop.example");
+    expect(unheldHostnames(app([["HostnamesAccepted", true, "Accepted"]]))).toBeUndefined();
+    expect(unheldHostnames(app([["HostnamesAccepted", false, "Refused", "…"]]))).toBeUndefined();
   });
 
   test("is failing when no pod is serving, even if Cirrus finished rolling out", () => {

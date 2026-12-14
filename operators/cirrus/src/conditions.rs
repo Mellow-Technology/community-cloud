@@ -24,6 +24,12 @@ pub const LABELS_READ: &str = "LabelsRead";
 /// while one is being moved (reconcile/moves.rs), or a move failed.
 /// Only set once a volume asks for a node.
 pub const VOLUMES_PLACED: &str = "VolumesPlaced";
+/// Whether every hostname it asks for is one it's given
+/// (domains/ownership.rs). False when one is refused, and then it
+/// isn't Ready either: it's running, but not where it was asked to be.
+/// True with a reason other than "Accepted" when one is served but not
+/// held, which a cluster enforcing that would refuse.
+pub const HOSTNAMES: &str = "HostnamesAccepted";
 /// A ServiceOffering's: whether its CiliumNetworkPolicy is in force,
 /// so `shareWith` is kept by the network and not only by who's given
 /// the address (offerings/policy.rs). Not part of Ready: an offering

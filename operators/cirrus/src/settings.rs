@@ -78,6 +78,49 @@ pub struct Settings {
     /// build can reach (forge/builder.rs). On unless
     /// CIRRUS_BUILDER_POLICIES is "false".
     pub builder_policies: bool,
+    /// Whether an application's hostnames have to be under a domain
+    /// its namespace holds (domains/): CIRRUS_HOSTNAME_OWNERSHIP.
+    pub hostname_ownership: HostnameOwnership,
+    /// The resolvers asked for the TXT record that proves a domain
+    /// (domains/lookup.rs), by address, with a port when it isn't 53:
+    /// CIRRUS_DNS_RESOLVERS, with commas between. The pod's own when
+    /// there are none.
+    pub dns_resolvers: Vec<std::net::SocketAddr>,
+}
+
+/// What's asked of an application's hostnames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostnameOwnership {
+    /// Nothing: any namespace serves any name, as before: "false"
+    Off,
+    /// A name something else already serves is refused, and one the
+    /// namespace doesn't hold is served and said to be. The default,
+    /// so a cluster whose applications were given hostnames before
+    /// domains were held keeps serving them while they're sorted out.
+    Report,
+    /// A name the namespace doesn't hold isn't served: "enforce". For
+    /// a cluster other people's applications share.
+    Enforce,
+}
+
+impl HostnameOwnership {
+    /// As the environment says it: "false" or "off" for nothing,
+    /// "enforce" or "true" to refuse, and anything else to report.
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "false" | "off" => Self::Off,
+            "enforce" | "true" => Self::Enforce,
+            _ => Self::Report,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Report => "report",
+            Self::Enforce => "enforce",
+        }
+    }
 }
 
 /// Which namespaces are closed to the others.
@@ -144,8 +187,25 @@ impl Default for Settings {
                 .map(str::to_string)
                 .collect(),
             builder_policies: true,
+            hostname_ownership: HostnameOwnership::Report,
+            dns_resolvers: Vec::new(),
         }
     }
+}
+
+// DNS's own port, for a resolver named by address alone
+const DNS_PORT: u16 = 53;
+
+/// A resolver's address as the environment gives it: "9.9.9.9", or
+/// "10.0.0.2:5353" for one on another port. None for anything else, so
+/// a typo leaves the list short and never points lookups somewhere
+/// unintended.
+pub fn resolver_address(value: &str) -> Option<std::net::SocketAddr> {
+    let value = value.trim();
+    value
+        .parse::<std::net::SocketAddr>()
+        .ok()
+        .or_else(|| value.parse::<std::net::IpAddr>().ok().map(|ip| (ip, DNS_PORT).into()))
 }
 
 impl NamespacePolicies {
@@ -229,6 +289,12 @@ impl Settings {
                 .unwrap_or(defaults.namespace_policies),
             trusted_namespaces: list("CIRRUS_TRUSTED_NAMESPACES", trusted),
             builder_policies: switch("CIRRUS_BUILDER_POLICIES", defaults.builder_policies),
+            hostname_ownership: env::var("CIRRUS_HOSTNAME_OWNERSHIP")
+                .map(|v| HostnameOwnership::parse(&v))
+                .unwrap_or(defaults.hostname_ownership),
+            dns_resolvers: env::var("CIRRUS_DNS_RESOLVERS")
+                .map(|v| v.split(',').filter_map(resolver_address).collect())
+                .unwrap_or(defaults.dns_resolvers),
             prometheus_namespace,
         }
     }
@@ -280,5 +346,37 @@ impl Settings {
             self.webhook_base_url.as_ref()
         };
         base.map(|base| format!("{base}/hooks/forgejo/{namespace}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_resolver_is_an_address_with_or_without_a_port() {
+        assert_eq!(resolver_address(" 9.9.9.9 "), Some("9.9.9.9:53".parse().unwrap()));
+        assert_eq!(
+            resolver_address("10.0.0.2:5353"),
+            Some("10.0.0.2:5353".parse().unwrap())
+        );
+        assert_eq!(
+            resolver_address("2620:fe::fe"),
+            Some("[2620:fe::fe]:53".parse().unwrap())
+        );
+        assert_eq!(resolver_address("dns.example"), None);
+        assert_eq!(resolver_address(""), None);
+    }
+
+    #[test]
+    fn hostname_ownership_reports_unless_told() {
+        assert_eq!(HostnameOwnership::parse("enforce"), HostnameOwnership::Enforce);
+        assert_eq!(HostnameOwnership::parse(" TRUE "), HostnameOwnership::Enforce);
+        assert_eq!(HostnameOwnership::parse("false"), HostnameOwnership::Off);
+        assert_eq!(HostnameOwnership::parse("off"), HostnameOwnership::Off);
+        assert_eq!(HostnameOwnership::parse("report"), HostnameOwnership::Report);
+        // Anything unknown is the careful middle, never off
+        assert_eq!(HostnameOwnership::parse("enforced"), HostnameOwnership::Report);
+        assert_eq!(Settings::default().hostname_ownership, HostnameOwnership::Report);
     }
 }

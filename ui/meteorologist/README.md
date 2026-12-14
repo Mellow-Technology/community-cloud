@@ -99,7 +99,22 @@ know about:
     serves for a project's `.gitlab-ci.yml` to include, so a project
     needs nothing more than a Dockerfile or a bake file. See
     [GitLab CI builds](#gitlab-ci-builds).
-  - **DNS**: the `DnsProvider`s (Cirrus's cluster-scoped resource)
+  - **Domains** (the DNS tab): the domains the namespace holds, which
+    its applications' hostnames have to be under, and the ones it's
+    still proving. Adding one makes a Cirrus `Domain`; the tab then
+    shows the TXT record to publish, with its name and value to copy,
+    and Cirrus marks the domain verified once it finds it. A domain
+    whose record has gone says how long it stays the namespace's.
+    What's listed as held is Cirrus's own report (`domains` in the
+    namespace's capabilities), so it includes domains held through a
+    DNS provider and names the parts of each another namespace holds.
+    Cluster admins can also give a namespace a domain with no proof,
+    which sets `network.community-cloud.technology/domains` on the
+    Namespace. The application form warns about a hostname outside the
+    namespace's domains, and an application says when one of its
+    hostnames was refused. `src/lib/domains/`; see "Whose hostname it
+    is" in `operators/cirrus/README.md`.
+  - **DNS records** (also the DNS tab): the `DnsProvider`s (Cirrus's cluster-scoped resource)
     publishing the namespace's hostnames. From here a namespace can
     join an existing provider, stop, or get a new one with its own
     account's credentials. Those go in a Secret in `external-dns`,
