@@ -1,0 +1,298 @@
+# How Authentik looks: Community Cloud's name on it, and a stylesheet
+# that gives its sign in pages and its dashboard of applications GUI
+# Mellow's colours, type and shapes, which are Meteorologist's.
+#
+# Applied by the authentik package, the way an application's blueprint
+# is (installer/src/cli/commands/Authentik.ts), though there's no
+# client here. It names only the fields it means to set, so a logo or a
+# background somebody chose in Authentik's own settings is left alone
+# unless the configuration names one.
+#
+# The stylesheet is checked against Authentik 2026.5. Authentik's
+# markup isn't a promise, so it's worth a look after an upgrade: it
+# leans on PatternFly's variables first, which are the steadier part,
+# and on class and part names only where a variable won't do.
+version: 1
+metadata:
+  name: Community Cloud - Branding
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+entries:
+  # The brand Authentik makes for itself, which every hostname without
+  # one of its own gets
+  - model: authentik_brands.brand
+    identifiers:
+      domain: authentik-default
+    attrs:
+      branding_title: {{ .Values.branding.title | default "Community Cloud" | quote }}
+{{ if .Values.branding.logo }}
+      branding_logo: {{ .Values.branding.logo | quote }}
+{{ end }}
+{{ if .Values.branding.favicon }}
+      branding_favicon: {{ .Values.branding.favicon | quote }}
+{{ end }}
+{{ if .Values.branding.background }}
+      branding_default_flow_background: {{ .Values.branding.background | quote }}
+{{ end }}
+      branding_custom_css: |
+        /* The typefaces Meteorologist and the website are set in, from
+           Authentik's own server (Authentik.config.yaml), so everyone
+           sees the same page whatever their machine has and nothing is
+           fetched from anywhere else. The two sans are variable: one
+           file, every weight. Faces declared in the page's copy of
+           this sheet reach every shadow root. */
+        @font-face {
+          font-family: "Space Grotesk";
+          font-style: normal;
+          font-weight: 300 700;
+          font-display: swap;
+          src: url("/static/dist/assets/fonts/community-cloud/space-grotesk.woff2") format("woff2");
+        }
+        @font-face {
+          font-family: "IBM Plex Sans";
+          font-style: normal;
+          font-weight: 100 700;
+          font-display: swap;
+          src: url("/static/dist/assets/fonts/community-cloud/ibm-plex-sans.woff2") format("woff2");
+        }
+        @font-face {
+          font-family: "IBM Plex Mono";
+          font-style: normal;
+          font-weight: 400;
+          font-display: swap;
+          src: url("/static/dist/assets/fonts/community-cloud/ibm-plex-mono.woff2") format("woff2");
+        }
+
+        /* Community Cloud's look for Authentik: GUI Mellow's colours, type and
+           shapes, which Meteorologist and the Prime palette of the website
+           share. Authentik puts this sheet in the page and in every
+           component's shadow root, so a selector here matches inside them. */
+
+        /* The tokens, on the page: they inherit into every shadow root, and
+           Authentik defines none by these names */
+        html {
+          --cc-bg: #f8f9fb;
+          --cc-surface: #ffffff;
+          --cc-surface-hover: #f1f3f6;
+          --cc-sunken: rgba(10, 13, 16, 0.04);
+          --cc-overlay: rgba(248, 249, 251, 0.84);
+          --cc-heading: oklch(0.2 0.015 240);
+          --cc-text: oklch(0.3 0.014 240);
+          --cc-muted: oklch(0.42 0.014 240);
+          --cc-faint: oklch(0.56 0.012 240);
+          --cc-primary: #0568e2;
+          --cc-primary-hover: #0457bd;
+          --cc-link: #0560cf;
+          --cc-link-hover: #04479a;
+          --cc-danger: #d4163a;
+          --cc-border: rgba(10, 13, 16, 0.11);
+          --cc-border-strong: rgba(10, 13, 16, 0.2);
+          --cc-border-hover: rgba(10, 13, 16, 0.3);
+          --cc-shadow: 0 12px 32px rgba(10, 13, 16, 0.12);
+          --cc-pattern: rgba(10, 13, 16, 0.07);
+          --cc-font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+          --cc-font-body: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+          --cc-font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+          --cc-radius-sm: 6px;
+          --cc-radius-md: 10px;
+          --cc-radius-lg: 14px;
+        }
+
+        html[data-theme="dark"] {
+          --cc-bg: #0a0d10;
+          --cc-surface: #12161b;
+          --cc-surface-hover: #181d23;
+          --cc-sunken: rgba(255, 255, 255, 0.055);
+          --cc-overlay: rgba(10, 13, 16, 0.82);
+          --cc-heading: oklch(0.97 0.006 240);
+          --cc-text: oklch(0.9 0.008 240);
+          --cc-muted: oklch(0.75 0.012 240);
+          --cc-faint: oklch(0.58 0.012 240);
+          --cc-primary: #0568e2;
+          --cc-primary-hover: #2b82ea;
+          --cc-link: #3d92ee;
+          --cc-link-hover: #6db0f7;
+          --cc-danger: #ff3552;
+          --cc-border: rgba(255, 255, 255, 0.09);
+          --cc-border-strong: rgba(255, 255, 255, 0.16);
+          --cc-border-hover: rgba(255, 255, 255, 0.24);
+          --cc-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+          --cc-pattern: rgba(255, 255, 255, 0.05);
+        }
+
+        /* PatternFly's and Authentik's own variables, pointed at the tokens.
+           Named for both themes, since Authentik sets its dark values on each
+           component and the more specific selector would otherwise win */
+        :root,
+        :host,
+        html[data-theme="dark"],
+        :host([theme="dark"]) {
+          --pf-global--primary-color--100: var(--cc-primary);
+          --pf-global--primary-color--200: var(--cc-primary-hover);
+          --pf-global--primary-color--300: var(--cc-link);
+          --pf-global--active-color--100: var(--cc-primary);
+          --pf-global--link--Color: var(--cc-link);
+          --pf-global--link--Color--hover: var(--cc-link-hover);
+          --pf-global--danger-color--100: var(--cc-danger);
+          --pf-global--BackgroundColor--100: var(--cc-surface);
+          --pf-global--BackgroundColor--200: var(--cc-bg);
+          --pf-global--Color--100: var(--cc-text);
+          --pf-global--Color--200: var(--cc-muted);
+          --pf-global--BorderColor--100: var(--cc-border);
+          --pf-global--BorderColor--200: var(--cc-border-strong);
+          --pf-global--BorderColor--300: var(--cc-border-strong);
+          --pf-global--BorderRadius--sm: var(--cc-radius-sm);
+          --pf-global--BorderRadius--lg: var(--cc-radius-lg);
+          --pf-global--FontFamily--sans-serif: var(--cc-font-body);
+          --pf-global--FontFamily--heading--sans-serif: var(--cc-font-display);
+          --pf-global--FontFamily--redhat-updated--sans-serif: var(--cc-font-body);
+          --pf-global--FontFamily--redhat-updated--heading--sans-serif: var(--cc-font-display);
+          --pf-global--FontFamily--monospace: var(--cc-font-mono);
+          --pf-global--FontFamily--redhat-monospace: var(--cc-font-mono);
+          --ak-font-family-sans-serif: var(--cc-font-body);
+          --ak-font-family-heading: var(--cc-font-display);
+          --ak-font-family-monospace: var(--cc-font-mono);
+          --ak-accent: var(--cc-primary);
+          --ak-dark-background: var(--cc-bg);
+          --ak-dark-background-light: var(--cc-surface);
+          --ak-dark-background-lighter: var(--cc-surface-hover);
+          --ak-dark-foreground: var(--cc-text);
+        }
+
+        /* Headings in the display face, set tight. A title is named with
+           its size class as well, which is how PatternFly sets its
+           weight and would otherwise win */
+        .pf-c-title,
+        .pf-c-title[class*="pf-m-"],
+        .pf-c-page__title,
+        h1,
+        h2 {
+          font-family: var(--cc-font-display);
+          font-weight: 600;
+          letter-spacing: -0.025em;
+          color: var(--cc-heading);
+        }
+
+        /* Buttons: GUI Mellow's, rounded and without PatternFly's inset rule */
+        .pf-c-button {
+          border-radius: var(--cc-radius-sm);
+          font-family: var(--cc-font-body);
+          font-weight: 600;
+          transition:
+            background-color 0.2s cubic-bezier(0.2, 0, 0, 1),
+            border-color 0.2s cubic-bezier(0.2, 0, 0, 1);
+        }
+        .pf-c-button::after {
+          border-radius: var(--cc-radius-sm);
+        }
+        .pf-c-button.pf-m-primary {
+          background-color: var(--cc-primary);
+          color: #ffffff;
+        }
+        .pf-c-button.pf-m-primary:hover {
+          background-color: var(--cc-primary-hover);
+        }
+        .pf-c-button.pf-m-block {
+          padding-block: 0.7rem;
+        }
+
+        /* Fields: a box with an even border, where PatternFly underlines */
+        .pf-c-form-control {
+          border: 1px solid var(--cc-border-strong);
+          border-radius: var(--cc-radius-sm);
+          background-color: var(--cc-surface);
+          color: var(--cc-text);
+          padding: 0.6rem 0.75rem;
+          height: auto;
+        }
+        .pf-c-form-control:hover {
+          border-color: var(--cc-border-hover);
+        }
+        .pf-c-form-control:focus {
+          border-color: var(--cc-link);
+          /* Inside the box, since some fields sit in a parent that clips */
+          outline: 2px solid var(--cc-link);
+          outline-offset: -2px;
+          padding: 0.6rem 0.75rem;
+        }
+        .pf-c-form__label-text {
+          font-weight: 500;
+        }
+
+        /* Signing in: the card */
+        .pf-c-login__main {
+          border: 1px solid var(--cc-border);
+          border-radius: var(--cc-radius-lg);
+          box-shadow: var(--cc-shadow);
+          background-color: var(--cc-surface);
+        }
+        .pf-c-login__main .branding-logo {
+          max-height: 5rem;
+        }
+
+        /* The dashboard. Behind it, Meteorologist's clouds where Authentik
+           has a slanted block: the tile is a mask over the text colour,
+           thinned, and fades out from near the top */
+        [part="background-wrapper"] {
+          background-color: var(--cc-bg);
+        }
+        [part="background-default-slant"] {
+          all: unset;
+          position: absolute;
+          inset: 0;
+          -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 20%, #000 30%, transparent 100%);
+          mask-image: radial-gradient(ellipse 80% 70% at 50% 20%, #000 30%, transparent 100%);
+        }
+        [part="background-default-slant"]::before {
+          content: "";
+          position: absolute;
+          inset: 0;
+          background-color: color-mix(in oklch, var(--cc-text) 15%, transparent);
+          -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='440' height='300'%3E%3Cg fill='none' stroke='black' stroke-width='1.25' stroke-linejoin='round' stroke-linecap='round'%3E%3Cg transform='translate(14 12) scale(1)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(116 34) scale(1.35)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(48 86) scale(0.7)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(150 108) scale(0.9)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(250 20) scale(0.8)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(350 60) scale(1.2)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(300 120) scale(0.65)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(20 170) scale(1.1)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(130 230) scale(0.75)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(190 160) scale(0.6)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(370 220) scale(0.95)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(262 196) scale(1.3)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M15 2C7 2 2 8 2 15C2 22 9 27 12 31H18C21 27 28 22 28 15C28 8 23 2 15 2Z'/%3E%3Cpath vector-effect='non-scaling-stroke' d='M15 2C10 8 10 24 13 31'/%3E%3Cpath vector-effect='non-scaling-stroke' d='M15 2C20 8 20 24 17 31'/%3E%3Cpath vector-effect='non-scaling-stroke' d='M12 31L13 36'/%3E%3Cpath vector-effect='non-scaling-stroke' d='M18 31L17 36'/%3E%3Cpath vector-effect='non-scaling-stroke' d='M12.5 36H17.5V41H12.5Z'/%3E%3C/g%3E%3Cg transform='translate(222 70) scale(1.2)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3Cg transform='translate(240 78.4) scale(1.2)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3Cg transform='translate(258 70) scale(1.2)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3Cg transform='translate(60 130) scale(0.9)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3Cg transform='translate(73.5 136.3) scale(0.9)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3Cg transform='translate(330 170) scale(1)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3Cg transform='translate(345 177) scale(1)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3Cg transform='translate(96 270) scale(0.8)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3Cg transform='translate(108 275.6) scale(0.8)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3Cg transform='translate(120 270) scale(0.8)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
+          mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='440' height='300'%3E%3Cg fill='none' stroke='black' stroke-width='1.25' stroke-linejoin='round' stroke-linecap='round'%3E%3Cg transform='translate(14 12) scale(1)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(116 34) scale(1.35)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(48 86) scale(0.7)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(150 108) scale(0.9)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(250 20) scale(0.8)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(350 60) scale(1.2)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(300 120) scale(0.65)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(20 170) scale(1.1)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(130 230) scale(0.75)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(190 160) scale(0.6)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(370 220) scale(0.95)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M6 24H40A7 7 0 0 0 40 10A10 10 0 0 0 21 6A7 7 0 0 0 9 12A6 6 0 0 0 6 24Z'/%3E%3C/g%3E%3Cg transform='translate(262 196) scale(1.3)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M15 2C7 2 2 8 2 15C2 22 9 27 12 31H18C21 27 28 22 28 15C28 8 23 2 15 2Z'/%3E%3Cpath vector-effect='non-scaling-stroke' d='M15 2C10 8 10 24 13 31'/%3E%3Cpath vector-effect='non-scaling-stroke' d='M15 2C20 8 20 24 17 31'/%3E%3Cpath vector-effect='non-scaling-stroke' d='M12 31L13 36'/%3E%3Cpath vector-effect='non-scaling-stroke' d='M18 31L17 36'/%3E%3Cpath vector-effect='non-scaling-stroke' d='M12.5 36H17.5V41H12.5Z'/%3E%3C/g%3E%3Cg transform='translate(222 70) scale(1.2)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3Cg transform='translate(240 78.4) scale(1.2)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3Cg transform='translate(258 70) scale(1.2)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3Cg transform='translate(60 130) scale(0.9)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3Cg transform='translate(73.5 136.3) scale(0.9)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3Cg transform='translate(330 170) scale(1)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3Cg transform='translate(345 177) scale(1)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3Cg transform='translate(96 270) scale(0.8)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3Cg transform='translate(108 275.6) scale(0.8)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3Cg transform='translate(120 270) scale(0.8)'%3E%3Cpath vector-effect='non-scaling-stroke' d='M0 0Q3 1 5 4Q7 1 10 0'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
+          -webkit-mask-size: 440px 300px;
+          mask-size: 440px 300px;
+        }
+        .pf-c-page__header {
+          background-color: var(--cc-overlay);
+          border-bottom: 1px solid var(--cc-border);
+          backdrop-filter: blur(12px);
+        }
+        .pf-c-card {
+          border: 1px solid var(--cc-border);
+          border-radius: var(--cc-radius-md);
+          box-shadow: none;
+          background-color: var(--cc-surface);
+        }
+
+        /* An application's icon fills its space, whatever size its file says
+           it is */
+        img.icon {
+          width: 100%;
+          height: 100%;
+          object-fit: contain;
+        }
+        .pf-c-card.pf-m-hoverable:hover {
+          border-color: var(--cc-border-hover);
+          box-shadow: none;
+        }
+        .pf-c-card__title {
+          font-family: var(--cc-font-display);
+          font-weight: 600;
+        }
+        [part="search-input"] {
+          font-size: 1rem;
+          border-bottom-width: 1px;
+        }
+        [part="app-group-header"] {
+          font-family: var(--cc-font-display);
+          color: var(--cc-muted);
+        }
+
+  # What the sign in page says above its fields, which is Authentik's
+  # own name until somebody changes it
+  - model: authentik_flows.flow
+    identifiers:
+      slug: default-authentication-flow
+    attrs:
+      title: {{ .Values.branding.title | default "Community Cloud" | printf "Welcome to %s!" | quote }}

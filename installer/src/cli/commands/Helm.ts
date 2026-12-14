@@ -41,9 +41,10 @@ import {
   resolvePackage,
 } from "./packages.ts";
 import {
-  blueprintFromFile,
   AUTHENTIK_PACKAGE,
+  blueprintFromFile,
   buildApplyBlueprintCommand,
+  buildApplyBrandingCommand,
   buildFixUsernamesCommand,
   buildRequireAuthentikCommand,
   buildVerifyAuthentikCommand,
@@ -909,6 +910,11 @@ export function buildPackageCommands(
     commands.push(
       ifInstalled(buildVerifyAuthentikCommand(`${definition.name}-gate`, getGateClient(gate))),
     );
+  }
+
+  // Authentik's own name and look, once it's running
+  if (definition.name === AUTHENTIK_PACKAGE) {
+    commands.push(buildApplyBrandingCommand());
   }
 
   // Authentik's own: the cluster knows people by their username

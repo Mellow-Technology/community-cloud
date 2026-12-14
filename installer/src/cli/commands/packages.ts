@@ -393,6 +393,8 @@ const builtInPackages: PackageDefinition[] = [
         "embed://apps/office/Office.namespace.yaml",
         "embed://apps/authentik/Authentik.database.yaml",
         "embed://apps/authentik/Authentik.storage.yaml",
+        // The typefaces the server's pods mount, so there before them
+        "embed://apps/authentik/Authentik.config.yaml",
       ],
 
       after: ["embed://apps/authentik/Authentik.network.yaml"],

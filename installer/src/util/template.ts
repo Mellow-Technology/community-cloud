@@ -494,6 +494,14 @@ export function buildTemplateValues(config: CloudConfig, context?: any) {
     values.clusterAdminGroup = DEFAULT_CLUSTER_ADMIN_GROUP;
   }
 
+  // What Authentik is called and shown with. All of it optional: the
+  // name has a default where it's used, and a logo, favicon or
+  // background left out is left as Authentik has it. Present, so a
+  // manifest can ask for a part that isn't set.
+  if (values.branding === undefined) {
+    values.branding = {};
+  }
+
   // Whether Cirrus holds an application's hostnames to the domains
   // its namespace holds. See HOSTNAME_OWNERSHIP.
   if (values.hostnameOwnership === undefined) {

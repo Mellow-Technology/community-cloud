@@ -75,4 +75,9 @@ entries:
       provider: !KeyOf provider
       meta_launch_url: {{ printf "https://%s/" .Values.domain.files | quote }}
       meta_description: File sharing with clients
+      # Its own logo, from where it serves it, for the dashboard of
+      # applications people land on after signing in. The group is the
+      # heading it sits under there.
+      meta_icon: {{ printf "https://%s/favicon.svg" .Values.domain.files | quote }}
+      group: Office
       policy_engine_mode: any

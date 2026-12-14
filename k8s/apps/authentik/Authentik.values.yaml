@@ -45,9 +45,19 @@ server:
     - name: postgres-creds
       secret:
         secretName: authentik-db
+    # The typefaces its pages are set in, from Authentik.config.yaml
+    - name: fonts
+      configMap:
+        name: authentik-fonts
   volumeMounts:
     - name: postgres-creds
       mountPath: /postgres-creds
+      readOnly: true
+    # Among the server's own static files, so they're served from
+    # /static/dist/assets/fonts/community-cloud/, which is where the
+    # stylesheet in Authentik.blueprint.yaml looks for them
+    - name: fonts
+      mountPath: /web/dist/assets/fonts/community-cloud
       readOnly: true
   # Routed by Authentik.network.yaml instead
   route:

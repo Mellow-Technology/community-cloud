@@ -14,7 +14,7 @@ import { parse, parseAllDocuments } from "yaml";
 
 import { buildPackageCommands } from "../cli/commands/Helm.ts";
 import { getPackage, packageCatalogue, resolveInstallOrder } from "../cli/commands/packages.ts";
-import { AUTHENTIK_NAMESPACE } from "../cli/commands/Authentik.ts";
+import { AUTHENTIK_NAMESPACE, buildApplyBrandingCommand } from "../cli/commands/Authentik.ts";
 import { renderInstallerFile } from "../util/template.ts";
 import { configFrom, loadFixtureConfig } from "./helpers.ts";
 
@@ -33,9 +33,105 @@ describe("the authentik package", () => {
   it("has its database and bucket before the chart that reads them", () => {
     const names = buildPackageCommands(AUTHENTIK).map((command) => command.name);
     const chart = names.findIndex((name) => name.startsWith("helm-install-authentik"));
-    for (const manifest of ["authentik-database", "authentik-storage"]) {
+    for (const manifest of ["authentik-database", "authentik-storage", "authentik-config"]) {
       const at = names.findIndex((name) => name.includes(manifest));
       assert.ok(at >= 0 && at < chart, manifest);
+    }
+  });
+
+  it("is given Community Cloud's name and look once it's running", () => {
+    const names = buildPackageCommands(AUTHENTIK).map((command) => command.name);
+    assert.ok(names.indexOf("authentik-branding") > names.findIndex((name) => name.startsWith("helm-install-authentik")));
+
+    // Waiting for the sign in flow reads nothing, or it would take the
+    // blueprint off the command's standard input before it's applied
+    const command = (buildApplyBrandingCommand() as any).command.join("\n");
+    assert.match(command, /default-authentication-flow.*< \/dev\/null/s);
+  });
+
+  it("sets only the branding the configuration names", () => {
+    const brand = (config: any) =>
+      parse(renderInstallerFile(config, "embed://apps/authentik/Authentik.blueprint.yaml"), { logLevel: "silent" })
+        .entries;
+
+    const [plain, flow] = brand(configFrom({}));
+    assert.deepEqual(plain.identifiers, { domain: "authentik-default" });
+    assert.deepEqual(Object.keys(plain.attrs), ["branding_title", "branding_custom_css"]);
+    assert.equal(plain.attrs.branding_title, "Community Cloud");
+    assert.equal(flow.attrs.title, "Welcome to Community Cloud!");
+
+    // The stylesheet carries both themes, and fetches nothing from
+    // anywhere else
+    const css: string = plain.attrs.branding_custom_css;
+    assert.match(css, /html\[data-theme="dark"\]/);
+    assert.doesNotMatch(css, /@import/);
+    assert.doesNotMatch(css, /https?:\/\/(?!www\.w3\.org)/);
+
+    // Its typefaces are files Authentik's own server hands out: each
+    // one the stylesheet names is in the ConfigMap, which is mounted
+    // where the stylesheet looks
+    const config = configFrom({});
+    const fonts = parse(renderInstallerFile(config, "embed://apps/authentik/Authentik.config.yaml"));
+    const values = parse(renderInstallerFile(config, "embed://apps/authentik/Authentik.values.yaml"));
+    const mount = values.server.volumeMounts.find((each: any) => each.name === "fonts");
+    const volume = values.server.volumes.find((each: any) => each.name === "fonts");
+    assert.equal(volume.configMap.name, fonts.metadata.name);
+    assert.ok(mount.mountPath.startsWith("/web/dist/"));
+
+    const named_files = [...css.matchAll(/url\("(\/static\/dist\/[^"]+)"\)/g)].map((match) => match[1]!);
+    assert.equal(named_files.length, 3);
+    for (const file of named_files) {
+      const at = file.replace("/static/dist/", "/web/dist/");
+      assert.ok(at.startsWith(`${mount.mountPath}/`), file);
+
+      // And it's a font: WOFF2 files open with "wOF2"
+      const bytes = Buffer.from(fonts.binaryData[at.slice(mount.mountPath.length + 1)], "base64");
+      assert.equal(bytes.subarray(0, 4).toString("latin1"), "wOF2", file);
+    }
+
+    // Their licence asks to travel with them
+    assert.match(fonts.data["OFL.txt"], /SIL OPEN FONT LICENSE Version 1\.1/);
+    assert.match(fonts.data["OFL.txt"], /Space Grotesk Project Authors/);
+    assert.match(fonts.data["OFL.txt"], /IBM Corp/);
+
+    const [named, named_flow] = brand(
+      configFrom({
+        values: {
+          branding: { title: "Example Cloud", logo: "https://example.test/logo.svg", background: "https://example.test/b.jpg" },
+        },
+      }),
+    );
+    assert.equal(named.attrs.branding_title, "Example Cloud");
+    assert.equal(named.attrs.branding_logo, "https://example.test/logo.svg");
+    assert.equal(named.attrs.branding_default_flow_background, "https://example.test/b.jpg");
+    assert.ok(!("branding_favicon" in named.attrs));
+    assert.equal(named_flow.attrs.title, "Welcome to Example Cloud!");
+  });
+
+  it("gives every application an icon and a group on the dashboard", async () => {
+    const config = await loadFixtureConfig();
+    const blueprints = [
+      "apps/documenso/Documenso.blueprint.yaml",
+      "apps/forgejo/Forgejo.blueprint.yaml",
+      "apps/headlamp/Headlamp.blueprint.yaml",
+      "apps/meteorologist/Meteorologist.blueprint.yaml",
+      "apps/methods/Methods.blueprint.yaml",
+      "apps/projectsend/ProjectSend.blueprint.yaml",
+      "monitoring/Monitoring.blueprint.yaml",
+    ];
+
+    for (const path of blueprints) {
+      // The blueprint's own tags (!Find, !KeyOf) aren't YAML's, and
+      // nothing here reads what they stand for
+      const rendered = renderInstallerFile(config, `embed://${path}`, {}).replace(/: ![A-Za-z]+ .*$/gm, ": null");
+      const application = parse(rendered, { logLevel: "silent" }).entries.find(
+        (entry: any) => entry.model === "authentik_core.application",
+      );
+
+      // Served by the application itself, from the address it opens at
+      const opens = new URL(application.attrs.meta_launch_url);
+      assert.equal(new URL(application.attrs.meta_icon).host, opens.host, path);
+      assert.match(application.attrs.group, /^(Office|Cluster)$/, path);
     }
   });
 

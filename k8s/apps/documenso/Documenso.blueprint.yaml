@@ -77,4 +77,9 @@ entries:
       provider: !KeyOf provider
       meta_launch_url: {{ printf "https://%s/" .Values.domain.signing | quote }}
       meta_description: Document signing
+      # Its own logo, from where it serves it, for the dashboard of
+      # applications people land on after signing in. The group is the
+      # heading it sits under there.
+      meta_icon: {{ printf "https://%s/android-chrome-192x192.png" .Values.domain.signing | quote }}
+      group: Office
       policy_engine_mode: any
