@@ -30,6 +30,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     cirrus::install_crypto_provider();
     let settings = Settings::from_env();
+    cirrus::outbound::configure(settings.outbound_allow.clone());
     let client = Client::try_default().await?;
     if settings.webhook_base_url.is_none() {
         tracing::warn!(

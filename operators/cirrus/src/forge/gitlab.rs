@@ -166,7 +166,8 @@ impl GitLab {
     fn with_timeout(base: &str, token: &str, timeout: Duration) -> Self {
         crate::install_crypto_provider();
         Self {
-            http: reqwest::Client::builder()
+            // The GitLab is whatever the application's source names
+            http: crate::outbound::client()
                 .connect_timeout(CONNECT_TIMEOUT.min(timeout))
                 .timeout(timeout)
                 .build()
@@ -185,7 +186,7 @@ impl GitLab {
     /// Send a request, and turn anything but success into an error
     /// that says what was being done and why GitLab refused.
     async fn send(&self, request: reqwest::RequestBuilder, what: &str, needs: &Needs) -> Result<reqwest::Response> {
-        let response = request.header("PRIVATE-TOKEN", &self.token).send().await?;
+        let response = crate::outbound::send(request.header("PRIVATE-TOKEN", &self.token)).await?;
         let status = response.status();
         if status.is_success() {
             return Ok(response);

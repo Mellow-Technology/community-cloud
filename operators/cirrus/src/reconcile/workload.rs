@@ -27,6 +27,12 @@ use crate::crd::{WebApplication, labels, selector};
 // didn't say, and enough for most small web servers
 const DEFAULT_MEMORY: &str = "256Mi";
 
+// What an application that didn't say reserves of a CPU: enough that
+// the scheduler counts it and a namespace's CPU quota accepts it, and
+// little enough that a node holds plenty of them. Not a limit, so an
+// application that needs more for a moment isn't throttled.
+const DEFAULT_CPU_REQUEST: &str = "100m";
+
 /// The container runtime's default seccomp profile, which refuses the
 /// system calls behind most container escapes (`keyctl`, `bpf`,
 /// `unshare`, `mount` and the like) and that almost no application
@@ -76,8 +82,10 @@ pub fn container(
     variables.extend(app.spec.env.iter().cloned());
     let resources = app.spec.resources.clone().unwrap_or_else(|| {
         let memory = BTreeMap::from([("memory".to_string(), Quantity(DEFAULT_MEMORY.to_string()))]);
+        let mut requests = memory.clone();
+        requests.insert("cpu".to_string(), Quantity(DEFAULT_CPU_REQUEST.to_string()));
         ResourceRequirements {
-            requests: Some(memory.clone()),
+            requests: Some(requests),
             limits: Some(memory),
             ..Default::default()
         }
@@ -360,6 +368,30 @@ mod tests {
         let container = &built.spec.unwrap().template.spec.unwrap().containers[0];
         let limits = container.resources.as_ref().unwrap().limits.as_ref().unwrap();
         assert_eq!(limits["memory"].0, "256Mi");
+    }
+
+    #[test]
+    fn reserves_some_cpu_without_limiting_it() {
+        let built = deployment(&app(), "img", 8080, &[], &[], None);
+        let container = &built.spec.unwrap().template.spec.unwrap().containers[0];
+        let resources = container.resources.as_ref().unwrap();
+        assert_eq!(resources.requests.as_ref().unwrap()["cpu"].0, "100m");
+        assert_eq!(resources.requests.as_ref().unwrap()["memory"].0, "256Mi");
+        assert!(!resources.limits.as_ref().unwrap().contains_key("cpu"));
+    }
+
+    #[test]
+    fn an_application_that_says_keeps_what_it_said() {
+        let mut app = app();
+        app.spec.resources = Some(ResourceRequirements {
+            limits: Some(BTreeMap::from([("memory".to_string(), Quantity("1Gi".to_string()))])),
+            ..Default::default()
+        });
+        let built = deployment(&app, "img", 8080, &[], &[], None);
+        let container = &built.spec.unwrap().template.spec.unwrap().containers[0];
+        let resources = container.resources.as_ref().unwrap();
+        assert_eq!(resources.requests, None);
+        assert_eq!(resources.limits.as_ref().unwrap()["memory"].0, "1Gi");
     }
 
     #[test]

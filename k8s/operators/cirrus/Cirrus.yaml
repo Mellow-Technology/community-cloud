@@ -59,6 +59,14 @@ spec:
             # (operators/cirrus/src/domains)
             - name: CIRRUS_HOSTNAME_OWNERSHIP
               value: "{{ .Values.hostnameOwnership }}"
+{{ if .Values.cirrusOutboundAllow }}
+            # The private addresses an application's forge or registry
+            # may be at after all, as names and networks. Without it
+            # Cirrus only connects to public addresses on an
+            # application's say-so (operators/cirrus/src/outbound.rs)
+            - name: CIRRUS_OUTBOUND_ALLOW
+              value: "{{ .Values.cirrusOutboundAllow }}"
+{{ end }}
             - name: RUST_LOG
               value: info
           readinessProbe:

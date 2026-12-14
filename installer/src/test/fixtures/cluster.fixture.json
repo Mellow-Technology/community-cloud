@@ -4,6 +4,7 @@
     "kubeconfig": "/etc/rancher/k3s/k3s.yaml"
   },
   "values": {
+    "cirrusOutboundAllow": "gitlab.example.test, 10.20.0.0/16",
     "adminEmail": "someone@example.test",
     "domain": {
       "main": "example.test",

@@ -42,9 +42,12 @@ import {
 } from "./packages.ts";
 import {
   blueprintFromFile,
+  AUTHENTIK_PACKAGE,
   buildApplyBlueprintCommand,
+  buildFixUsernamesCommand,
   buildRequireAuthentikCommand,
   buildVerifyAuthentikCommand,
+  buildVerifyUsernamesCommand,
 } from "./Authentik.ts";
 import {
   buildApplyMailSecretCommand,
@@ -906,6 +909,14 @@ export function buildPackageCommands(
     commands.push(
       ifInstalled(buildVerifyAuthentikCommand(`${definition.name}-gate`, getGateClient(gate))),
     );
+  }
+
+  // Authentik's own: the cluster knows people by their username
+  // there, so it's kept from being theirs to change. Once Authentik is
+  // up, which the command waits for.
+  if (definition.name === AUTHENTIK_PACKAGE) {
+    commands.push(buildFixUsernamesCommand());
+    commands.push(ifInstalled(buildVerifyUsernamesCommand()));
   }
 
   return commands;

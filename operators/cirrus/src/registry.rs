@@ -316,7 +316,8 @@ impl Registry {
     pub fn new(image: ImageReference, credentials: Option<Credentials>) -> Self {
         crate::install_crypto_provider();
         Self {
-            http: reqwest::Client::builder()
+            // The registry is whatever the application's image names
+            http: crate::outbound::client()
                 .timeout(std::time::Duration::from_secs(20))
                 .build()
                 .expect("a reqwest client builds"),
@@ -419,8 +420,7 @@ impl Registry {
         if let Some(authorization) = &self.authorization {
             request = request.header(AUTHORIZATION, authorization);
         }
-        request
-            .send()
+        crate::outbound::send(request)
             .await
             .map_err(|error| self.problem(&format!("couldn't be reached: {error}")))
     }
@@ -470,8 +470,9 @@ impl Registry {
                 if let Some(credentials) = &self.credentials {
                     request = request.basic_auth(&credentials.username, Some(&credentials.password));
                 }
-                let response = request
-                    .send()
+                // Where the registry said to ask, which is the
+                // registry's word and no more to be trusted than it
+                let response = crate::outbound::send(request)
                     .await
                     .map_err(|error| self.problem(&format!("has a token service that couldn't be reached: {error}")))?;
                 if !response.status().is_success() {

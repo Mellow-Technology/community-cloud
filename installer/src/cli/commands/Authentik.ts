@@ -57,6 +57,9 @@ import { renderInstallerFile } from "../../util/template.ts";
 // the same namespace as the office applications it signs people into.
 export const AUTHENTIK_NAMESPACE = "cc-office";
 
+// The package that installs Authentik itself
+export const AUTHENTIK_PACKAGE = "authentik";
+
 // The chart names its worker after the release, and the release is
 // "authentik". The worker rather than the server because blueprints
 // are applied there, and because it's the one that isn't answering
@@ -153,6 +156,91 @@ export function buildRequireAuthentikCommand(owner: string): CommandSpec {
       `ready=$(kubectl -n ${AUTHENTIK_NAMESPACE} get deployment ${AUTHENTIK_WORKER} -o jsonpath='{.status.readyReplicas}' 2>/dev/null)`,
       `[ -n "$ready" ] && [ "$ready" -gt 0 ] || { echo "${owner} signs in through Authentik, and there's no ready ${AUTHENTIK_WORKER} in ${AUTHENTIK_NAMESPACE}. Install Authentik first — the authentik package, or its chart as the release \\"authentik\\"." >&2; exit 1; }`,
       `echo "Authentik is running in ${AUTHENTIK_NAMESPACE}"`,
+    ],
+    output: OutputType.Raw,
+  };
+}
+
+// Run in the worker by "ak shell": stop people renaming themselves,
+// and print how many tenants that changed. It's a setting of each
+// tenant, of which a stock Authentik has one.
+//
+// Where the setting lives is Authentik's own business and has moved
+// before: this is right for the 2026.5 the authentik package pins, and
+// 2026.11 keeps it somewhere else. An Authentik it can't be read from
+// is said to be that, not passed.
+const FIX_USERNAMES = [
+  "from authentik.tenants.models import Tenant",
+  "print(Tenant.objects.filter(default_user_change_username=True).update(default_user_change_username=False))",
+].join("\n");
+
+// Exits 1 when any tenant lets people rename themselves
+// and 2 when this Authentik doesn't keep the setting where it's looked
+// for
+const CHECK_USERNAMES = [
+  "import sys",
+  "try:",
+  "    from authentik.tenants.models import Tenant",
+  "    allowed = Tenant.objects.filter(default_user_change_username=True).exists()",
+  "except Exception:",
+  "    sys.exit(2)",
+  "sys.exit(1 if allowed else 0)",
+].join("\n");
+
+/**
+ * Stop people changing their own username in Authentik.
+ *
+ * The cluster knows a person by their Authentik username
+ * (ClusterSignIn.ts), and so do the role bindings that say what they
+ * may do. Someone able to rename themselves could take a name a
+ * binding was made for: a colleague's who has since left, or one an
+ * administrator is about to be given. Authentik has it off unless
+ * someone turns it on; this keeps it off, since nothing on the
+ * cluster would say so if it weren't.
+ *
+ * The username is kept as the cluster's name for a person, and this
+ * setting held, in place of naming people by Authentik's unchanging
+ * ID: that's a hash, and a binding to one tells nobody who it's for.
+ * Administrators can still rename people, and a binding to a name
+ * nobody has any more is theirs to remove. Binding groups in place
+ * of people avoids the question.
+ *
+ * @returns
+ */
+export function buildFixUsernamesCommand(): CommandSpec {
+  return {
+    name: "authentik-fixed-usernames",
+    description: "Keep people from changing their own username in Authentik, which is who they are to the cluster",
+    purpose: CommandPurpose.Apply,
+    runOn: CommandTarget.ControlPlane,
+    env: buildKubeEnv,
+    command: [
+      `kubectl -n ${AUTHENTIK_NAMESPACE} rollout status deployment/${AUTHENTIK_WORKER} --timeout=600s > /dev/null || { echo "Authentik's worker didn't come up, so its settings weren't checked" >&2; exit 1; }`,
+      `changed=$(${execInWorker()} ak shell -c ${quoteForShell(FIX_USERNAMES)} | tail -n 1) || { echo "Couldn't read Authentik's settings" >&2; exit 1; }`,
+      `if [ "$changed" = 0 ]; then echo "people can't change their own username in Authentik"; else echo "turned off changing your own username in Authentik, which was on"; fi`,
+    ],
+    output: OutputType.Raw,
+  };
+}
+
+/**
+ * Check people still can't rename themselves. See
+ * buildFixUsernamesCommand.
+ *
+ * @returns
+ */
+export function buildVerifyUsernamesCommand(): CommandSpec {
+  return {
+    name: "verify-authentik-fixed-usernames",
+    description: "Verify people can't change their own username in Authentik",
+    purpose: CommandPurpose.Verify,
+    runOn: CommandTarget.ControlPlane,
+    env: buildKubeEnv,
+    command: [
+      `${execInWorker()} ak shell -c ${quoteForShell(CHECK_USERNAMES)} > /dev/null; answered=$?`,
+      `[ "$answered" != 1 ] || { echo "Authentik lets people change their own username (System > Settings, \"Allow users to change username\"). The cluster knows people by that name, so someone could rename themselves into a role binding made for somebody else. Turn it off there, or run the authentik package again, which does." >&2; exit 1; }`,
+      `[ "$answered" = 0 ] || { echo "Couldn't read whether Authentik lets people change their own username: this Authentik may keep the setting somewhere the installer doesn't look. Check System > Settings, \"Allow users to change username\", is off." >&2; exit 1; }`,
+      `echo "people can't change their own username in Authentik"`,
     ],
     output: OutputType.Raw,
   };
