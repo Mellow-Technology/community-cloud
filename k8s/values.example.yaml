@@ -32,6 +32,15 @@ clusterAdminGroup: "k8s-admins"
 # A hostname something else already serves is refused either way.
 hostnameOwnership: "report"
 
+# What Authentik is called and shown with. All optional: the title is
+# "Community Cloud" unless given, and an image left out is left as
+# Authentik has it, so one chosen in Authentik's own settings stays.
+# branding:
+#   title: "Example Cloud"
+#   logo: "https://example.com/logo.svg"
+#   favicon: "https://example.com/favicon.ico"
+#   background: "https://example.com/background.jpg"
+
 # -------------------------------------------------------------------
 # Domains
 # -------------------------------------------------------------------

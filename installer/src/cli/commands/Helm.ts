@@ -41,8 +41,10 @@ import {
   resolvePackage,
 } from "./packages.ts";
 import {
+  AUTHENTIK_PACKAGE,
   blueprintFromFile,
   buildApplyBlueprintCommand,
+  buildApplyBrandingCommand,
   buildRequireAuthentikCommand,
   buildVerifyAuthentikCommand,
 } from "./Authentik.ts";
@@ -906,6 +908,11 @@ export function buildPackageCommands(
     commands.push(
       ifInstalled(buildVerifyAuthentikCommand(`${definition.name}-gate`, getGateClient(gate))),
     );
+  }
+
+  // Authentik's own name and look, once it's running
+  if (definition.name === AUTHENTIK_PACKAGE) {
+    commands.push(buildApplyBrandingCommand());
   }
 
   return commands;

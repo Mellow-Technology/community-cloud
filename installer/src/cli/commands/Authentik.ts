@@ -221,6 +221,59 @@ export function buildApplyBlueprintCommand(
   };
 }
 
+// The package that installs Authentik itself
+export const AUTHENTIK_PACKAGE = "authentik";
+
+// How Authentik looks, which isn't any application's: its name, and
+// the stylesheet that makes it one of Community Cloud's own pages
+const BRANDING_BLUEPRINT = "embed://apps/authentik/Authentik.blueprint.yaml";
+
+// Whether Authentik has made the flow people sign in through
+const CHECK_SIGN_IN_FLOW = [
+  "import sys",
+  "from authentik.flows.models import Flow",
+  'sys.exit(0 if Flow.objects.filter(slug="default-authentication-flow").exists() else 1)',
+].join("\n");
+
+// How many times to look for that flow, ten seconds apart: a new
+// Authentik has it within a minute or two of its worker starting, and
+// five minutes is past where waiting longer would help
+const BRANDING_TRIES = 30;
+
+/**
+ * Give Authentik Community Cloud's name and look. The same way in as
+ * an application's blueprint, with no client: the two lines the
+ * importer reads credentials from are left empty, and the blueprint
+ * refers to neither.
+ *
+ * @returns
+ */
+export function buildApplyBrandingCommand(): CommandSpec {
+  return {
+    name: "authentik-branding",
+    description: "Give Authentik Community Cloud's name and look",
+    purpose: CommandPurpose.Apply,
+    runOn: CommandTarget.ControlPlane,
+    env: buildKubeEnv,
+    command: [
+      // A new Authentik makes its sign in flow a little after it
+      // starts, and the blueprint changes that flow's title: applied
+      // before the flow is there, it would be refused for trying to
+      // make one. The look is given nothing to read, or it would take
+      // the blueprint waiting on this command's standard input.
+      `tries=0; until ${execInWorker()} ak shell -c ${quoteForShell(CHECK_SIGN_IN_FLOW)} < /dev/null > /dev/null 2>&1; do tries=$((tries + 1)); [ "$tries" -lt ${BRANDING_TRIES} ] || { echo "Authentik hasn't made its sign in flow, so its branding can't be applied yet. Run the authentik package again once it has." >&2; exit 1; }; sleep 10; done`,
+      "{",
+      "  echo",
+      "  echo",
+      "  cat",
+      `} | ${execInWorker()} ak shell -c ${quoteForShell(APPLY_BLUEPRINT)} || { echo "Authentik wouldn't take its branding" >&2; exit 1; }`,
+      'echo "Authentik has Community Cloud\'s name and look"',
+    ],
+    stdin: blueprintFromFile(BRANDING_BLUEPRINT),
+    output: OutputType.Raw,
+  };
+}
+
 /**
  * Check the application made it into Authentik.
  *

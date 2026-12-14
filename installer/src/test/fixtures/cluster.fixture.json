@@ -4,6 +4,12 @@
     "kubeconfig": "/etc/rancher/k3s/k3s.yaml"
   },
   "values": {
+    "branding": {
+      "title": "Example Cloud",
+      "logo": "https://example.test/logo.svg",
+      "favicon": "https://example.test/favicon.ico",
+      "background": "https://example.test/background.jpg"
+    },
     "adminEmail": "someone@example.test",
     "domain": {
       "main": "example.test",

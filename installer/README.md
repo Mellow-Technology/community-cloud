@@ -158,6 +158,7 @@ gets `worker-gpu`, and one with `"gateway": true` gets `gateway`.
 | `disable` | — | Packaged components to leave out, e.g. `metrics-server`. `traefik`, `servicelb` and `local-storage` are *always* left out whatever this says — Cilium's Envoy serves the Gateway API, Cilium's own IP management hands out load balancer addresses, and TopoLVM provisions local volumes. K3s's local-path provisioner also claims to be the default storage class, and Kubernetes allows only one. |
 | `extraServerArgs`, `extraAgentArgs` | — | Anything else to pass through. |
 | `podSecurityExemptions` | — | Namespaces Pod Security leaves alone, besides the ones that are always exempt. See [Pod Security](#pod-security). |
+| `branding` | — | What Authentik is called and shown with: `{ "title", "logo", "favicon", "background" }`, each optional. The title is "Community Cloud" unless given. The other three are addresses of images, and one left out is left as Authentik has it. |
 | `signInClients` | — | Clients in Authentik, besides Headlamp's and Meteorologist's, whose tokens the API server accepts — `{ "application": "<slug>", "clientId": "<id>" }` each, such as one made for kubectl. See [signing in to the cluster](#signing-in-to-the-cluster). |
 | `kubeconfig` | `/etc/rancher/k3s/k3s.yaml` | Where kubectl should look, for a cluster this didn't build. |
 
@@ -524,6 +525,21 @@ browsers to its icons and backgrounds. Those links aren't signed, so
 Authentik's bucket can be read anonymously, by object name only; every
 other bucket needs keys or a link signed with them. See
 [Object storage](../k8s/storage/README.md#object-storage-seaweedfs).
+
+`authentik` installs Authentik, which everything else signs people in
+through, and gives it Community Cloud's name and look: a stylesheet
+with GUI Mellow's colours and shapes, which are Meteorologist's, in
+light and dark, and Meteorologist's clouds behind the dashboard of
+applications. `values.branding` names the title, and a logo, favicon
+and background if the cluster has its own; an image it doesn't name is
+left as Authentik has it, so one chosen in Authentik's settings stays.
+Each application the installer registers shows on that dashboard with
+its own logo, fetched from the application, under "Office" or
+"Cluster". The stylesheet names Space Grotesk and IBM Plex Sans and
+ships neither, so someone without them sees their system's own
+typeface. It's written against the Authentik the package pins, and
+worth a look after an upgrade
+(`k8s/apps/authentik/Authentik.blueprint.yaml`).
 
 `redis-operator` installs the OpsTree Redis operator into
 `community-cloud` and, through it, the one Redis the applications in

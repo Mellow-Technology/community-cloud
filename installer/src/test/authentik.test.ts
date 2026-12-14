@@ -14,7 +14,7 @@ import { parse, parseAllDocuments } from "yaml";
 
 import { buildPackageCommands } from "../cli/commands/Helm.ts";
 import { getPackage, packageCatalogue, resolveInstallOrder } from "../cli/commands/packages.ts";
-import { AUTHENTIK_NAMESPACE } from "../cli/commands/Authentik.ts";
+import { AUTHENTIK_NAMESPACE, buildApplyBrandingCommand } from "../cli/commands/Authentik.ts";
 import { renderInstallerFile } from "../util/template.ts";
 import { configFrom, loadFixtureConfig } from "./helpers.ts";
 
@@ -36,6 +36,73 @@ describe("the authentik package", () => {
     for (const manifest of ["authentik-database", "authentik-storage"]) {
       const at = names.findIndex((name) => name.includes(manifest));
       assert.ok(at >= 0 && at < chart, manifest);
+    }
+  });
+
+  it("is given Community Cloud's name and look once it's running", () => {
+    const names = buildPackageCommands(AUTHENTIK).map((command) => command.name);
+    assert.ok(names.indexOf("authentik-branding") > names.findIndex((name) => name.startsWith("helm-install-authentik")));
+
+    // Waiting for the sign in flow reads nothing, or it would take the
+    // blueprint off the command's standard input before it's applied
+    const command = (buildApplyBrandingCommand() as any).command.join("\n");
+    assert.match(command, /default-authentication-flow.*< \/dev\/null/s);
+  });
+
+  it("sets only the branding the configuration names", () => {
+    const brand = (config: any) =>
+      parse(renderInstallerFile(config, "embed://apps/authentik/Authentik.blueprint.yaml"), { logLevel: "silent" })
+        .entries;
+
+    const [plain, flow] = brand(configFrom({}));
+    assert.deepEqual(plain.identifiers, { domain: "authentik-default" });
+    assert.deepEqual(Object.keys(plain.attrs), ["branding_title", "branding_custom_css"]);
+    assert.equal(plain.attrs.branding_title, "Community Cloud");
+    assert.equal(flow.attrs.title, "Welcome to Community Cloud!");
+
+    // The stylesheet carries both themes, and no address but its own
+    // data: nothing on the sign in page is fetched from anywhere else
+    assert.match(plain.attrs.branding_custom_css, /html\[data-theme="dark"\]/);
+    assert.doesNotMatch(plain.attrs.branding_custom_css, /https?:\/\/(?!www\.w3\.org)/);
+
+    const [named, named_flow] = brand(
+      configFrom({
+        values: {
+          branding: { title: "Example Cloud", logo: "https://example.test/logo.svg", background: "https://example.test/b.jpg" },
+        },
+      }),
+    );
+    assert.equal(named.attrs.branding_title, "Example Cloud");
+    assert.equal(named.attrs.branding_logo, "https://example.test/logo.svg");
+    assert.equal(named.attrs.branding_default_flow_background, "https://example.test/b.jpg");
+    assert.ok(!("branding_favicon" in named.attrs));
+    assert.equal(named_flow.attrs.title, "Welcome to Example Cloud!");
+  });
+
+  it("gives every application an icon and a group on the dashboard", async () => {
+    const config = await loadFixtureConfig();
+    const blueprints = [
+      "apps/documenso/Documenso.blueprint.yaml",
+      "apps/forgejo/Forgejo.blueprint.yaml",
+      "apps/headlamp/Headlamp.blueprint.yaml",
+      "apps/meteorologist/Meteorologist.blueprint.yaml",
+      "apps/methods/Methods.blueprint.yaml",
+      "apps/projectsend/ProjectSend.blueprint.yaml",
+      "monitoring/Monitoring.blueprint.yaml",
+    ];
+
+    for (const path of blueprints) {
+      // The blueprint's own tags (!Find, !KeyOf) aren't YAML's, and
+      // nothing here reads what they stand for
+      const rendered = renderInstallerFile(config, `embed://${path}`, {}).replace(/: ![A-Za-z]+ .*$/gm, ": null");
+      const application = parse(rendered, { logLevel: "silent" }).entries.find(
+        (entry: any) => entry.model === "authentik_core.application",
+      );
+
+      // Served by the application itself, from the address it opens at
+      const opens = new URL(application.attrs.meta_launch_url);
+      assert.equal(new URL(application.attrs.meta_icon).host, opens.host, path);
+      assert.match(application.attrs.group, /^(Office|Cluster)$/, path);
     }
   });
 
