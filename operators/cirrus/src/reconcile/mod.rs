@@ -73,9 +73,10 @@ use kube::{Client, Resource, ResourceExt};
 use serde_json::json;
 
 use crate::conditions::{
-    self, HEALTHY, LABELS_READ, PROVISIONED, READY, RELEASE_CHECKED, ROLLED_OUT, VOLUMES_PLACED, WEBHOOK,
+    self, HEALTHY, HOSTNAMES, LABELS_READ, PROVISIONED, READY, RELEASE_CHECKED, ROLLED_OUT, VOLUMES_PLACED, WEBHOOK,
 };
 use crate::crd::{DetectedStatus, WebApplication};
+use crate::domains::Domain;
 use crate::error::{Error, Result};
 use crate::offerings::ServiceOffering;
 use crate::resources;
@@ -146,6 +147,7 @@ pub async fn run(client: Client, settings: Settings) {
     let secret_readers = controller.store();
     let config_readers = controller.store();
     let waiting_for_offerings = controller.store();
+    let served = controller.store();
     controller
         .owns(Api::<Deployment>::all(client.clone()), watcher::Config::default())
         .owns(Api::<Service>::all(client.clone()), watcher::Config::default())
@@ -178,6 +180,21 @@ pub async fn run(client: Client, settings: Settings) {
                     .collect();
                 apps.extend(labels::waiting_for(&waiting_for_offerings.state(), &offering));
                 apps
+            },
+        )
+        // A domain proved, or lapsed, changes which hostnames the
+        // namespace's applications are given (domains/)
+        .watches(
+            Api::<Domain>::all(client.clone()),
+            watcher::Config::default(),
+            move |domain| {
+                let namespace = domain.namespace();
+                served
+                    .state()
+                    .iter()
+                    .filter(|app| !app.spec.hostnames.is_empty() && app.namespace() == namespace)
+                    .map(|app| ObjectRef::from_obj(app.as_ref()))
+                    .collect::<Vec<_>>()
             },
         )
         // A value it reads changing restarts it (config_hash.rs)
@@ -557,10 +574,41 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
     let mut image_users = previous.image_users.clone();
     let desired_user = user::resolve(ctx, app, &desired, &mut image_users).await?;
 
-    // 4. How it's reached
+    // 4. How it's reached, on the hostnames it's given. One refused
+    // doesn't hold the rollout up: the application runs, and is served
+    // on the rest.
+    let mut hostnames_refused = conditions
+        .iter()
+        .any(|condition| condition.type_ == HOSTNAMES && condition.status == "False");
     let url = match service_port {
         Some(port) => match network::ensure(ctx, app, port).await {
-            Ok(url) => url,
+            Ok(reached) => {
+                let hostnames = &reached.hostnames;
+                hostnames_refused = !hostnames.refused.is_empty();
+                // Served for now, where enforcing would refuse
+                let unheld = format!(
+                    "{}. It's served for now; a cluster that enforces domains wouldn't. A domain is held by proving it, on the namespace's DNS tab in Meteorologist or with a Domain.",
+                    hostnames.warnings()
+                );
+                let (reason, message) = if hostnames_refused && !hostnames.unheld.is_empty() {
+                    ("Refused", format!("{}. Also: {unheld}", hostnames.refusals()))
+                } else if hostnames_refused {
+                    ("Refused", hostnames.refusals())
+                } else if !hostnames.unheld.is_empty() {
+                    ("NotHeld", unheld)
+                } else {
+                    ("Accepted", String::new())
+                };
+                conditions::set(
+                    &mut conditions,
+                    HOSTNAMES,
+                    !hostnames_refused,
+                    reason,
+                    message,
+                    generation,
+                );
+                reached.url
+            }
             Err(Error::MissingService(message) | Error::NotPermitted(message)) => {
                 problems.push(message);
                 None
@@ -730,7 +778,7 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
         conditions::set(&mut conditions, HEALTHY, false, "NotDeployed", "", generation);
     }
 
-    let ready = provisioned && rolled_out;
+    let ready = provisioned && rolled_out && !hostnames_refused;
     conditions::set(
         &mut conditions,
         READY,
@@ -791,7 +839,7 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
     // settled pace, since the rollout may be on a stale tag until it
     // works
     Ok(
-        if !problems.is_empty() || found.problem.is_some() || port_problem.is_some() {
+        if !problems.is_empty() || found.problem.is_some() || port_problem.is_some() || hostnames_refused {
             Action::requeue(BLOCKED_REQUEUE)
         } else if !ready {
             Action::requeue(PENDING_REQUEUE)

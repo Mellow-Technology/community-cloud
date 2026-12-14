@@ -46,6 +46,13 @@ import {
   withNamespace,
   type DnsProviderForm,
 } from "./dns/providers";
+import {
+  annotatedDomains,
+  domainProblem,
+  normalise as normaliseDomain,
+  resourceName as domainResourceName,
+} from "./domains/domains";
+import { DOMAINS_ANNOTATION } from "./domains/types";
 import { DNS_NAMESPACE } from "./dns/types";
 import { gitLabFor } from "./gitlab/api";
 import {
@@ -1114,6 +1121,75 @@ export async function setDnsPublishing(namespace: string, provider: string, publ
       metadata: { name: changed.metadata.name },
       spec: changed.spec,
     });
+    return undefined;
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * Says a domain is a namespace's, for Cirrus to check. It isn't the
+ * namespace's until its TXT record is found.
+ *
+ * @param namespace
+ * @param domain
+ * @returns
+ */
+export async function addDomain(namespace: string, domain: string): Promise<ActionResult> {
+  const result = await run(async () => {
+    const problem = domainProblem(domain);
+    if (problem !== undefined) {
+      throw new Error(problem);
+    }
+    const name = normaliseDomain(domain);
+    const kube = await getKube();
+    if ((await kube.listDomains(namespace)).some((each) => normaliseDomain(each.spec.domain) === name)) {
+      throw new Error(`${name} is already listed for this namespace.`);
+    }
+    await kube.createDomain({ metadata: { name: domainResourceName(name), namespace }, spec: { domain: name } });
+    return undefined;
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * Removes a Domain, and with it the namespace's hold on the domain.
+ *
+ * @param namespace
+ * @param name the Domain's name
+ * @returns
+ */
+export async function removeDomain(namespace: string, name: string): Promise<ActionResult> {
+  const result = await run(async () => {
+    await (await getKube()).deleteDomain(namespace, name);
+    return undefined;
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * Sets the domains a namespace holds on a cluster admin's say-so, with
+ * no proof. Kept on the Namespace, which the API server only lets
+ * someone who can change it write.
+ *
+ * @param namespace
+ * @param domains with commas between; empty takes them all away
+ * @returns
+ */
+export async function setGrantedDomains(namespace: string, domains: string): Promise<ActionResult> {
+  const result = await run(async () => {
+    const wanted = [...new Set(annotatedDomains(domains))];
+    for (const domain of wanted) {
+      const problem = domainProblem(domain);
+      if (problem !== undefined) {
+        throw new Error(`${domain}: ${problem}`);
+      }
+    }
+    await (
+      await getKube()
+    ).patchNamespaceAnnotations(namespace, { [DOMAINS_ANNOTATION]: wanted.length > 0 ? wanted.join(",") : null });
     return undefined;
   });
   revalidatePath("/", "layout");

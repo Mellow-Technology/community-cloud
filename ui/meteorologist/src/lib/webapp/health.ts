@@ -23,9 +23,11 @@
  */
 import {
   CONDITION_HEALTHY,
+  CONDITION_HOSTNAMES,
   CONDITION_PROVISIONED,
   CONDITION_READY,
   CONDITION_ROLLED_OUT,
+  HOSTNAMES_NOT_HELD,
   type WebApplication,
 } from "./types";
 import type { Condition } from "../kube/types";
@@ -136,6 +138,14 @@ export function appHealth(app: WebApplication): Health {
     return health("degraded", pods.message || "A pod isn't well.");
   }
 
+  // Running, but not everywhere it was asked to be: a hostname Cirrus
+  // won't serve. Not something waiting fixes, and not a failure of the
+  // application either.
+  const hostnames = findCondition(conditions, CONDITION_HOSTNAMES);
+  if (hostnames?.status === "False") {
+    return health("degraded", hostnames.message || "One of its hostnames isn't served.");
+  }
+
   if (ready?.status === "True" && pods?.status !== "False") {
     return health("healthy");
   }
@@ -143,6 +153,21 @@ export function appHealth(app: WebApplication): Health {
   // What's still on its way, in the order Cirrus works through it
   const waiting = [...steps, pods].find((condition) => condition?.status === "False");
   return health("progressing", waiting?.message || waiting?.reason || ready?.message || undefined);
+}
+
+/**
+ * What to say about hostnames that are served but aren't under a
+ * domain the namespace holds, which a cluster enforcing that would
+ * stop serving. Nothing when there are none.
+ *
+ * @param app
+ * @returns
+ */
+export function unheldHostnames(app: WebApplication): string | undefined {
+  const hostnames = findCondition(app.status?.conditions, CONDITION_HOSTNAMES);
+  return hostnames?.status === "True" && hostnames.reason === HOSTNAMES_NOT_HELD
+    ? hostnames.message || "One of its hostnames isn't under a domain this namespace holds."
+    : undefined;
 }
 
 /**

@@ -80,6 +80,15 @@ rules:
   - apiGroups: ["community-cloud.technology"]
     resources: ["dnsproviders/status"]
     verbs: ["get", "patch", "update"]
+  # The domains namespaces say are theirs, read, and their status,
+  # which is where Cirrus says whether one is: it never makes or
+  # changes a Domain itself (operators/cirrus/src/domains)
+  - apiGroups: ["community-cloud.technology"]
+    resources: ["domains"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["community-cloud.technology"]
+    resources: ["domains/status"]
+    verbs: ["get", "patch", "update"]
   # Namespaces are read to learn what each may have. Each builder gets
   # one of its own, made and labelled here, and owned by the namespace
   # it builds for, which deletes it (operators/cirrus/src/forge/builder.rs)
@@ -215,6 +224,12 @@ rules:
   - apiGroups: ["community-cloud.technology"]
     resources: ["webapplications", "serviceofferings"]
     verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+  # Saying a domain is the namespace's. Never "domains/status": that's
+  # where Cirrus writes whether it is, once the domain's DNS proves it,
+  # and a role that could write it could give itself anyone's domain.
+  - apiGroups: ["community-cloud.technology"]
+    resources: ["domains"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
   # What Cirrus can give applications here. This is all of what an
   # agent's token (Meteorologist's Agents tab) may read beyond its
   # applications, since "edit" itself isn't bound to it.
@@ -239,7 +254,7 @@ metadata:
     rbac.authorization.k8s.io/aggregate-to-view: "true"
 rules:
   - apiGroups: ["community-cloud.technology"]
-    resources: ["webapplications", "serviceofferings"]
+    resources: ["webapplications", "serviceofferings", "domains"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["postgresql.cnpg.io"]
     resources: ["clusters"]

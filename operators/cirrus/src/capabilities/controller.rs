@@ -130,6 +130,13 @@ pub async fn run(client: Client, settings: Settings) {
             watcher::Config::default(),
             |offering| offered_to(&offering),
         )
+        // A domain proved or lapsed, so what the namespace may serve
+        // is right before anyone picks a hostname
+        .watches(
+            Api::<crate::domains::Domain>::all(context.client.clone()),
+            watcher::Config::default(),
+            move |domain| namespace_of(domain.metadata.namespace),
+        )
         .shutdown_on_signal()
         .run(reconcile, error_policy, context)
         .for_each(|result| async move {
@@ -181,6 +188,19 @@ async fn reconcile(namespace: Arc<Namespace>, ctx: Arc<Context>) -> Result<Actio
     // Closed to the other namespaces, or left open and why
     capabilities.isolation =
         Some(crate::isolation::ensure(&ctx.client, &ctx.settings, &name, namespace.labels()).await);
+    // What it may serve. Read-only here, and not worth failing the
+    // whole report over: the hostnames themselves are decided, strictly,
+    // when an application is reconciled.
+    capabilities.domains = match crate::domains::controller::grants(&ctx.client).await {
+        Ok(grants) => Some(super::Domains {
+            ownership: ctx.settings.hostname_ownership.as_str().to_string(),
+            held: super::held_domains(&grants, &name),
+        }),
+        Err(error) => {
+            tracing::warn!(namespace = %name, %error, "couldn't read who holds which domain");
+            None
+        }
+    };
     write(&ctx.client, &name, &capabilities).await?;
     Ok(Action::requeue(REQUEUE))
 }

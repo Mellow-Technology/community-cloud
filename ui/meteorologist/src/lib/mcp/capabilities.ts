@@ -19,6 +19,7 @@
  * that hasn't got to the namespace yet), nothing is held back: Cirrus
  * says what's wrong when it provisions, as it always has.
  */
+import type { DomainsReport } from "../domains/types";
 import { isForbidden, settle, type KubeClient } from "../kube/client";
 import { apiNames } from "../offerings/apis";
 import type { ApplicationChanges } from "./changes";
@@ -82,6 +83,10 @@ export interface Capabilities {
   // cluster's own. "failed" is one meant to be closed that isn't. Missing from a Cirrus before namespaces were closed
   // (operators/cirrus/src/isolation.rs)
   isolation?: { state: "closed" | "open" | "failed"; reason?: string };
+  // The domains the namespace holds, and whether its applications'
+  // hostnames have to be under one. Missing from a Cirrus before
+  // domains were held (operators/cirrus/src/domains).
+  domains?: DomainsReport;
   offerings: Array<{
     name: string;
     namespace: string;

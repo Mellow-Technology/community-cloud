@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use cirrus::capabilities;
 use cirrus::dns;
+use cirrus::domains;
 use cirrus::offerings;
 use cirrus::reconcile::{self, Context};
 use cirrus::settings::Settings;
@@ -50,6 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         result = server => result?,
         () = reconcile::run(client.clone(), settings.clone()) => {}
         () = dns::controller::run(client.clone(), settings.clone()) => {}
+        () = domains::controller::run(client.clone(), settings.clone()) => {}
         () = capabilities::controller::run(client.clone(), settings.clone()) => {}
         () = offerings::controller::run(client, settings) => {}
     }

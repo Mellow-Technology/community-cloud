@@ -56,6 +56,7 @@ import {
   type S3CredentialsSummary,
   type S3Identity,
 } from "../storage/types";
+import { DOMAIN_PLURAL, type Domain } from "../domains/types";
 import { OFFERING_PLURAL, type ServiceOffering } from "../offerings/types";
 import { GROUP, PLURAL, VERSION, type WebApplication } from "../webapp/types";
 import { KubeError, isNotFound, type KubeClient } from "./client";
@@ -350,6 +351,7 @@ function clientFor(config: KubeConfig): KubeClient {
   const rbac = config.makeApiClient(RbacAuthorizationV1Api);
   const webapps = { group: GROUP, version: VERSION, plural: PLURAL };
   const offerings = { group: GROUP, version: VERSION, plural: OFFERING_PLURAL };
+  const domains = { group: GROUP, version: VERSION, plural: DOMAIN_PLURAL };
   const buckets = { group: BUCKET_GROUP, version: BUCKET_VERSION, plural: BUCKET_PLURAL };
   const identities = { group: BUCKET_GROUP, version: BUCKET_VERSION, plural: "s3identities" };
   const credentialsKind = { group: BUCKET_GROUP, version: BUCKET_VERSION, plural: "s3credentials" };
@@ -754,6 +756,27 @@ function clientFor(config: KubeConfig): KubeClient {
             body: { apiVersion: `${GROUP}/${VERSION}`, kind: "ServiceOffering", ...offering },
           })) as ServiceOffering,
       ),
+
+    listDomains: async (namespace) =>
+      // A 404 means a Cirrus from before domains were held
+      (await optional(
+        async () => ((await custom.listNamespacedCustomObject({ ...domains, namespace })) as { items: Domain[] }).items,
+      )) ?? [],
+
+    createDomain: (domain) =>
+      attempt(
+        async () =>
+          (await custom.createNamespacedCustomObject({
+            ...domains,
+            namespace: domain.metadata.namespace ?? "",
+            body: { apiVersion: `${GROUP}/${VERSION}`, kind: "Domain", ...domain },
+          })) as Domain,
+      ),
+
+    deleteDomain: (namespace, name) =>
+      attempt(async () => {
+        await optional(() => custom.deleteNamespacedCustomObject({ ...domains, namespace, name }));
+      }),
 
     listBuckets: async (namespace) =>
       // A 404 means SeaweedFS's operator isn't installed, so there are none

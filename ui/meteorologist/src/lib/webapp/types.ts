@@ -37,6 +37,11 @@ export const CONDITION_ROLLED_OUT = "RolledOut";
 export const CONDITION_HEALTHY = "Healthy";
 export const CONDITION_WEBHOOK = "WebhookRegistered";
 export const CONDITION_RELEASE_CHECKED = "ReleaseChecked";
+// Whether it's served on every hostname it asks for. False when one is
+// refused; True with the reason below when one is served but isn't
+// under a domain its namespace holds (operators/cirrus/src/domains).
+export const CONDITION_HOSTNAMES = "HostnamesAccepted";
+export const HOSTNAMES_NOT_HELD = "NotHeld";
 
 export interface ImageSpec {
   repository: string;

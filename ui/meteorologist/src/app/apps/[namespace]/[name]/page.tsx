@@ -37,7 +37,7 @@ import { deletionSummary } from "@/lib/webapp/deletion";
 import { forgeStatus } from "@/lib/webapp/forge";
 import { allHeld, describeGpu, gpuSharing, gpuSupply } from "@/lib/webapp/gpu";
 import { readCapabilities } from "@/lib/mcp/capabilities";
-import { appHealth } from "@/lib/webapp/health";
+import { appHealth, unheldHostnames } from "@/lib/webapp/health";
 import { portLabel, requestedServices, specImage } from "@/lib/webapp/present";
 import { GROUP, PLURAL, STORAGE_TYPES, type StorageType } from "@/lib/webapp/types";
 import { when } from "@/lib/format";
@@ -113,6 +113,7 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
   const app = found.value;
   const health = appHealth(app);
   const forge = forgeStatus(app);
+  const unheld = unheldHostnames(app);
   const certificate = certificates.ok ? certificateStatus(app, findCertificate(app, certificates.value)) : undefined;
   const status = app.status;
   const gitlab = app.spec.source?.gitlab;
@@ -156,6 +157,11 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
       <Alert tone={health.tone} title={<HealthBadge health={health} />} className={styles.stats}>
         {health.message}
       </Alert>
+      {unheld !== undefined && (
+        <Alert tone="warning" title="A hostname outside this namespace's domains" className={styles.stats}>
+          {unheld}
+        </Alert>
+      )}
       <VolumeMoves
         namespace={appNamespace}
         name={app.metadata.name}

@@ -43,6 +43,7 @@ import { DNS_API_VERSION, DNS_KIND, DNS_NAMESPACE, type DnsProvider } from "../d
 import { CONNECTION_LABEL, URL_ANNOTATION } from "../gitlab/connections";
 import { RECORD_KEY, RECORD_LABEL, RECORD_NAMESPACE, type PackageRecord } from "../office";
 import { parseQuantity } from "../quantity";
+import type { Domain } from "../domains/types";
 import type { ServiceOffering } from "../offerings/types";
 import type { Bucket, S3CredentialsSummary, S3Identity } from "../storage/types";
 import { API_VERSION, GROUP, KIND, PLURAL, type WebApplication } from "../webapp/types";
@@ -77,6 +78,7 @@ interface FixtureStore {
   s3Identities: S3Identity[];
   s3Credentials: S3CredentialsSummary[];
   offerings: ServiceOffering[];
+  domains: Domain[];
   workloads: Map<string, Workload>;
   regions: string[];
   version: number;
@@ -418,6 +420,43 @@ function fixtureCredentials(
     phase: "Ready",
     reclaimPolicy: "Delete",
     createdAt: CREATED,
+  };
+}
+
+/**
+ * A Domain as Cirrus would report it, proved or still waiting.
+ *
+ * @param namespace
+ * @param name the domain
+ * @param state
+ * @returns
+ */
+function fixtureDomain(namespace: string, name: string, state: "verified" | "pending" | "missing"): Domain {
+  const record = `_community-cloud.${name}`;
+  const value = "community-cloud-verification=3f9a1c7e5b2d4086a1f0c3e9d7b65a42";
+  const how = `add a TXT record named ${record} with the value ${value}`;
+  const condition = {
+    verified: { status: "True" as const, reason: "Verified", message: "" },
+    pending: { status: "False" as const, reason: "Pending", message: `To prove ${name} is this namespace's, ${how}.` },
+    missing: {
+      status: "True" as const,
+      reason: "RecordMissing",
+      message: `The TXT record that proved ${name} has gone. The domain stays this namespace's until 2026-12-20T09:00:00Z; to keep it, ${how}.`,
+    },
+  }[state];
+  return {
+    apiVersion: "community-cloud.technology/v1alpha1",
+    kind: "Domain",
+    metadata: { name, namespace, generation: 1, creationTimestamp: CREATED },
+    spec: { domain: name },
+    status: {
+      record,
+      value,
+      verified: state !== "pending",
+      ...(state !== "pending" ? { verifiedDomain: name, verifiedAt: CREATED, lastSeen: CREATED } : {}),
+      lastChecked: CREATED,
+      conditions: [{ type: "Verified", ...condition, lastTransitionTime: CREATED }],
+    },
   };
 }
 
@@ -1061,6 +1100,13 @@ function seed(): FixtureStore {
       fixtureIdentity("seaweedfs", "anvadmin", { spec: { name: "anvAdmin" } }),
       fixtureIdentity("seaweedfs", "old-backups", { spec: { disabled: true } }),
     ],
+    // One proved, one still waiting for its record, and one whose
+    // record has gone
+    domains: [
+      fixtureDomain("team-shop", "shop.example.org", "verified"),
+      fixtureDomain("team-shop", "acme-outdoors.example", "pending"),
+      fixtureDomain("team-shop", "old-shop.example", "missing"),
+    ],
     offerings: [
       fixtureOffering("cc-office", "tracker", {
         ownerReferences: [{ kind: "WebApplication", name: "tracker" }],
@@ -1250,6 +1296,16 @@ function fixtureForgeReport(namespace: string): ForgeReport {
   };
 }
 
+// The domains each namespace holds: cc-office the cluster's own, by
+// its annotation, less the part team-shop proved for itself
+const FIXTURE_HELD: Record<string, NonNullable<Capabilities["domains"]>["held"]> = {
+  "cc-office": [{ domain: "example.org", source: "granted", except: ["shop.example.org"] }],
+  "team-shop": [
+    { domain: "old-shop.example", source: "verified" },
+    { domain: "shop.example.org", source: "verified" },
+  ],
+};
+
 /**
  * A cirrus-capabilities ConfigMap, as Cirrus writes it, with
  * everything available but the services given, which aren't for the
@@ -1288,6 +1344,7 @@ function capabilitiesFor(
     ],
     ingress: { available: true, reason: "A person gives an application its hostnames, in Meteorologist." },
     egress: { restricted: false },
+    domains: { ownership: "enforce", held: FIXTURE_HELD[namespace] ?? [] },
     offerings: [
       { name: "tracker", namespace: "cc-office", title: "Tracker API", protocol: "http", ready: true },
       { name: "cache", namespace: "cc-office", title: "Shared Redis", protocol: "redis", ready: true },
@@ -1340,7 +1397,7 @@ function store(): FixtureStore {
   const holder = globalThis as typeof globalThis & { __meteorologistFixtures?: FixtureStore };
   // A store from before this module last changed shape is started
   // again rather than read half-formed
-  if (holder.__meteorologistFixtures?.agents === undefined) {
+  if (holder.__meteorologistFixtures?.agents === undefined || holder.__meteorologistFixtures.domains === undefined) {
     holder.__meteorologistFixtures = seed();
   }
   return holder.__meteorologistFixtures;
@@ -1469,6 +1526,18 @@ export function limitedToNamespaces(client: KubeClient, allowed: string[]): Kube
       return client.listSecrets(namespace);
     },
     listBuckets: scoped("buckets", client.listBuckets),
+    listDomains: async (namespace) => {
+      within("domains", namespace);
+      return client.listDomains(namespace);
+    },
+    createDomain: async (domain) => {
+      within("domains", domain.metadata.namespace);
+      return client.createDomain(domain);
+    },
+    deleteDomain: async (namespace, name) => {
+      within("domains", namespace);
+      return client.deleteDomain(namespace, name);
+    },
     listServiceOfferings: scoped("serviceofferings", client.listServiceOfferings),
     getServiceOffering: async (namespace, name) => {
       within("serviceofferings", namespace);
@@ -1600,6 +1669,30 @@ export function fixtureClient(): KubeClient {
         store().version += 1;
       }
       return copy(ns);
+    },
+
+    listDomains: async (namespace) => copy(store().domains.filter((each) => each.metadata.namespace === namespace)),
+
+    createDomain: async (domain) => {
+      const namespace = domain.metadata.namespace ?? "";
+      requireNamespace(namespace);
+      if (
+        store().domains.some(
+          (each) => each.metadata.namespace === namespace && each.metadata.name === domain.metadata.name,
+        )
+      ) {
+        throw new KubeError(409, `domains "${domain.metadata.name}" already exists`, "AlreadyExists");
+      }
+      // As Cirrus leaves a new one: the record to add, and waiting
+      const created = fixtureDomain(namespace, domain.spec.domain, "pending");
+      store().domains.push(created);
+      return copy(created);
+    },
+
+    deleteDomain: async (namespace, name) => {
+      store().domains = store().domains.filter(
+        (each) => !(each.metadata.namespace === namespace && each.metadata.name === name),
+      );
     },
 
     listServiceOfferings: async (namespace) =>

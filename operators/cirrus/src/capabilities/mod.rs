@@ -160,6 +160,62 @@ pub struct Capabilities {
     /// (../isolation.rs)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isolation: Option<crate::isolation::Isolation>,
+    /// The domains the namespace holds, and whether its applications'
+    /// hostnames have to be under one (../domains/)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domains: Option<Domains>,
+}
+
+/// What a namespace may serve.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Domains {
+    /// "enforce": a hostname outside these isn't served. "report": it
+    /// is, and the application says so. "off": nothing is checked.
+    pub ownership: String,
+    pub held: Vec<HeldDomain>,
+}
+
+/// One domain a namespace holds.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldDomain {
+    pub domain: String,
+    /// "verified" by a TXT record, "granted" by the Namespace's
+    /// annotation, or "dns" for a DnsProvider's
+    pub source: String,
+    /// Parts of it that aren't the namespace's
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub except: Vec<String>,
+}
+
+/// The domains `namespace` holds among every grant on the cluster,
+/// with the parts of each another namespace holds more narrowly.
+pub fn held_domains(grants: &[crate::domains::ownership::Grant], namespace: &str) -> Vec<HeldDomain> {
+    use crate::domains::ownership::within;
+    let mut held: Vec<HeldDomain> = Vec::new();
+    for grant in grants.iter().filter(|grant| grant.namespace == namespace) {
+        if held.iter().any(|known| known.domain == grant.domain) {
+            continue;
+        }
+        let mut except: Vec<String> = grant.exclude.clone();
+        except.extend(
+            grants
+                .iter()
+                .filter(|other| other.namespace != namespace)
+                .filter(|other| other.domain != grant.domain && within(&other.domain, &grant.domain))
+                .map(|other| other.domain.clone()),
+        );
+        except.sort();
+        except.dedup();
+        held.push(HeldDomain {
+            domain: grant.domain.clone(),
+            source: grant.source.as_str().to_string(),
+            except,
+        });
+    }
+    held.sort_by(|a, b| a.domain.cmp(&b.domain));
+    held
 }
 
 /// One vendor's GPUs across the cluster.
@@ -392,6 +448,7 @@ pub fn decide(facts: &Facts) -> Capabilities {
         forge: None,
         gitlab_builder: None,
         isolation: None,
+        domains: None,
         services: Services {
             postgres,
             rabbitmq,
@@ -670,5 +727,28 @@ mod tests {
         assert_eq!(json["storage"][0]["storageClass"], "cc-local-ssd-fast");
         assert_eq!(json["storage"][0]["type"], "fast");
         assert_eq!(json["services"]["postgres"], json!({"available": true}));
+    }
+
+    #[test]
+    fn a_namespaces_domains_say_what_isnt_its_own() {
+        use crate::domains::ownership::{Grant, Source};
+        let mut dns = Grant::new("team", "acme.example", Source::Dns);
+        dns.exclude = vec!["internal.acme.example".into()];
+        let grants = [
+            dns,
+            Grant::new("team", "acme.example", Source::Verified),
+            Grant::new("team", "shop.example", Source::Granted),
+            Grant::new("other", "blog.acme.example", Source::Verified),
+            Grant::new("other", "elsewhere.example", Source::Verified),
+        ];
+        let held = held_domains(&grants, "team");
+        assert_eq!(held.len(), 2);
+        assert_eq!(held[0].domain, "acme.example");
+        assert_eq!(held[0].source, "dns");
+        assert_eq!(held[0].except, ["blog.acme.example", "internal.acme.example"]);
+        assert_eq!(held[1].domain, "shop.example");
+        assert!(held[1].except.is_empty());
+        // Nothing of another namespace's own is shown
+        assert!(held_domains(&grants, "nobody").is_empty());
     }
 }

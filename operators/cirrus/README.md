@@ -7,7 +7,7 @@ services the cluster already runs:
 | Asked for | What Cirrus makes | Through |
 |---|---|---|
 | always | a Deployment and a Service | Kubernetes |
-| `hostnames` | a ListenerSet on `cc-letsencrypt-web-gateway`, a route, an HTTP→HTTPS redirect, and a certificate | the Gateway API, cert-manager |
+| `hostnames` | a ListenerSet on `cc-letsencrypt-web-gateway`, a route, an HTTP→HTTPS redirect, and a certificate, for each hostname its namespace [holds](#whose-hostname-it-is) | the Gateway API, cert-manager |
 | `postgres: {}` | a role and a database in the namespace's own Postgres, `cirrus-postgres` | CloudNativePG |
 | `bucket: {}` | a bucket, an S3 user limited to it, and its keys | the SeaweedFS operator |
 | `rabbitmq: {}` | a vhost, and a user limited to it | RabbitMQ's topology operator |
@@ -67,6 +67,7 @@ More in [examples/](./examples):
 | [`internal-api.yaml`](./examples/internal-api.yaml) | No hostname, a self-managed GitLab, a release branch and a custom image tag |
 | [`uploads-app.yaml`](./examples/uploads-app.yaml) | Volumes: uploads on spinning disks and a cache on NVMe |
 | [`connected-apps.yaml`](./examples/connected-apps.yaml) | Connections: one application offering itself to another namespace, another connecting to it, and an offering written by hand for a Redis |
+| [`domain.yaml`](./examples/domain.yaml) | A namespace proving a domain is its own, and an application served under it |
 | [`dns-provider.yaml`](./examples/dns-provider.yaml) | A DnsProvider publishing one namespace's hostnames in Cloudflare, and its credentials |
 
 `tests/examples.rs` reads every WebApplication and DnsProvider in there with the
@@ -705,6 +706,102 @@ Cirrus checks for them rather than adding them itself:
 Without the label, `Provisioned` is False and says which label is
 missing.
 
+### Whose hostname it is
+
+An application is served on a hostname only when its namespace holds a
+domain the hostname is under (`src/domains/`). Without that, any
+namespace could name any hostname, and Cirrus would make the listener
+and ask for the certificate: one tenant could take a name another
+serves, or get a certificate for any name that points at the cluster.
+
+A namespace holds a domain in one of three ways:
+
+| How | Who can | For |
+|---|---|---|
+| A `Domain` in the namespace, proved by a TXT record | anyone who can deploy there | people bringing a domain of their own |
+| The Namespace's annotation, `network.community-cloud.technology/domains: "acme.example, shop.example"` | whoever can change the Namespace, so cluster admins | the cluster's own names, and domains its owner vouches for |
+| A `DnsProvider` listing the namespace | cluster admins | domains whose records Cirrus already publishes |
+
+**Proving a domain.** A Domain says which one:
+
+```yaml
+apiVersion: community-cloud.technology/v1alpha1
+kind: Domain
+metadata:
+  name: acme.example
+  namespace: team-a
+spec:
+  domain: acme.example
+```
+
+Cirrus answers in its status with the record to publish:
+
+```
+$ kubectl -n team-a get domain acme.example -o jsonpath='{.status.record} {.status.value}'
+_community-cloud.acme.example community-cloud-verification=01e5cb65722417811930b4b40a1210ae
+```
+
+Once that TXT record is in the domain's DNS, `status.verified` turns
+true and the domain is the namespace's, along with every name under it.
+It's looked for every 20 seconds for a Domain's first quarter of an
+hour, then every five minutes.
+
+- The value is made from the namespace's UID and the domain. It's
+  nothing secret: it's no use without the domain's DNS, and since it
+  differs per namespace, one tenant's record proves nothing for
+  another, or for a namespace made later under the same name.
+- `status.verified` is the only thing that grants, and only Cirrus
+  writes it. The roles a tenant is bound to cover `domains` and not
+  `domains/status`; `installer/src/test/cirrus.test.ts` keeps it so.
+- The record is checked again every six hours. One that has gone
+  starts a week's grace, said in the `Verified` condition
+  (`RecordMissing`), before the domain lapses. Only the DNS answering
+  that it isn't there counts: a resolver that can't be reached changes
+  nothing, however long it goes on.
+- A domain can be proved for a single name, `shop.acme.example`, by
+  someone who controls only that. The record goes at
+  `_community-cloud.shop.acme.example`.
+
+**Which namespace a hostname belongs to.** Whoever holds the narrowest
+domain it's under. A namespace holding `acme.example` holds
+`shop.acme.example` too, until another holds `shop.acme.example`
+itself. Two namespaces can hold the same domain, when its owner proved
+it for both or a cluster admin said so, and then either may serve under
+it.
+
+**One hostname, one application.** Whatever the domains say, a
+hostname something already serves is refused to anyone else: whoever
+serves it keeps it, and of two that both do, the older. What isn't a
+WebApplication's (the cluster's own services, a ListenerSet made by
+hand) is never given up.
+
+**What happens to a hostname that's refused.** It gets no listener, no
+route and no certificate. The application's other hostnames are served
+as usual, and its rollout isn't held up. `HostnamesAccepted` is False
+and says which and why, and the application isn't `Ready`.
+
+`CIRRUS_HOSTNAME_OWNERSHIP` (`values.hostnameOwnership` in the
+installer's configuration) says how strict this is:
+
+| | A hostname its namespace doesn't hold | A hostname something else serves |
+|---|---|---|
+| `report` (the default) | served; `HostnamesAccepted` is True with the reason `NotHeld` and says which | refused |
+| `enforce` | refused | refused |
+| `off` | served | served |
+
+`report` is the default so that a cluster whose applications had
+hostnames before this isn't taken off the air by an upgrade. On a
+cluster other people's applications share, give each namespace its
+domains, wait until no application says `NotHeld`, and switch to
+`enforce`.
+
+The namespace's capabilities report lists what it holds, under
+`domains`, with the parts of each that another namespace holds.
+
+Not checked: a hostname served by something that isn't a
+WebApplication. A tenant bound to `edit` can't make ListenerSets or
+HTTPRoutes, so that's the cluster's owner's to decide.
+
 ### Closed to other namespaces
 
 A namespace is a tenant, and Cirrus makes the network agree, for each
@@ -1134,6 +1231,8 @@ names the installer uses.
 | `CIRRUS_NAMESPACE_POLICIES` | `labelled`: a namespace labelled `network.community-cloud.technology/isolation: "on"` gets a CiliumNetworkPolicy closing it to the others. `all` closes every namespace that isn't the cluster's own or labelled `"off"`. `false` takes the policies away |
 | `CIRRUS_TRUSTED_NAMESPACES` | the namespaces let in to every closed one by name: Prometheus's, `cnpg-system`, `rabbitmq-system`, `tailscale`. Commas between; replaces the list. Namespaces labelled `network.community-cloud.technology/trusted: "true"` are let in as well |
 | `CIRRUS_BUILDER_POLICIES` | `true`: each builds namespace gets policies limiting what a build can reach. `false` takes them away |
+| `CIRRUS_HOSTNAME_OWNERSHIP` | `report`: a hostname outside its namespace's domains is served and said to be. `enforce` refuses it; `off` checks nothing. See [Whose hostname it is](#whose-hostname-it-is) |
+| `CIRRUS_DNS_RESOLVERS` | the pod's own resolvers. Others to ask for a Domain's TXT record, by address, with commas between: `9.9.9.9, 10.0.0.2:5353` |
 | `RUST_LOG` | `info` |
 
 ## Developing
@@ -1141,7 +1240,7 @@ names the installer uses.
 ```bash
 cargo test                       # unit tests, plus a check that the CRD is current
 cargo clippy --all-targets -- -D warnings
-cargo run --bin crdgen > ../../k8s/operators/cirrus/Cirrus.crd.yaml   # after changing src/crd.rs or src/dns/mod.rs
+cargo run --bin crdgen > ../../k8s/operators/cirrus/Cirrus.crd.yaml   # after changing src/crd.rs, src/dns/mod.rs, src/offerings/mod.rs or src/domains/mod.rs
 docker build -t cirrus:dev .
 ```
 
@@ -1153,6 +1252,7 @@ cluster, not a real one.
 |---|---|
 | `src/crd.rs` | The WebApplication types; the CRD is generated from them |
 | `src/dns/` | DnsProvider: its types, the domain conflict check, the ExternalDNS it runs, and its controller |
+| `src/domains/` | Domain: proving a domain by its TXT record, who holds which, and which hostnames an application is given |
 | `src/reconcile/` | The reconciler. `mod.rs` runs the steps in order, with one module per thing it makes |
 | `src/forge/` | GitLab: webhooks, pipelines, registry digests |
 | `src/webhook.rs` | The HTTP server: `/hooks/gitlab/<namespace>/<name>`, `/healthz`, `/readyz` |
@@ -1193,3 +1293,8 @@ script won't go out before it.
   out numbers safely needs a design of its own.
 - Forges other than GitLab and Forgejo. `src/forge/` is where they'd go.
 - Leader election. Cirrus runs as one replica.
+- Refusing a hostname when the WebApplication is saved. It's refused
+  when Cirrus reconciles it, and said in a condition; an admission
+  webhook would say so at once.
+- A hostname made up for an application, under a domain the cluster
+  holds, so one can be reached before anyone touches DNS.

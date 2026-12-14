@@ -1,0 +1,42 @@
+# A namespace proving a domain is its own, and an application served
+# under it.
+#
+# Cirrus writes the TXT record to publish into the Domain's status:
+#   kubectl -n team-a get domain acme.example \
+#     -o jsonpath='{.status.record} {.status.value}'
+# Once that record is in acme.example's DNS, the domain is team-a's and
+# the application below is served on shop.acme.example. Until then,
+# on a cluster that enforces domains, it runs but isn't reachable from
+# outside, and its HostnamesAccepted condition says why.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-a
+  labels:
+    # For any hostname at all: the label the cluster Gateway looks for
+    whereWereGoing: "weDontNeedRoads"
+  # The other way to hold a domain, for whoever can change the
+  # Namespace: no proof asked.
+  # annotations:
+  #   network.community-cloud.technology/domains: "acme.example"
+---
+apiVersion: community-cloud.technology/v1alpha1
+kind: Domain
+metadata:
+  name: acme.example
+  namespace: team-a
+spec:
+  domain: acme.example
+---
+apiVersion: community-cloud.technology/v1alpha1
+kind: WebApplication
+metadata:
+  name: shop
+  namespace: team-a
+spec:
+  image:
+    repository: ghcr.io/acme/shop
+    tag: "1.4.0"
+  port: 8080
+  hostnames:
+    - shop.acme.example
