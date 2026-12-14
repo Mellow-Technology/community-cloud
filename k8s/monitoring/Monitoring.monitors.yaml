@@ -1,5 +1,7 @@
 # What Prometheus scrapes beyond what the chart sets up for itself:
-# the parts of the cluster everything else stands on.
+# the parts of the cluster everything else stands on, and the shared
+# services in cc-office the applications use. SeaweedFS isn't here: its
+# operator makes its own monitors; see k8s/monitoring/README.md.
 #
 # These are here rather than switched on in each component's own chart
 # because those charts go first. ServiceMonitor and PodMonitor arrive
@@ -122,3 +124,108 @@ spec:
       relabelings:
         - sourceLabels: [__meta_kubernetes_pod_node_name]
           targetLabel: node
+---
+# Every RabbitMQ the Cluster Operator runs. RabbitMQ serves its own
+# metrics, on the "prometheus" port of the Service the operator makes.
+# "/metrics" adds up the figures for every queue, so the second endpoint
+# asks for how many messages are in each one, and nothing else about
+# them, to show which queue a backlog is in. It's labelled apart so the
+# two scrapes' "up" and build info don't collide. The headless "-nodes"
+# Service has the same labels but not the port, so it's left alone.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: rabbitmq
+  namespace: community-cloud
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  namespaceSelector:
+    any: true
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: rabbitmq
+      app.kubernetes.io/part-of: rabbitmq
+  endpoints:
+    - port: prometheus
+      path: /metrics
+    - port: prometheus
+      path: /metrics/detailed
+      params:
+        family: [queue_coarse_metrics]
+      relabelings:
+        - targetLabel: endpoint
+          replacement: prometheus-detailed
+---
+# Authentik's server and worker. Both pods already have a "metrics"
+# port, so this scrapes them directly rather than switching on the
+# chart's metrics Services, which would mean running the authentik
+# package again for nothing the pods don't already offer.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: authentik
+  namespace: community-cloud
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  namespaceSelector:
+    matchNames: [cc-office]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: authentik
+      app.kubernetes.io/instance: authentik
+  podMetricsEndpoints:
+    - port: metrics
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_component]
+          targetLabel: component
+---
+# cc-mariadb, through the mysqld-exporter Deployment the operator runs
+# beside it. The exporter asks the database it's given in "target", so
+# there's one of these for each replica; cc-mariadb has one. Written
+# here rather than made by the operator because the operator would
+# keep failing to make it until this package's CRDs exist; see
+# k8s/apps/office/MariaDB.yaml.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: mariadb
+  namespace: community-cloud
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  namespaceSelector:
+    matchNames: [cc-office]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: exporter
+      app.kubernetes.io/instance: cc-mariadb-metrics
+  endpoints:
+    - port: metrics
+      path: /probe
+      params:
+        target: ["cc-mariadb-0.cc-mariadb-internal:3306"]
+      relabelings:
+        - targetLabel: instance
+          replacement: cc-mariadb-0
+---
+# The Redis in cc-office, through the exporter beside it in its pod.
+# The operator gives the exporter a Service of its own, "redis-metrics",
+# so that nothing scraping touches Redis's own port.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: redis
+  namespace: community-cloud
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  namespaceSelector:
+    matchNames: [cc-office]
+  selector:
+    matchLabels:
+      app: redis
+      app.kubernetes.io/component: metrics
+  endpoints:
+    - port: redis-exporter

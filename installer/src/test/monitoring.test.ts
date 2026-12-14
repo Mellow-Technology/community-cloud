@@ -293,3 +293,62 @@ describe("the double braces", async () => {
     assert.equal(dashboards.metadata.labels.grafana_dashboard, "1");
   });
 });
+
+describe("the shared services' metrics", async () => {
+  const config = await withMail();
+  const monitors = render(config, "embed://monitoring/Monitoring.monitors.yaml");
+  const monitor = (name: string) => monitors.find((each) => each.metadata.name === name);
+
+  it("scrapes RabbitMQ on the port its operator names, twice without colliding", () => {
+    const [aggregate, detailed] = monitor("rabbitmq").spec.endpoints;
+    assert.equal(aggregate.port, "prometheus");
+    assert.equal(detailed.port, "prometheus");
+    assert.deepEqual(detailed.params.family, ["queue_coarse_metrics"]);
+    assert.notEqual(detailed.relabelings?.[0]?.replacement, undefined);
+  });
+
+  it("scrapes Authentik's pods without the chart's metrics Services", () => {
+    const [authentikValues] = render(config, "embed://apps/authentik/Authentik.values.yaml");
+    assert.equal(authentikValues.server.metrics, undefined);
+    assert.equal(monitor("authentik").spec.podMetricsEndpoints[0].port, "metrics");
+  });
+
+  it("leaves MariaDB's monitor to this package, so the operator doesn't wait on its CRDs", () => {
+    const [mariadb] = render(config, "embed://apps/office/MariaDB.yaml");
+    assert.equal(mariadb.spec.metrics.enabled, true);
+    assert.equal(mariadb.spec.metrics.serviceMonitor.enabled, false);
+
+    // The operator's names: "<name>-metrics" for the exporter, and
+    // "<name>-internal" for the headless Service its pods are under
+    const spec = monitor("mariadb").spec;
+    assert.equal(spec.selector.matchLabels["app.kubernetes.io/instance"], `${mariadb.metadata.name}-metrics`);
+    assert.deepEqual(spec.namespaceSelector.matchNames, [mariadb.metadata.namespace]);
+    assert.equal(spec.endpoints.length, mariadb.spec.replicas);
+    assert.deepEqual(spec.endpoints[0].params.target, [`${mariadb.metadata.name}-0.${mariadb.metadata.name}-internal:3306`]);
+  });
+
+  it("runs a pinned exporter beside Redis, and scrapes the port the operator names", () => {
+    const [redis] = render(config, "embed://apps/office/RedisStandalone.yaml");
+    assert.equal(redis.spec.redisExporter.enabled, true);
+    assert.match(redis.spec.redisExporter.image, /:v\d+\.\d+\.\d+$/);
+    const spec = monitor("redis").spec;
+    assert.equal(spec.selector.matchLabels.app, redis.metadata.name);
+    assert.deepEqual(spec.namespaceSelector.matchNames, [redis.metadata.namespace]);
+    assert.equal(spec.endpoints[0].port, "redis-exporter");
+  });
+
+  it("asks every SeaweedFS component for metrics, which its operator makes monitors for", () => {
+    const [seaweed] = render(config, "embed://storage/SeaweedFS/SeaweedFS.yaml");
+    for (const component of ["master", "volume", "filer", "s3"]) {
+      assert.equal(typeof seaweed.spec[component].metricsPort, "number", component);
+    }
+    assert.ok(!monitors.some((each) => each.spec.namespaceSelector?.matchNames?.includes("seaweedfs")));
+  });
+
+  it("has a dashboard for each that doesn't ship its own", () => {
+    const [dashboards] = render(config, "embed://monitoring/Monitoring.dashboards.yaml");
+    for (const name of ["rabbitmq", "authentik", "mariadb", "redis"]) {
+      assert.ok(dashboards.data[`${name}.json`], name);
+    }
+  });
+});

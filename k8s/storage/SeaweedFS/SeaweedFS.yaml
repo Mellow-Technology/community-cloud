@@ -110,6 +110,13 @@ spec:
         requests:
           storage: 1Gi
 
+    # Prometheus metrics, which the operator makes ServiceMonitors for
+    # when the monitoring package's CRDs exist. Each component is in
+    # pods of its own, so they can all use the same port. Adding or
+    # changing a metrics port restarts that component's pods, and
+    # there's one filer and one S3 gateway, so S3 is briefly down.
+    metricsPort: 9327
+
     requests:
       cpu: 50m
       memory: 128Mi
@@ -121,6 +128,9 @@ spec:
   volume:
     replicas: {{ .Values.objectStorageShape.volumeServers }}
     storageClassName: cc-local-ssd-fast
+
+    # Metrics, on a port of its own; see the master's
+    metricsPort: 9327
 
     # One to a node. Two copies of something on one node's disk are one
     # copy as far as losing that node goes, and SeaweedFS can't tell.
@@ -163,6 +173,9 @@ spec:
     extraArgs: {{ .Values.objectStorageHome.filerArgs }}
 {{ end }}
 
+    # Metrics, on a port of its own; see the master's
+    metricsPort: 9327
+
     # The names of everything stored, which buckets there are, and the
     # identities and keys applications sign in with. Kept on the
     # filer's own disk, which is why there's one filer: a second would
@@ -202,6 +215,10 @@ spec:
                   app.kubernetes.io/component: filer
                   app.kubernetes.io/instance: seaweed
 {{ end }}
+
+    # Metrics, on a port of its own; see the master's
+    metricsPort: 9327
+
     requests:
       cpu: 50m
       memory: 128Mi

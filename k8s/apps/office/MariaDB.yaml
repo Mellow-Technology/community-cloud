@@ -56,3 +56,21 @@ spec:
     requests:
       cpu: 250m
       memory: 512Mi
+
+  # mysqld-exporter, as a Deployment of its own that the operator runs
+  # with a user it makes for it. Turning this on doesn't touch the
+  # database's pod. The operator would also make the ServiceMonitor,
+  # but it keeps retrying, and warning, until the monitoring package's
+  # CRDs exist, and this can be installed first; so that's off, and the
+  # monitor is in k8s/monitoring/Monitoring.monitors.yaml instead.
+  metrics:
+    enabled: true
+    exporter:
+      nodeSelector:
+        node-role.kubernetes.io/worker: worker
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+    serviceMonitor:
+      enabled: false

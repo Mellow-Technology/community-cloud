@@ -23,9 +23,9 @@ kubectl -n community-cloud port-forward svc/monitoring-kube-prometheus-alertmana
 | `Monitoring.values.yaml` | Helm values: storage, retention, Grafana's sign in, Alertmanager's mail. |
 | `Monitoring.blueprint.yaml` | Grafana's client in Authentik — a blueprint, not a manifest. |
 | `Monitoring.network.yaml` | The ListenerSet and routes for Grafana. |
-| `Monitoring.monitors.yaml` | What's scraped beyond the chart's own: Cilium, cert-manager, CloudNativePG and TopoLVM. |
+| `Monitoring.monitors.yaml` | What's scraped beyond the chart's own; see below. |
 | `Monitoring.rules.yaml` | Alerts of our own, for certificates and node storage. |
-| `Monitoring.dashboards.yaml` | Dashboards for what doesn't ship its own. |
+| `Monitoring.dashboards.yaml` | Dashboards for what doesn't ship its own: certificates, node storage, RabbitMQ, Authentik, MariaDB and Redis. |
 
 ## Alerts
 
@@ -35,6 +35,39 @@ Alertmanager still runs and Grafana still shows what's firing, but
 nobody is told.
 
 ## Metrics
+
+What Prometheus scrapes, and where the monitor for it comes from:
+
+| What | Monitor | Dashboard |
+|---|---|---|
+| Kubernetes: API server, kubelets, CoreDNS, kube-state-metrics, node-exporter | the chart | the chart |
+| Prometheus, Alertmanager, Grafana and the Prometheus operator | the chart | the chart |
+| Cilium's agents and operator | `Monitoring.monitors.yaml` | Cilium's chart |
+| cert-manager | `Monitoring.monitors.yaml` | Certificates |
+| CloudNativePG, and every Postgres it runs | `Monitoring.monitors.yaml` | CloudNativePG's chart |
+| TopoLVM's node pods | `Monitoring.monitors.yaml` | Node storage |
+| Every RabbitMQ the Cluster Operator runs | `Monitoring.monitors.yaml` | RabbitMQ |
+| Authentik's server and worker | `Monitoring.monitors.yaml` | Authentik |
+| cc-mariadb, through the exporter its operator runs | `Monitoring.monitors.yaml` | MariaDB |
+| The Redis in cc-office, through an exporter beside it | `Monitoring.monitors.yaml` | Redis |
+| SeaweedFS's masters, volume servers, filer and S3 gateway | its operator | its operator's chart |
+
+Monitors are written here, not switched on in each component's own
+chart or resource, because most of those are installed before this
+package and its CRDs. SeaweedFS is the exception: its operator makes
+its monitors itself, and quietly doesn't when the CRD is missing. It
+only looks once, when it starts, so on a cluster where `seaweedfs` was
+installed before `monitoring` it needs a restart before SeaweedFS is
+scraped:
+
+```sh
+kubectl -n seaweedfs rollout restart deployment/seaweedfs-operator
+```
+
+Restarting the operator doesn't restart SeaweedFS. Turning on metrics
+in the first place does: a metrics port changes each component's
+command, and so its pods, and so does adding Redis's exporter, which
+is in the Redis pod. Both are a short outage for whatever uses them.
 
 K3s keeps the controller manager and the scheduler inside its own
 process, on localhost, and Cilium replaces kube-proxy, so those are left
