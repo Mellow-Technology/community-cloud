@@ -29,6 +29,19 @@ spec:
       requests:
         cpu: 1
         memory: 512Mi
+  # Redis doesn't serve metrics itself, so redis_exporter runs beside it
+  # in its pod, on 9121, with the password the operator hands it. The
+  # operator gives it a Service of its own, "redis-metrics", which
+  # k8s/monitoring/Monitoring.monitors.yaml scrapes. Adding or changing
+  # this restarts Redis, a short outage for everything using it.
+  redisExporter:
+    enabled: true
+    image: oliver006/redis_exporter:v1.97.0
+    imagePullPolicy: IfNotPresent
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
   storage:
     volumeClaimTemplate:
       spec:
