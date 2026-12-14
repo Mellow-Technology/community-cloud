@@ -35,6 +35,19 @@ entries:
       branding_default_flow_background: {{ .Values.branding.background | quote }}
 {{ end }}
       branding_custom_css: |
+        /* The typefaces Meteorologist and the website are set in, so
+           everyone sees the same page whatever their machine has. From
+           Google Fonts, which is the one thing here fetched from
+           somewhere else. An import has to come before every rule, and
+           counts only in the page's own copy of this sheet: the copies
+           in shadow roots ignore it, and the faces it loads reach them
+           anyway. One import a family, since Authentik writes an
+           ampersand into the page as an escape CSS doesn't read, which
+           breaks an address that asks for several at once. */
+        @import url("https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600");
+        @import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600");
+        @import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Mono");
+
         /* Community Cloud's look for Authentik: GUI Mellow's colours, type and
            shapes, which Meteorologist and the Prime palette of the website
            share. Authentik puts this sheet in the page and in every

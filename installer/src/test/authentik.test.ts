@@ -60,10 +60,25 @@ describe("the authentik package", () => {
     assert.equal(plain.attrs.branding_title, "Community Cloud");
     assert.equal(flow.attrs.title, "Welcome to Community Cloud!");
 
-    // The stylesheet carries both themes, and no address but its own
-    // data: nothing on the sign in page is fetched from anywhere else
-    assert.match(plain.attrs.branding_custom_css, /html\[data-theme="dark"\]/);
-    assert.doesNotMatch(plain.attrs.branding_custom_css, /https?:\/\/(?!www\.w3\.org)/);
+    // The stylesheet carries both themes. Its typefaces are imported,
+    // before any rule or the import doesn't count, and they're the only
+    // thing it fetches from anywhere else
+    const css: string = plain.attrs.branding_custom_css;
+    assert.match(css, /html\[data-theme="dark"\]/);
+    assert.match(css.replace(/\/\*.*?\*\//gs, "").trim(), /^@import url\("https:\/\/fonts\.googleapis\.com\//);
+    for (const family of ["Space\\+Grotesk", "IBM\\+Plex\\+Sans", "IBM\\+Plex\\+Mono"]) {
+      assert.match(css, new RegExp(family));
+    }
+    assert.deepEqual(
+      [...new Set([...css.matchAll(/https?:\/\/([^/"')]+)/g)].map((match) => match[1]))].filter(
+        (host) => host !== "www.w3.org",
+      ),
+      ["fonts.googleapis.com"],
+    );
+
+    // Authentik writes "&" into the page as an escape CSS can't read,
+    // so no address in the stylesheet may have one
+    assert.doesNotMatch(css, /@import[^;]*&/);
 
     const [named, named_flow] = brand(
       configFrom({
