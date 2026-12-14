@@ -27,7 +27,8 @@
  * KUBELET_CONFIG.
  *
  * And the API server holds every namespace to Pod Security's baseline
- * unless it's exempt; see PodSecurity.ts.
+ * unless it's exempt; see PodSecurity.ts. It also keeps a log of who
+ * did what through it; see AuditLog.ts.
  *
  * Requires:
  * - curl
@@ -58,6 +59,7 @@ import {
 } from "./ClusterSignIn.ts";
 import { usesNebula } from "./NebulaNetwork.ts";
 import { PodSecurityCommands, PodSecurityVerify, buildPodSecurityArgs } from "./PodSecurity.ts";
+import { AuditLogCommands, AuditLogVerify, buildAuditLogArgs } from "./AuditLog.ts";
 import { DEFAULT_CLUSTER_CIDR } from "../../util/clusterNetwork.ts";
 
 // Where the install script comes from
@@ -424,6 +426,9 @@ function buildInstallExec(config: CloudConfig, context: any): string {
   // Pod Security's defaults and exemptions. See PodSecurity.ts.
   args.push(...buildPodSecurityArgs());
 
+  // A record of who does what through the API. See AuditLog.ts.
+  args.push(...buildAuditLogArgs());
+
   return [...args, ...(extraServerArgs !== undefined ? extraServerArgs : [])].join(" ");
 }
 
@@ -639,6 +644,7 @@ export const K3sCommands: CommandSpec[] = [
 
   // Before the server is installed, which reads them as it starts
   ...PodSecurityCommands,
+  ...AuditLogCommands,
 
   /**
    * Give the kubelet Community Cloud's own settings, before K3s is
@@ -904,4 +910,5 @@ export const K3sCommands: CommandSpec[] = [
   },
 
   PodSecurityVerify,
+  AuditLogVerify,
 ];

@@ -156,8 +156,15 @@ pub async fn forgejo_client(client: &Client, app: &WebApplication, source: &Forg
         (None, Some(url)) => (url.clone(), false),
         (None, None) => unreachable!("no url means the cluster's own Forgejo"),
     };
+    // The cluster's own is inside the cluster, at an address the
+    // cluster chose; any other is the application's choice
+    let forgejo = if is_builtin {
+        Forgejo::with_token(&base, &token)
+    } else {
+        Forgejo::elsewhere(&base, &token)
+    };
     Ok(ForgejoAccess {
-        forgejo: Forgejo::with_token(&base, &token),
+        forgejo,
         builtin: is_builtin,
     })
 }

@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import {
   LEGACY_PLACEMENT_ANNOTATION,
   NAMESPACE_AFFINITY_LABEL,
+  DEFAULT_QUOTA,
   NAMESPACE_REGION_LABEL,
   describePlacement,
   defaultPullSecrets,
@@ -20,17 +21,45 @@ import {
   type NamespaceForm,
 } from "./settings";
 
+// A form with every limit emptied, which is what someone who wants
+// none leaves
+const UNLIMITED = { quotaCpu: "", quotaMemory: "", quotaStorage: "", quotaNvidiaGpu: "", quotaAmdGpu: "" };
+
 /**
+ * A form with no quota but what the test gives it.
+ *
  * @param changes
  * @returns
  */
 function form(changes: Partial<NamespaceForm> = {}): NamespaceForm {
-  return { ...emptyNamespaceForm(), name: "team-shop", ...changes };
+  return { ...emptyNamespaceForm(), ...UNLIMITED, name: "team-shop", ...changes };
 }
 
 describe("the quota", () => {
   test("isn't made when nothing is limited", () => {
     expect(toResourceQuota(form())).toBeUndefined();
+  });
+
+  test("starts with limits on a new namespace, and no GPUs", () => {
+    const fresh = { ...emptyNamespaceForm(), name: "team-shop" };
+    expect(fresh).toMatchObject(DEFAULT_QUOTA);
+    expect(toResourceQuota(fresh)?.spec?.hard).toEqual({
+      "requests.cpu": "4",
+      "limits.memory": "8Gi",
+      "requests.storage": "50Gi",
+      "requests.nvidia.com/gpu": "0",
+      "requests.amd.com/gpu": "0",
+    });
+
+    // And is usable as it stands: a quota needs the container defaults
+    // that go with it, which a new form has
+    expect(validateNamespaceForm(fresh, true)).toEqual({});
+    expect(toLimitRange(fresh)).toBeDefined();
+  });
+
+  test("an existing namespace without a quota isn't shown the defaults as if it had them", () => {
+    const existing = toNamespaceForm("team-shop", {}, undefined, undefined, undefined);
+    expect(existing).toMatchObject(UNLIMITED);
   });
 
   test("reserves CPU, caps memory and counts storage", () => {

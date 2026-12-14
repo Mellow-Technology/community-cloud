@@ -191,6 +191,33 @@ Cirrus runs each namespace's builder in a namespace of its own,
 `cirrus-builds-<namespace>`, labelled `privileged`, which nobody else
 has a role in.
 
+#### The audit log
+
+Each server's API server keeps a log of who did what through the
+Kubernetes API, in `/var/lib/rancher/k3s/server/logs/audit.log`, which
+is root's alone. It's what answers "who deleted that" or "what did
+that token do" on a cluster other people have roles in.
+
+- Each line says who made a request, what for, on which resource, when,
+  and how the API server answered. It never holds what was sent or
+  returned, so no Secret's value is written to disk.
+- Left out is the cluster talking to itself: kubelets, the control
+  plane and service accounts reading and watching, and leases and
+  events. What any of them changes is kept, and so is everything a
+  person does, reads included.
+- The API server rotates it: files of 100 MB, ten of them, kept thirty
+  days, so a little over a gigabyte on each server at most.
+
+The policy is `k8s/k3s-config/Audit.policy.yaml`, written to
+`/etc/rancher/k3s/audit-policy.yaml` by the k3s bundle, which restarts
+K3s on a server the first time, and again whenever the policy changes.
+The doctor checks each server is started with it and that the log has
+been written to in the last quarter of an hour.
+
+```sh
+sudo tail -f /var/lib/rancher/k3s/server/logs/audit.log | jq 'select(.user.username | startswith("authentik:"))'
+```
+
 ### `network`
 
 Kernel networking settings sit at the top of this section; everything
@@ -567,6 +594,15 @@ nothing. A cluster shared with other people's applications wants
 `enforce`, once each namespace has been given or has proved its
 domains. See "Whose hostname it is" in Cirrus's README.
 
+`values.cirrusOutboundAllow` names the private addresses an
+application's forge or image registry may be at: names, names with
+everything under them, and networks, with commas between, such as
+`"gitlab.lan, *.corp.example, 10.20.0.0/16"`. Without it Cirrus only
+connects to public addresses on an application's say-so, so nobody can
+have it call the cluster's own services for them. The cluster's own
+Forgejo needs no entry. See "Where Cirrus will connect" in Cirrus's
+README.
+
 `meteorologist` installs Meteorologist, Community Cloud's web
 interface, into `community-cloud` on `values.domain.meteorologist`. It
 makes namespaces and WebApplications, and like Headlamp it signs people
@@ -741,6 +777,13 @@ removed and the `k3s` bundle has restarted K3s with the installer's.
   `authentik:<group>` for each of their Authentik groups. The prefix
   keeps an Authentik group from being taken for one of the cluster's
   own.
+- Since the username is who someone is, the `authentik` package keeps
+  people from changing their own (Authentik's "Allow users to change
+  username"), and the doctor checks it's still off: someone able to
+  rename themselves could take a name a role was bound to. An
+  administrator can still rename a person, and a binding left behind
+  for a name nobody has is theirs to remove; binding groups avoids
+  the question.
 - Only members of a group whose name starts `k8s-` get in at all, so
   being in Authentik for some other application isn't enough.
 - Members of `values.clusterAdminGroup`, `k8s-admins` by default, are

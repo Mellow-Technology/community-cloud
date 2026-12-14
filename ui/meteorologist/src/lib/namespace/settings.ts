@@ -122,10 +122,26 @@ export interface NamespaceForm {
 
 export type NamespaceFormErrors = Partial<Record<keyof NamespaceForm, string>>;
 
+// What a new namespace may use unless whoever makes it says otherwise.
+// A namespace is a tenant's, and one with no quota can take every
+// CPU, all the memory and all the disk the cluster has, from everyone
+// else on it. These are room for a handful of small applications and
+// a database: 4 CPUs reserved, 8Gi of memory, 50Gi of volumes. GPUs
+// are none, since a cluster has few and a quota is the only thing that
+// says who gets them. Each is a field on the form, there to be raised,
+// or emptied for no limit.
+export const DEFAULT_QUOTA = {
+  quotaCpu: "4",
+  quotaMemory: "8Gi",
+  quotaStorage: "50Gi",
+  quotaNvidiaGpu: "0",
+  quotaAmdGpu: "0",
+} as const;
+
 /**
- * A form for a new namespace. The container defaults are filled in,
- * since a quota is unusable without them, and they're small enough not
- * to matter when there isn't one.
+ * A form for a new namespace. The quota starts at DEFAULT_QUOTA, and
+ * the container defaults are filled in, since a quota is unusable
+ * without them.
  *
  * @returns
  */
@@ -135,11 +151,7 @@ export function emptyNamespaceForm(): NamespaceForm {
     capabilities: Object.fromEntries(CAPABILITIES.map((capability) => [capability.id, false])),
     region: "",
     affinity: "required",
-    quotaCpu: "",
-    quotaMemory: "",
-    quotaStorage: "",
-    quotaNvidiaGpu: "",
-    quotaAmdGpu: "",
+    ...DEFAULT_QUOTA,
     defaultCpuRequest: "100m",
     defaultCpuLimit: "",
     defaultMemoryRequest: "128Mi",

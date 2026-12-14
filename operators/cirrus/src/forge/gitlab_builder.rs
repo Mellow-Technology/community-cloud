@@ -449,14 +449,15 @@ pub fn deployment(builds: &str, config: &str) -> Deployment {
 /// is said so here, rather than left for the runner's log.
 async fn verify(registration: &Registration) -> Result<()> {
     crate::install_crypto_provider();
-    let http = reqwest::Client::builder()
+    // The GitLab is whatever the namespace's Secret names
+    let http = crate::outbound::client()
         .timeout(VERIFY_TIMEOUT)
         .build()
         .expect("a reqwest client builds");
-    let response = http
+    let request = http
         .post(format!("{}/api/v4/runners/verify", registration.url))
-        .json(&json!({ "token": registration.token }))
-        .send()
+        .json(&json!({ "token": registration.token }));
+    let response = crate::outbound::send(request)
         .await
         .map_err(|error| Error::Forge(format!("couldn't reach {}: {error}", registration.url)))?;
     match response.status() {

@@ -189,6 +189,24 @@ describe("whether hostnames have to be under a namespace's domains", () => {
     ).value;
   };
 
+  it("lets an application send Cirrus to no private address unless the configuration names some", async () => {
+    const allowed = async (values: Record<string, unknown> = {}) => {
+      const base = await loadFixtureConfig();
+      const config = await loadFixtureConfig({ values: { ...base.getConfig().values, ...values } });
+      const deployment = parseAllDocuments(
+        renderInstallerFile(config, "embed://operators/cirrus/Cirrus.yaml", { templateNamespace: "community-cloud" }),
+      )
+        .map((document) => document.toJS() as any)
+        .find((each) => each?.kind === "Deployment");
+      return deployment.spec.template.spec.containers[0].env.find(
+        (each: any) => each.name === "CIRRUS_OUTBOUND_ALLOW",
+      )?.value;
+    };
+
+    assert.equal(await allowed({ cirrusOutboundAllow: undefined }), undefined);
+    assert.equal(await allowed({ cirrusOutboundAllow: "gitlab.lan, 10.20.0.0/16" }), "gitlab.lan, 10.20.0.0/16");
+  });
+
   it("is reported unless the configuration says to enforce it", async () => {
     assert.equal(await ownership(), "report");
     assert.equal(await ownership({ hostnameOwnership: "enforce" }), "enforce");

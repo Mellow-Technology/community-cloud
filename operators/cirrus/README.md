@@ -970,6 +970,43 @@ GitLab has no webhook for an image being pushed, so Cirrus listens for
 4. Once the Job completes, the Deployment gets the new image, by
    digest.
 
+### Where Cirrus will connect
+
+An application names its own forge (`source.gitlab.url` and the like)
+and its own image registry, and a namespace's Secret names the GitLab
+its runner registers with. Cirrus makes requests to all of them from
+its own pod, inside the cluster. So it only connects to public
+addresses for an application (`src/outbound.rs`): otherwise anyone who
+can save a WebApplication could have Cirrus call the cluster's own
+services, a node, or a cloud provider's metadata address, and read the
+answer in a condition.
+
+- A name is checked by what it resolves to, as the connection is made,
+  so a name can't answer one way when checked and another when used.
+- An address written out is checked before anything is sent, and every
+  redirect is checked again. So is the token service a registry points
+  to.
+- Refused: private networks (which is where a cluster's services and
+  pods are), this machine, link-local addresses including
+  169.254.169.254, the range mesh networks use (100.64.0.0/10), and
+  their IPv6 equivalents.
+- The application's condition says which address was refused and why.
+
+The cluster's own Forgejo is inside the cluster and isn't held to
+this, since the cluster chose its address. A forge or registry on a
+private address, such as a GitLab on the same LAN, is allowed by name
+or network with `CIRRUS_OUTBOUND_ALLOW` (`values.cirrusOutboundAllow`
+in the installer's configuration):
+
+```
+CIRRUS_OUTBOUND_ALLOW="gitlab.lan, *.corp.example, 10.20.0.0/16"
+```
+
+Not covered: what an application's own pods, its builds or its runner
+connect to. Those are the namespace's network, which
+[namespace isolation](#closed-to-other-namespaces) and the builder's
+policies are for.
+
 ### Finding the image
 
 GitLab doesn't record which tags a pipeline pushed, so Cirrus matches
@@ -1312,6 +1349,7 @@ names the installer uses.
 | `CIRRUS_TRUSTED_NAMESPACES` | the namespaces let in to every closed one by name: Prometheus's, `cnpg-system`, `rabbitmq-system`, `tailscale`. Commas between; replaces the list. Namespaces labelled `network.community-cloud.technology/trusted: "true"` are let in as well |
 | `CIRRUS_BUILDER_POLICIES` | `true`: each builds namespace gets policies limiting what a build can reach. `false` takes them away |
 | `CIRRUS_HOSTNAME_OWNERSHIP` | `report`: a hostname outside its namespace's domains is served and said to be. `enforce` refuses it; `off` checks nothing. See [Whose hostname it is](#whose-hostname-it-is) |
+| `CIRRUS_OUTBOUND_ALLOW` | nothing. The private addresses an application's forge or registry may be at: names, `*.` names and networks, with commas between. See [Where Cirrus will connect](#where-cirrus-will-connect) |
 | `CIRRUS_DNS_RESOLVERS` | the pod's own resolvers. Others to ask for a Domain's TXT record, by address, with commas between: `9.9.9.9, 10.0.0.2:5353` |
 | `RUST_LOG` | `info` |
 

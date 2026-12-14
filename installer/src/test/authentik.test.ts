@@ -39,6 +39,25 @@ describe("the authentik package", () => {
     }
   });
 
+  it("keeps people from renaming themselves, once it's installed, and checks they still can't", () => {
+    const commands = buildPackageCommands(AUTHENTIK);
+    const names = commands.map((command) => command.name);
+    const chart = names.findIndex((name) => name.startsWith("helm-install-authentik"));
+    const fix = commands.find((command) => command.name === "authentik-fixed-usernames") as any;
+    const verify = commands.find((command) => command.name === "verify-authentik-fixed-usernames") as any;
+
+    assert.ok(names.indexOf("authentik-fixed-usernames") > chart);
+    assert.match(fix.command.join("\n"), /default_user_change_username=True\)\.update\(default_user_change_username=False\)/);
+    assert.match(verify.command.join("\n"), /default_user_change_username=True\)\.exists\(\)/);
+    assert.match(verify.command.join("\n"), /rename themselves into a role binding/);
+    // An Authentik the setting can't be read from isn't passed
+    assert.match(verify.command.join("\n"), /Couldn't read whether Authentik lets people change/);
+
+    // Nobody else's package touches Authentik's settings
+    const other = buildPackageCommands(getPackage("forgejo")!).map((command) => command.name);
+    assert.ok(!other.includes("authentik-fixed-usernames"));
+  });
+
   it("brings Postgres and SeaweedFS with it", () => {
     const order = resolveInstallOrder(configFrom({ packages: { authentik: true } })).map((each) => each.name);
     for (const dependency of ["cloudnative-pg", "seaweedfs"]) {
