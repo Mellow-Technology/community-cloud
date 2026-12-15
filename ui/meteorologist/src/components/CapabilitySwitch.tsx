@@ -2,7 +2,8 @@
 
 /**
  * @file
- * One capability on one namespace, as a switch.
+ * One capability on one namespace: a switch, or a label for someone
+ * who can't change it, which is everyone but cluster admins.
  *
  * Turning one on is harmless and happens straight away. Turning one off
  * can cut running applications off — from the outside world, or from
@@ -10,6 +11,7 @@
  */
 import { useRouter } from "next/navigation";
 import { useOptimistic, useState, useTransition } from "react";
+import { Badge } from "gui-mellow/Badge";
 import { ConfirmDialog } from "gui-mellow/Dialog";
 import { Switch } from "gui-mellow/Switch";
 
@@ -25,7 +27,7 @@ export interface CapabilitySwitchProps {
   onChanged?: (enabled: boolean) => void;
   // Words beside the switch; "On" and "Off" by default
   label?: string;
-  // Shows the capability to someone who can't change it
+  // For someone who can't change it: a label saying which it is
   readOnly?: boolean;
 }
 
@@ -63,12 +65,25 @@ export function CapabilitySwitch({
     });
   };
 
+  // A switch that can't be moved only looks broken
+  if (readOnly) {
+    return (
+      <Badge
+        tone={enabled ? "success" : "neutral"}
+        uppercase={false}
+        aria-label={`${capability.title} for ${namespace}: ${enabled ? "on" : "off"}`}
+      >
+        {label ?? (enabled ? "On" : "Off")}
+      </Badge>
+    );
+  }
+
   return (
     <div className={styles.wrapper}>
       <Switch
         label={label ?? (shown ? "On" : "Off")}
         checked={shown}
-        disabled={pending || readOnly}
+        disabled={pending}
         aria-label={`${capability.title} for ${namespace}`}
         onChange={(event) => (event.target.checked ? apply(true) : setConfirming(true))}
       />

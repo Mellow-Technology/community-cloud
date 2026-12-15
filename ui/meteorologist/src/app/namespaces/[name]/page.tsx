@@ -51,6 +51,7 @@ import { SHARED_ENV, sharedValueUsers } from "@/lib/environment";
 import { BUILDS_CONFIG_MAP, buildSettingsFrom, includeUrl } from "@/lib/gitlab/builds";
 import { connectionsIn } from "@/lib/gitlab/connections";
 import { hasRunner } from "@/lib/gitlab/runner";
+import { storageNamespaces } from "@/lib/storage/namespaces";
 import { getKube } from "@/lib/kube";
 import { isForbidden, isNotFound, settle } from "@/lib/kube/client";
 import type { PostgresCluster } from "@/lib/kube/types";
@@ -142,6 +143,7 @@ export default async function NamespacePage({
     changingConfig,
     domains,
     held,
+    storage,
   ] = await Promise.all([
     settle(() => kube.listResourceQuotas(name)),
     settle(() => kube.getLimitRange(name, SETTINGS_NAME)),
@@ -165,6 +167,7 @@ export default async function NamespacePage({
     // Cirrus's report on the namespace: the domains it holds, how
     // setting it up on Forgejo went, and how its GitLab runner is
     settle(() => readCapabilities(kube, name)),
+    storageNamespaces(kube, [namespace]),
   ]);
   const appList = apps.ok ? apps.value : [];
   const sharedValues: SharedValue[] = [
@@ -217,7 +220,7 @@ export default async function NamespacePage({
     <>
       <NamespaceHeader name={name} canDeploy={deploying.size > 0} />
 
-      <NamespaceTabs namespace={name} selected={selected}>
+      <NamespaceTabs namespace={name} selected={selected} storage={storage.length > 0}>
         {
           {
             general: (

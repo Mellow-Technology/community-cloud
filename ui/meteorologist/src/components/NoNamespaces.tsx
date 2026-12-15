@@ -33,3 +33,21 @@ export function CantMakeHere({ seen, action }: { seen: number; action: string })
     </p>
   );
 }
+
+/**
+ * What's where a list of buckets would be, for a namespace that isn't
+ * set up for them or whose buckets the person may not see. From here
+ * the two can't be told apart, and the same people sort out both.
+ *
+ * @param props
+ * @param props.namespace the one asked about, or nothing for all of them
+ * @returns
+ */
+export function NoStorage({ namespace }: { namespace?: string }) {
+  return (
+    <p className={styles.empty}>
+      There are no buckets to show you {namespace ? `in ${namespace}` : "in any of your namespaces"}. A cluster admin
+      turns buckets on for a namespace, and gives access to them.
+    </p>
+  );
+}

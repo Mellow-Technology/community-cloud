@@ -16,7 +16,7 @@ import styles from "@/components/page.module.scss";
 import { getKube } from "@/lib/kube";
 import { settle } from "@/lib/kube/client";
 import type { Namespace } from "@/lib/kube/types";
-import { acrossNamespaces } from "@/lib/namespace/access";
+import { withinNamespaces } from "@/lib/namespace/access";
 import { formatBytes } from "@/lib/quantity";
 import {
   BUCKET_PHASE_ORDER,
@@ -31,7 +31,7 @@ import {
 /**
  * @param props
  * @param props.namespace only this namespace's buckets, read in one
- * @param props.namespaces otherwise, every namespace to read across
+ * @param props.namespaces otherwise, the namespaces whose buckets to list
  * @param props.canCreate whether to offer making one when there are none
  * @param props.showNamespace whether to have a Namespace column
  * @returns
@@ -49,7 +49,7 @@ export async function BucketList({
 }) {
   const kube = await getKube();
   const buckets = await settle(() =>
-    namespace ? kube.listBuckets(namespace) : acrossNamespaces(namespaces, (each) => kube.listBuckets(each)),
+    namespace ? kube.listBuckets(namespace) : withinNamespaces(namespaces, (each) => kube.listBuckets(each)),
   );
   const newHref = namespace ? `/storage/new?namespace=${encodeURIComponent(namespace)}` : "/storage/new";
 

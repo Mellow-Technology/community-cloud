@@ -13,23 +13,26 @@ import { NAMESPACE_TABS, TAB_LABELS, namespaceTabHref, type NamespaceTab } from 
  * @param props
  * @param props.namespace
  * @param props.selected the tab this page is
+ * @param props.storage whether there are buckets here to show the person
  * @param props.children its content
  * @returns
  */
 export function NamespaceTabs({
   namespace,
   selected,
+  storage,
   children,
 }: {
   namespace: string;
   selected: NamespaceTab;
+  storage: boolean;
   children: ReactNode;
 }) {
   return (
     <RouteTabs
       label="Namespace"
       selected={selected}
-      tabs={NAMESPACE_TABS.map((tab) => ({
+      tabs={NAMESPACE_TABS.filter((tab) => tab !== "storage" || storage).map((tab) => ({
         value: tab,
         label: TAB_LABELS[tab],
         href: namespaceTabHref(namespace, tab),
