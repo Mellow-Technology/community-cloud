@@ -89,6 +89,12 @@ pub struct Settings {
     /// CIRRUS_DNS_RESOLVERS, with commas between. The pod's own when
     /// there are none.
     pub dns_resolvers: Vec<std::net::SocketAddr>,
+    /// The cluster's Authentik, as reached inside it, for the groups
+    /// organizations' people are in (organizations/people.rs).
+    pub authentik_url: String,
+    /// The same Authentik as people reach it, which is where an
+    /// invitation's link leads. Without it nobody can be invited.
+    pub authentik_public_url: Option<String>,
     /// The private addresses an application may send Cirrus to after
     /// all, such as a GitLab on the cluster's own LAN: names and
     /// networks. Anything else an application names has to be a public
@@ -198,6 +204,8 @@ impl Default for Settings {
             builder_policies: true,
             hostname_ownership: HostnameOwnership::Report,
             dns_resolvers: Vec::new(),
+            authentik_url: "http://authentik-server.cc-office.svc.cluster.local".to_string(),
+            authentik_public_url: None,
             outbound_allow: crate::outbound::Policy::default(),
         }
     }
@@ -306,6 +314,13 @@ impl Settings {
             dns_resolvers: env::var("CIRRUS_DNS_RESOLVERS")
                 .map(|v| v.split(',').filter_map(resolver_address).collect())
                 .unwrap_or(defaults.dns_resolvers),
+            authentik_url: read("CIRRUS_AUTHENTIK_URL", defaults.authentik_url)
+                .trim_end_matches('/')
+                .to_string(),
+            authentik_public_url: env::var("CIRRUS_AUTHENTIK_PUBLIC_URL")
+                .ok()
+                .map(|v| v.trim().trim_end_matches('/').to_string())
+                .filter(|v| !v.is_empty()),
             outbound_allow: env::var("CIRRUS_OUTBOUND_ALLOW")
                 .map(|v| {
                     let (policy, unread) = crate::outbound::Policy::parse(&v);

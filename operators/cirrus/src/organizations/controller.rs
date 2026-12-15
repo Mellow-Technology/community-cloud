@@ -1,7 +1,9 @@
 //! @file
 //! The Organization controller: its namespaces, then their limits,
 //! then who's let in, in that order, so nobody has a namespace before
-//! it has a quota.
+//! it has a quota. Its people's groups in Authentik come last: they're
+//! what lets someone in, and the only part that can fail for a reason
+//! outside the cluster's own API.
 //!
 //! A namespace that can't be the organization's doesn't hold up the
 //! rest. A spec that can't be read, or a plan that isn't there, does:
@@ -13,29 +15,42 @@
 //!
 //! It looks again when anything it made changes, so a quota or a
 //! RoleBinding edited by hand is put back, when what a namespace uses
-//! does, and when the organization's plan does.
+//! does, and when the organization's plan does. Nothing tells it about
+//! Authentik, so that's looked at every few minutes, and when the
+//! Organization itself changes. Not every time round: a busy
+//! organization's use changes with each pod, and its limits can't wait
+//! while everyone in it is looked up again.
+//!
+//! An organization has a finalizer, for what isn't Kubernetes's to
+//! clean up: deleting one waits until its groups are gone, so nobody is
+//! left in a group an application may still go by.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use k8s_openapi::api::core::v1::{LimitRange, Namespace, ResourceQuota};
 use k8s_openapi::api::rbac::v1::RoleBinding;
+use k8s_openapi::jiff::Timestamp;
 use kube::api::{Api, DeleteParams, ListParams, Patch, PatchParams, PostParams};
 use kube::runtime::controller::{self, Action, Controller};
+use kube::runtime::finalizer::{Event as Finalizer, finalizer};
 use kube::runtime::reflector::ObjectRef;
 use kube::runtime::watcher;
 use kube::{Client, Resource, ResourceExt};
 use serde_json::json;
 
+use super::authentik::Authentik;
 use super::ledger::Ledger;
+use super::people::{self, Report};
 use super::pool::{self, Amounts};
 use super::{
-    ContainerDefaults, NamespaceState, ORGANIZATION_LABEL, Organization, OrganizationGroupStatus,
-    OrganizationNamespaceStatus, OrganizationPlan, OrganizationStatus, POOLED_LABEL, amounts, objects,
+    ContainerDefaults, MemberState, NamespaceState, ORGANIZATION_LABEL, Organization, OrganizationGroupStatus,
+    OrganizationMemberStatus, OrganizationNamespaceStatus, OrganizationPlan, OrganizationStatus, POOLED_LABEL, Role,
+    amounts, objects,
 };
-use crate::conditions::{self, ACCESS_BOUND, LIMITS_APPLIED, NAMESPACES_READY, READY, WITHIN_LIMITS};
+use crate::conditions::{self, ACCESS_BOUND, LIMITS_APPLIED, NAMESPACES_READY, PEOPLE_READY, READY, WITHIN_LIMITS};
 use crate::error::{Error, Result};
 use crate::forge::builder::is_builds_namespace;
 use crate::isolation::is_platform;
@@ -50,10 +65,43 @@ const SETTLED_REQUEUE: Duration = Duration::from_secs(5 * 60);
 // find it by
 const BLOCKED_REQUEUE: Duration = Duration::from_secs(60);
 
+// On an Organization while Cirrus may have made something for it in
+// Authentik
+const FINALIZER: &str = "community-cloud.technology/organization-people";
+
+// How long what Authentik said holds. Less than the requeues above, so
+// each of those does look again
+const PEOPLE_SETTLED: Duration = Duration::from_secs(4 * 60);
+const PEOPLE_BLOCKED: Duration = Duration::from_secs(45);
+
 pub struct Context {
     pub client: Client,
     pub settings: Settings,
     pub ledger: Arc<Ledger>,
+    /// What came of each organization's people last time
+    people: Mutex<HashMap<String, Looked>>,
+}
+
+/// What came of looking at an organization's people, and what it was
+/// then.
+#[derive(Clone)]
+struct Looked {
+    generation: Option<i64>,
+    open: bool,
+    at: Instant,
+    people: People,
+    members: Vec<OrganizationMemberStatus>,
+}
+
+impl Looked {
+    /// Whether it still holds for the organization as it is now.
+    fn holds(&self, generation: Option<i64>, open: bool, now: Instant) -> bool {
+        let lasts = match self.people {
+            People::Problem(..) => PEOPLE_BLOCKED,
+            People::Unused | People::Ready(_) => PEOPLE_SETTLED,
+        };
+        self.generation == generation && self.open == open && now.duration_since(self.at) < lasts
+    }
 }
 
 pub async fn run(client: Client, settings: Settings, ledger: Arc<Ledger>) {
@@ -61,6 +109,7 @@ pub async fn run(client: Client, settings: Settings, ledger: Arc<Ledger>) {
         client: client.clone(),
         settings,
         ledger: ledger.clone(),
+        people: Mutex::default(),
     });
     let labelled = || watcher::Config::default().labels(ORGANIZATION_LABEL);
     let organizations_controller =
@@ -363,17 +412,188 @@ async fn revoke_access(ctx: &Context, name: &str, open: &[&str]) -> Result<()> {
     Ok(())
 }
 
-async fn reconcile(organization: Arc<Organization>, ctx: Arc<Context>) -> Result<Action> {
-    if organization.metadata.deletion_timestamp.is_some() {
-        return Ok(Action::await_change());
+/// What became of the organization's people: nothing to say, done, or
+/// a condition's reason and message.
+#[derive(Clone)]
+enum People {
+    /// Nobody is listed, and there's no Authentik to list them in
+    Unused,
+    Ready(String),
+    Problem(&'static str, String),
+}
+
+/// What's become of the organization's people, from Authentik or from
+/// having asked it a moment ago. The status is given what goes with the
+/// answer, not left as it was handed in, which may be from before.
+async fn people_of(
+    ctx: &Context,
+    organization: &Organization,
+    status: &mut OrganizationStatus,
+    open: bool,
+) -> Result<People> {
+    let name = organization.name_any();
+    let generation = organization.metadata.generation;
+    let last = ctx
+        .people
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&name)
+        .filter(|last| last.holds(generation, open, Instant::now()))
+        .cloned();
+    if let Some(last) = last {
+        status.members = last.members;
+        return Ok(last.people);
     }
+    let people = settle_people(ctx, organization, status, open).await?;
+    let looked = Looked {
+        generation,
+        open,
+        at: Instant::now(),
+        people: people.clone(),
+        members: status.members.clone(),
+    };
+    ctx.people
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(name, looked);
+    Ok(people)
+}
+
+/// Put the organization's people in their groups in Authentik. What
+/// goes wrong there is said in a condition and doesn't hold up the
+/// rest.
+async fn settle_people(
+    ctx: &Context,
+    organization: &Organization,
+    status: &mut OrganizationStatus,
+    open: bool,
+) -> Result<People> {
+    let name = organization.name_any();
+    let members = &organization.spec.members;
+    // Who was invited is read afresh: what's been handed in may be from
+    // before the last invitation was written down. It's also what's kept
+    // if Authentik can't be asked
+    let before = Api::<Organization>::all(ctx.client.clone())
+        .get_opt(&name)
+        .await?
+        .and_then(|fresh| fresh.status)
+        .map(|status| status.members)
+        .unwrap_or_default();
+    status.members = before.clone();
+    let authentik = match Authentik::connect(&ctx.client, &ctx.settings).await {
+        Ok(Some(authentik)) => authentik,
+        Ok(None) if members.is_empty() => {
+            status.members.clear();
+            return Ok(People::Unused);
+        }
+        Ok(None) => {
+            return Ok(People::Problem(
+                "NotSetUp",
+                "Cirrus has no account in Authentik to let people in with: run the installer's cirrus package once Authentik is installed".to_string(),
+            ));
+        }
+        Err(Error::Kube(error)) => return Err(error.into()),
+        Err(error) => return Ok(People::Problem("AuthentikUnavailable", error.to_string())),
+    };
+    match people::sync(&authentik, &name, members, &before, open, Timestamp::now()).await {
+        Ok(Report { members, problems }) => {
+            status.members = members;
+            if problems.is_empty() {
+                Ok(People::Ready(waiting_on(&status.members)))
+            } else {
+                Ok(People::Problem("PeopleRefused", problems.join("; ")))
+            }
+        }
+        Err(Error::Kube(error)) => Err(error.into()),
+        Err(error) => Ok(People::Problem("AuthentikUnavailable", error.to_string())),
+    }
+}
+
+/// Who hasn't joined yet, as a sentence, or nothing.
+fn waiting_on(members: &[OrganizationMemberStatus]) -> String {
+    [
+        (MemberState::Invited, "invited and not joined yet"),
+        (MemberState::Lapsed, "whose invitation lapsed"),
+        (MemberState::Gone, "whose account is gone"),
+    ]
+    .iter()
+    .filter_map(|(state, what)| {
+        let count = members.iter().filter(|member| member.state == *state).count();
+        (count > 0).then(|| format!("{count} {what}"))
+    })
+    .collect::<Vec<_>>()
+    .join("; ")
+}
+
+/// Write the status. Applied rather than merged: a merge would keep a
+/// limit in the status after it was taken off the plan.
+async fn write_status(ctx: &Context, name: &str, status: &OrganizationStatus) -> Result<()> {
+    Api::<Organization>::all(ctx.client.clone())
+        .patch_status(
+            name,
+            &PatchParams::apply(FIELD_MANAGER).force(),
+            &Patch::Apply(json!({
+                "apiVersion": Organization::api_version(&()),
+                "kind": Organization::kind(&()),
+                "metadata": { "name": name },
+                "status": status,
+            })),
+        )
+        .await?;
+    Ok(())
+}
+
+async fn reconcile(organization: Arc<Organization>, ctx: Arc<Context>) -> Result<Action> {
+    let api = Api::<Organization>::all(ctx.client.clone());
+    finalizer(&api, FINALIZER, organization, |event| async {
+        match event {
+            Finalizer::Apply(organization) => apply(&ctx, &organization).await,
+            Finalizer::Cleanup(organization) => cleanup(&ctx, &organization).await.map(|()| Action::await_change()),
+        }
+    })
+    .await
+    .map_err(|error| Error::Finalizer(error.to_string()))
+}
+
+/// End an organization that's being deleted: its people's access to its
+/// namespaces, then their groups.
+async fn cleanup(ctx: &Context, organization: &Organization) -> Result<()> {
+    let name = organization.name_any();
+    ctx.people.lock().unwrap_or_else(PoisonError::into_inner).remove(&name);
+    // Not left to the owner references, which wait for the organization
+    // to be gone, and so for Authentik
+    revoke_access(ctx, &name, &[]).await?;
+    let removed = match Authentik::connect(&ctx.client, &ctx.settings).await {
+        Ok(Some(authentik)) => people::remove(&authentik, &name).await,
+        // Nothing was made there, or the account that made it is gone
+        // and won't be back
+        Ok(None) => Ok(()),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = &removed {
+        // Or the deletion would hang with nothing to say why
+        let mut status = organization.status.clone().unwrap_or_default();
+        conditions::set(
+            &mut status.conditions,
+            READY,
+            false,
+            "AuthentikUnavailable",
+            format!("it's being deleted, and its groups in Authentik couldn't be removed: {error}"),
+            organization.metadata.generation,
+        );
+        write_status(ctx, &name, &status).await?;
+    }
+    removed
+}
+
+async fn apply(ctx: &Context, organization: &Organization) -> Result<Action> {
     let name = organization.name_any();
     let generation = organization.metadata.generation;
     let mut status = organization.status.clone().unwrap_or_default();
     let current = in_force(organization.status.as_ref());
-    let wanted = wanted(&ctx, &organization).await?;
+    let wanted = wanted(ctx, organization).await?;
 
-    status.namespaces = namespaces(&ctx, &organization, wanted.is_ok()).await?;
+    status.namespaces = namespaces(ctx, organization, wanted.is_ok()).await?;
     let in_state = |states: &[NamespaceState]| -> Vec<&str> {
         status
             .namespaces
@@ -390,7 +610,7 @@ async fn reconcile(organization: Arc<Organization>, ctx: Arc<Context>) -> Result
         Err(_) => current.clone(),
     };
     let shared = match asked {
-        Some(asked) => Some(share_limits(&ctx, &name, &members, asked, current.as_ref()).await?),
+        Some(asked) => Some(share_limits(ctx, &name, &members, asked, current.as_ref()).await?),
         None => None,
     };
 
@@ -403,11 +623,11 @@ async fn reconcile(organization: Arc<Organization>, ctx: Arc<Context>) -> Result
             )
             .await?;
         }
-        grant_access(&ctx, &organization, &open).await?;
+        grant_access(ctx, organization, &open).await?;
     }
     // Whatever else is wrong: a mistake in one line of the spec mustn't
     // hold up taking someone out of a namespace on another
-    revoke_access(&ctx, &name, &open).await?;
+    revoke_access(ctx, &name, &open).await?;
 
     let waiting: Vec<String> = status
         .namespaces
@@ -422,7 +642,28 @@ async fn reconcile(organization: Arc<Organization>, ctx: Arc<Context>) -> Result
         })
         .collect();
 
+    // Not for a name that can't be one: no group could be named for it
+    let people = if super::is_label(&name) {
+        people_of(ctx, organization, &mut status, wanted.is_ok()).await?
+    } else {
+        People::Unused
+    };
+
     let conditions = &mut status.conditions;
+    let unsettled = match people {
+        People::Unused => {
+            conditions::remove(conditions, PEOPLE_READY);
+            None
+        }
+        People::Ready(message) => {
+            conditions::set(conditions, PEOPLE_READY, true, "Done", message, generation);
+            None
+        }
+        People::Problem(reason, message) => {
+            conditions::set(conditions, PEOPLE_READY, false, reason, message.clone(), generation);
+            Some((reason, message))
+        }
+    };
     if let Some(shared) = &shared {
         let over = pool::exceeded(&shared.limits, &shared.used);
         let reason = if over.is_some() { "Exceeded" } else { "Within" };
@@ -457,7 +698,7 @@ async fn reconcile(organization: Arc<Organization>, ctx: Arc<Context>) -> Result
             match (unready, kept) {
                 (Some(message), _) => Err(("NamespacesUnavailable", message)),
                 (None, Some(message)) => Err(("BelowUse", message)),
-                (None, None) => Ok(()),
+                (None, None) => unsettled.map_or(Ok(()), Err),
             }
         }
     };
@@ -484,28 +725,15 @@ async fn reconcile(organization: Arc<Organization>, ctx: Arc<Context>) -> Result
         status.limits = Some(pool::quantities(&shared.limits));
         status.used = Some(pool::quantities(&used));
     }
-    status.groups = objects::ROLES
+    status.groups = Role::ALL
         .iter()
-        .map(|(role, _)| OrganizationGroupStatus {
-            role: role.to_string(),
-            group: objects::group(&name, role),
+        .map(|role| OrganizationGroupStatus {
+            role: role.as_str().to_string(),
+            group: objects::group(&name, *role),
         })
         .collect();
 
-    // Applied rather than merged: a merge would keep a limit in the
-    // status after it was taken off the plan
-    Api::<Organization>::all(ctx.client.clone())
-        .patch_status(
-            &name,
-            &PatchParams::apply(FIELD_MANAGER).force(),
-            &Patch::Apply(json!({
-                "apiVersion": Organization::api_version(&()),
-                "kind": Organization::kind(&()),
-                "metadata": { "name": name },
-                "status": status,
-            })),
-        )
-        .await?;
+    write_status(ctx, &name, &status).await?;
     Ok(Action::requeue(requeue))
 }
 
@@ -557,6 +785,27 @@ mod tests {
                     .contains("cluster's own")
             );
         }
+    }
+
+    #[test]
+    fn authentik_is_asked_again_when_the_organization_changes_or_a_while_has_passed() {
+        let at = Instant::now();
+        let looked = |people| Looked {
+            generation: Some(3),
+            open: true,
+            at,
+            people,
+            members: Vec::new(),
+        };
+        let minute = at + Duration::from_secs(60);
+        let settled = looked(People::Ready(String::new()));
+        assert!(settled.holds(Some(3), true, minute));
+        assert!(!settled.holds(Some(4), true, minute));
+        assert!(!settled.holds(Some(3), false, minute));
+        assert!(!settled.holds(Some(3), true, at + SETTLED_REQUEUE));
+        // A problem is looked at again sooner
+        let blocked = looked(People::Problem("AuthentikUnavailable", String::new()));
+        assert!(!blocked.holds(Some(3), true, at + BLOCKED_REQUEUE));
     }
 
     #[test]

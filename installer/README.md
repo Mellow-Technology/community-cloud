@@ -852,6 +852,22 @@ removed and the `k3s` bundle has restarted K3s with the installer's.
 
 See `installer/src/cli/commands/ClusterSignIn.ts`.
 
+#### Organizations' people
+
+Cirrus puts the people an `Organization` lists in their groups in
+Authentik, and invites the ones with no account
+([Organizations](../operators/cirrus/README.md#organizations)). The
+`cirrus` package gives it an account there to do it with, kept to the
+groups and invitations it makes itself, and the flow an invitation leads
+to (`k8s/operators/cirrus/Cirrus.blueprint.yaml`). It also makes the
+cluster admin group and every application's, empty, so that account
+can't take one of those names first.
+
+None of it is made without Authentik, or with one older than 2026.5.9
+(2026.8.7 in that line), where such an account could take Authentik
+over. The install says so and carries on. Install or upgrade the
+`authentik` package, then run `cirrus` again.
+
 #### Who may use each application
 
 Having an account in Authentik gets someone nothing by itself. Each

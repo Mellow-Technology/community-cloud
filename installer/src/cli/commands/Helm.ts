@@ -51,6 +51,12 @@ import {
   buildVerifyUsernamesCommand,
 } from "./Authentik.ts";
 import {
+  buildCirrusAccountCommand,
+  buildCirrusTokenCommand,
+  buildVerifyCirrusAccountCommand,
+  CIRRUS_PACKAGE,
+} from "./CirrusAuthentik.ts";
+import {
   buildApplyMailSecretCommand,
   buildVerifyMailReachableCommand,
   buildVerifyMailSecretCommand,
@@ -910,6 +916,15 @@ export function buildPackageCommands(
     commands.push(
       ifInstalled(buildVerifyAuthentikCommand(`${definition.name}-gate`, getGateClient(gate))),
     );
+  }
+
+  // Cirrus's account in Authentik, for organizations' people. Not one
+  // of its "secrets", since whether it's made depends on the Authentik
+  // there is
+  if (definition.name === CIRRUS_PACKAGE) {
+    commands.push(buildCirrusTokenCommand(definition.namespace));
+    commands.push(buildCirrusAccountCommand(definition.namespace));
+    commands.push(ifInstalled(buildVerifyCirrusAccountCommand(definition.namespace)));
   }
 
   // Authentik's own name and look, once it's running

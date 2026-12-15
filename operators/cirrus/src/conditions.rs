@@ -44,6 +44,11 @@ pub const NAMESPACES_READY: &str = "NamespacesReady";
 pub const LIMITS_APPLIED: &str = "LimitsApplied";
 /// Whether its people are let in to its namespaces.
 pub const ACCESS_BOUND: &str = "AccessBound";
+/// Whether its groups in Authentik hold its people
+/// (organizations/people.rs). Someone who hasn't taken up an invitation
+/// doesn't make it False: that's theirs to do. Not set while nobody is
+/// listed and Cirrus has no account in Authentik.
+pub const PEOPLE_READY: &str = "PeopleReady";
 /// Whether it uses no more than its limits. Not part of Ready: it's
 /// about what its people run, and nothing Cirrus is behind with.
 pub const WITHIN_LIMITS: &str = "WithinLimits";
@@ -76,6 +81,11 @@ pub fn set(
         Some(index) => conditions[index] = condition,
         None => conditions.push(condition),
     }
+}
+
+/// Take a condition away, when there's no longer anything to say.
+pub fn remove(conditions: &mut Vec<Condition>, kind: &str) {
+    conditions.retain(|condition| condition.type_ != kind);
 }
 
 pub fn is_true(conditions: &[Condition], kind: &str) -> bool {

@@ -1630,6 +1630,34 @@ spec:
                     nullable: true
                     type: string
                 type: object
+              members:
+                description: |-
+                  Its people, by email address. Each is put in the group for their
+                  role in Authentik, and someone with no account there is emailed
+                  an invitation to make one. The groups hold who's listed here and
+                  nobody else: taking someone off the list ends their access, and
+                  leaves their account.
+                items:
+                  description: One of an organization's people.
+                  properties:
+                    email:
+                      description: |-
+                        The address of their account in Authentik, or the one to invite.
+                        Capitals make no difference.
+                      type: string
+                    role:
+                      description: What someone is to an organization.
+                      enum:
+                      - owner
+                      - admin
+                      - member
+                      - viewer
+                      type: string
+                  required:
+                  - email
+                  - role
+                  type: object
+                type: array
               namespaces:
                 description: |-
                   The namespaces it works in. Each is made if it isn't there. One
@@ -1708,6 +1736,44 @@ spec:
                   used.
                 nullable: true
                 type: object
+              members:
+                description: Where each of its people has got to.
+                items:
+                  properties:
+                    email:
+                      description: The address, in lower case.
+                      type: string
+                    invitedUntil:
+                      description: When their invitation stops working, or did.
+                      format: date-time
+                      nullable: true
+                      type: string
+                    message:
+                      description: Why, when they aren't in.
+                      nullable: true
+                      type: string
+                    role:
+                      description: What someone is to an organization.
+                      enum:
+                      - owner
+                      - admin
+                      - member
+                      - viewer
+                      type: string
+                    state:
+                      enum:
+                      - Joined
+                      - Invited
+                      - Lapsed
+                      - Gone
+                      - Refused
+                      type: string
+                  required:
+                  - email
+                  - role
+                  - state
+                  type: object
+                type: array
               namespaces:
                 description: Every namespace that's the organization's, or that it asks for.
                 items:

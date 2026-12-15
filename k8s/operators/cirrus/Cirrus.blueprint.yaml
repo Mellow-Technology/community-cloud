@@ -1,0 +1,320 @@
+# What Cirrus needs in Authentik to look after organizations' people:
+# an account of its own, and the flow an invited person joins through.
+#
+# Not a Kubernetes manifest. This is an Authentik blueprint, applied by
+# the cirrus package through Authentik's worker, the way an
+# application's is: see installer/src/cli/commands/CirrusAuthentik.ts.
+# Cirrus's token arrives through "!Context client_secret", so it's never
+# written into it.
+#
+# The account is kept to as little as will do. It can make groups, look
+# people up and make invitations, and it's given rights over the groups
+# and invitations it made itself and no others: it can't see, change or
+# join the cluster administrators' group, an application's, or
+# Authentik's own. Rights over every group, which would be simpler to
+# write down, would let whoever held the token into all of them.
+#
+# That confinement needs Authentik 2026.5.9 or later, or 2026.8.7 in that
+# line. Before, an account with any of this could make itself a
+# superuser, and a flow could go on past a check that failed. The
+# installer looks before applying this.
+version: 1
+metadata:
+  name: Community Cloud - Organizations
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+entries:
+  # The groups that let people in to the cluster and to each
+  # application, made here so nobody else can make one first: a group's
+  # name is all that's looked at, and Cirrus's account could take any
+  # that's free. "created" leaves one that's there alone, members and
+  # all.
+  - model: authentik_core.group
+    state: created
+    identifiers:
+      name: {{ .Values.clusterAdminGroup | quote }}
+{{ range .Values.applicationGroups }}
+  - model: authentik_core.group
+    state: created
+    identifiers:
+      name: "{{ . }}"
+{{ end }}
+
+  # What Cirrus may do anywhere: make a group, find a person by address,
+  # and make an invitation
+  - model: authentik_rbac.role
+    id: role
+    identifiers:
+      name: community-cloud-cirrus
+    attrs:
+      permissions:
+        - authentik_core.add_group
+        - authentik_core.view_user
+        - authentik_stages_invitation.add_invitation
+
+  # The flow an invitation leads to. One for every organization: which
+  # it is, and the address, come from the invitation.
+  - model: authentik_flows.flow
+    id: flow
+    identifiers:
+      slug: community-cloud-join
+    attrs:
+      name: Join an organization
+      title: {{ .Values.branding.title | default "Community Cloud" | printf "Join %s" | quote }}
+      designation: enrollment
+      authentication: require_unauthenticated
+    # So Cirrus can find it, to make invitations for it
+    permissions:
+      - permission: authentik_flows.view_flow
+        role: !KeyOf role
+
+  - model: authentik_stages_invitation.invitationstage
+    id: invitation
+    identifiers:
+      name: community-cloud-join-invitation
+    attrs:
+      continue_flow_without_invitation: false
+
+  # What someone joining is asked. Not their username or address: the
+  # cluster knows people by username, so one they chose could be one a
+  # role binding was made for, and the address is what Cirrus finds them
+  # by. Both are the address that was invited.
+  # Shown, so they know what they'll sign in with. What comes back in it
+  # is never read
+  - model: authentik_stages_prompt.prompt
+    id: field-email
+    identifiers:
+      name: community-cloud-join-email
+    attrs:
+      field_key: invited_email
+      label: Email address
+      type: text_read_only
+      required: false
+      initial_value: return prompt_context.get("email", "")
+      initial_value_expression: true
+      order: 0
+  - model: authentik_stages_prompt.prompt
+    id: field-name
+    identifiers:
+      name: community-cloud-join-name
+    attrs:
+      field_key: name
+      label: Name
+      type: text
+      required: true
+      placeholder: Name
+      order: 1
+  - model: authentik_stages_prompt.prompt
+    id: field-password
+    identifiers:
+      name: community-cloud-join-password
+    attrs:
+      field_key: password
+      label: Password
+      type: password
+      required: true
+      placeholder: Password
+      order: 2
+  - model: authentik_stages_prompt.prompt
+    id: field-password-repeat
+    identifiers:
+      name: community-cloud-join-password-repeat
+    attrs:
+      field_key: password_repeat
+      label: Password (again)
+      type: password
+      required: true
+      placeholder: Password (again)
+      order: 3
+  - model: authentik_policies_password.passwordpolicy
+    id: password-strength
+    identifiers:
+      name: community-cloud-join-password
+    attrs:
+      password_field: password
+      check_static_rules: true
+      length_min: 12
+      error_message: Use at least 12 characters.
+  - model: authentik_stages_prompt.promptstage
+    id: prompt
+    identifiers:
+      name: community-cloud-join-prompt
+    attrs:
+      fields:
+        - !KeyOf field-email
+        - !KeyOf field-name
+        - !KeyOf field-password
+        - !KeyOf field-password-repeat
+      validation_policies:
+        - !KeyOf password-strength
+
+  - model: authentik_stages_user_write.userwritestage
+    id: write
+    identifiers:
+      name: community-cloud-join-write
+    attrs:
+      user_creation_mode: always_create
+      create_users_as_inactive: false
+      user_type: internal
+
+  - model: authentik_stages_user_login.userloginstage
+    id: login
+    identifiers:
+      name: community-cloud-join-login
+
+  # Whether the invitation can be used. A group outside "k8s-org-" is
+  # refused, so an invitation can't lead to the administrators whoever
+  # made it.
+  #
+  # Authentik deletes a single-use invitation when its link is opened,
+  # before anyone has joined, so someone who opened it and came back
+  # later would find it gone. Cirrus's aren't single-use; they stop
+  # working once the address has an account, which is checked here.
+  - model: authentik_policies_expression.expressionpolicy
+    id: usable
+    identifiers:
+      name: community-cloud-join-usable
+    attrs:
+      expression: |
+        from authentik.core.models import Group, User
+        invitation = request.context["flow_plan"].context.get("invitation")
+        if invitation is None:
+            return False
+        fixed = invitation.fixed_data or {}
+        email = str(fixed.get("email") or "").strip()
+        group = Group.objects.filter(name=str(fixed.get("group") or "")).first()
+        if not email or group is None or not group.name.startswith("k8s-org-"):
+            return False
+        taken = User.objects.filter(email__iexact=email) | User.objects.filter(username__iexact=email)
+        return not taken.exists()
+
+  # Says so before anyone has filled anything in
+  - model: authentik_stages_deny.denystage
+    id: deny
+    identifiers:
+      name: community-cloud-join-deny
+    attrs:
+      deny_message: This invitation can't be used. If you already have an account, sign in with it instead.
+
+  # Who the account is for and where it goes, from the invitation and
+  # nothing else
+  - model: authentik_policies_expression.expressionpolicy
+    id: place
+    identifiers:
+      name: community-cloud-join-place
+    attrs:
+      expression: |
+        from authentik.core.models import Group
+        context = request.context["flow_plan"].context
+        fixed = context["invitation"].fixed_data
+        given = context.get("prompt_data", {})
+        email = fixed["email"].strip()
+        context["groups"] = [Group.objects.get(name=fixed["group"])]
+        context["prompt_data"] = {
+            "username": email,
+            "email": email,
+            "name": given.get("name", ""),
+            "password": given.get("password", ""),
+        }
+        return True
+
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf flow
+      stage: !KeyOf invitation
+      order: 0
+  # Each check is made as its stage is reached, once there's an
+  # invitation to read, and not when the flow is planned
+  - model: authentik_flows.flowstagebinding
+    id: deny-binding
+    identifiers:
+      target: !KeyOf flow
+      stage: !KeyOf deny
+      order: 5
+    attrs:
+      evaluate_on_plan: false
+      re_evaluate_policies: true
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf flow
+      stage: !KeyOf prompt
+      order: 10
+  # And again as the account is made, with both having to pass: "any",
+  # the default, would have the second let in what the first refused
+  - model: authentik_flows.flowstagebinding
+    id: write-binding
+    identifiers:
+      target: !KeyOf flow
+      stage: !KeyOf write
+      order: 20
+    attrs:
+      policy_engine_mode: all
+      evaluate_on_plan: false
+      re_evaluate_policies: true
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf flow
+      stage: !KeyOf login
+      order: 30
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf deny-binding
+      policy: !KeyOf usable
+    attrs:
+      order: 0
+      negate: true
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf write-binding
+      policy: !KeyOf usable
+    attrs:
+      order: 0
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf write-binding
+      policy: !KeyOf place
+    attrs:
+      order: 1
+
+  # And what it's given over each group and invitation it makes. Each is
+  # found by its app as well as its name, since Django has groups of its
+  # own with permissions of the same names.
+  - model: authentik_rbac.initialpermissions
+    identifiers:
+      name: community-cloud-cirrus
+    attrs:
+      role: !KeyOf role
+      permissions:
+        - !Find [auth.permission, [codename, view_group], [content_type__app_label, authentik_core]]
+        - !Find [auth.permission, [codename, change_group], [content_type__app_label, authentik_core]]
+        - !Find [auth.permission, [codename, delete_group], [content_type__app_label, authentik_core]]
+        - !Find [auth.permission, [codename, add_user_to_group], [content_type__app_label, authentik_core]]
+        - !Find [auth.permission, [codename, remove_user_from_group], [content_type__app_label, authentik_core]]
+        - !Find [auth.permission, [codename, view_invitation], [content_type__app_label, authentik_stages_invitation]]
+        - !Find [auth.permission, [codename, change_invitation], [content_type__app_label, authentik_stages_invitation]]
+        - !Find [auth.permission, [codename, delete_invitation], [content_type__app_label, authentik_stages_invitation]]
+
+  - model: authentik_core.user
+    id: cirrus
+    identifiers:
+      username: community-cloud-cirrus
+    attrs:
+      name: Cirrus
+      type: service_account
+      path: community-cloud
+      roles:
+        - !KeyOf role
+
+  # An API token, and not the password a service account is given, which
+  # the API refuses. It doesn't expire: Cirrus would be shut out until
+  # the next install. To replace it, delete the Secret cirrus-authentik
+  # and run the cirrus package again.
+  - model: authentik_core.token
+    identifiers:
+      identifier: community-cloud-cirrus
+    attrs:
+      user: !KeyOf cirrus
+      intent: api
+      expiring: false
+      key: !Context client_secret
+      description: Cirrus, looking after organizations' people

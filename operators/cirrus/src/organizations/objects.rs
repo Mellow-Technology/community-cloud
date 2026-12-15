@@ -19,7 +19,7 @@ use kube::api::ObjectMeta;
 use kube::{Resource, ResourceExt};
 
 use super::pool::{self, Amounts};
-use super::{ContainerDefaults, ORGANIZATION_LABEL, Organization, POOLED_LABEL};
+use super::{ContainerDefaults, ORGANIZATION_LABEL, Organization, POOLED_LABEL, Role};
 use crate::isolation::{ISOLATION_LABEL, ISOLATION_ON};
 
 /// The ResourceQuota and LimitRange in each namespace. Not the name
@@ -34,7 +34,7 @@ const RBAC: &str = "rbac.authorization.k8s.io";
 // CLUSTER_GROUP_PREFIX in installer/src/cli/commands/ClusterSignIn.ts,
 // which its tests hold this to
 const GROUP_PREFIX: &str = "authentik:";
-const GROUP_START: &str = "k8s-org-";
+pub const GROUP_START: &str = "k8s-org-";
 
 /// The roles someone can have, and the ClusterRole each is bound to.
 ///
@@ -42,12 +42,12 @@ const GROUP_START: &str = "k8s-org-";
 /// Kubernetes's "admin" would let them write RoleBindings, and so let
 /// in anyone at all behind the Organization's back; what sets them
 /// apart is looking after the organization's people, once that's
-/// something Cirrus does.
-pub const ROLES: [(&str, &str); 4] = [
-    ("owner", "edit"),
-    ("admin", "edit"),
-    ("member", "edit"),
-    ("viewer", "view"),
+/// something they can do themselves.
+pub const ROLES: [(Role, &str); 4] = [
+    (Role::Owner, "edit"),
+    (Role::Admin, "edit"),
+    (Role::Member, "edit"),
+    (Role::Viewer, "view"),
 ];
 
 /// The ClusterRoles above, once each. What Cirrus's own role lets it
@@ -56,8 +56,8 @@ pub const CLUSTER_ROLES: [&str; 2] = ["edit", "view"];
 
 /// The group for a role, as it's named in Authentik. A role has no
 /// hyphen in it, so two organizations can't come to the same name.
-pub fn group(organization: &str, role: &str) -> String {
-    format!("{GROUP_START}{organization}-{role}")
+pub fn group(organization: &str, role: Role) -> String {
+    format!("{GROUP_START}{organization}-{}", role.as_str())
 }
 
 fn labels(organization: &str) -> BTreeMap<String, String> {
@@ -169,7 +169,7 @@ pub fn role_bindings(organization: &Organization, namespace: &str) -> Vec<RoleBi
                     .map(|(role, _)| Subject {
                         api_group: Some(RBAC.to_string()),
                         kind: "Group".to_string(),
-                        name: format!("{GROUP_PREFIX}{}", group(&name, role)),
+                        name: format!("{GROUP_PREFIX}{}", group(&name, *role)),
                         ..Default::default()
                     })
                     .collect(),
@@ -225,8 +225,8 @@ mod tests {
     #[test]
     fn every_role_is_bound_to_a_role_cirrus_may_bind() {
         for (role, cluster_role) in ROLES {
-            assert!(CLUSTER_ROLES.contains(&cluster_role), "{role}");
-            assert!(!role.contains('-'), "{role}");
+            assert!(CLUSTER_ROLES.contains(&cluster_role), "{role:?}");
+            assert!(!role.as_str().contains('-'), "{role:?}");
         }
     }
 

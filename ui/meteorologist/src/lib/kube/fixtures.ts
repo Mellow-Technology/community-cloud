@@ -931,7 +931,7 @@ function seed(): FixtureStore {
         packageRecord({
           name: "authentik",
           namespace: "cc-office",
-          chartVersion: "2026.5.3",
+          chartVersion: "2026.5.6",
           rollout: [],
           updated: CREATED,
           app: {

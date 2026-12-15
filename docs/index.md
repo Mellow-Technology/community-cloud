@@ -251,7 +251,7 @@ shared Redis and a SeaweedFS bucket:
 #### Authentik (`apps/authentik/`)
 
 Authentication provider, installed by the `authentik` package (chart
-2026.5.3, pinned), with Postgres in cc-postgres and files in SeaweedFS.
+2026.5.6 running Authentik 2026.5.10, both pinned), with Postgres in cc-postgres and files in SeaweedFS.
 The cluster's API server trusts it too, for Headlamp and kubectl:
 
 | File | Purpose |
