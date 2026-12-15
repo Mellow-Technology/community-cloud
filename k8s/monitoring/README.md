@@ -4,9 +4,11 @@ Prometheus, Alertmanager and Grafana, from the `monitoring` package,
 which installs the `kube-prometheus-stack` chart into `community-cloud`.
 
 Grafana is at `values.domain.grafana`. People sign in through Authentik,
-and only members of a `k8s-` group get in: the cluster admin group
-(`values.clusterAdminGroup`) are Grafana administrators, and everyone
-else may look. If Authentik is what's broken, the account in the
+and only members of its own group, `app-grafana`, and the cluster
+admin group (`values.clusterAdminGroup`) get in. The cluster admins
+are Grafana administrators, and everyone else may look. Being in a
+namespace's `k8s-` group isn't enough, since Grafana shows every
+namespace's metrics and logs. If Authentik is what's broken, the account in the
 `grafana-admin` Secret signs in at `/login?disableAutoLogin`.
 
 Prometheus and Alertmanager have no route, because neither has a sign

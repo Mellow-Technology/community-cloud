@@ -33,7 +33,7 @@ import { stringify } from "yaml";
 
 import CloudConfig from "../../util/CloudConfig.ts";
 import { buildTemplateValues } from "../../util/template.ts";
-import { AuthentikClient, BlueprintSource } from "./Authentik.ts";
+import { applicationGroup, AuthentikClient, BlueprintSource } from "./Authentik.ts";
 import { SecretDefinition } from "./Secrets.ts";
 
 // The release the gate runs. Pinned, like every image here.
@@ -270,6 +270,8 @@ export function buildGateBlueprint(gate: GateDefinition): BlueprintSource {
   return (config: CloudConfig): string => {
     const hostname = readValue(config, gate.hostname);
     const quote = (value: string) => JSON.stringify(value);
+    const group = applicationGroup(gate.name);
+    const admins = String((buildTemplateValues(config) as any).Values.clusterAdminGroup);
 
     return `version: 1
 metadata:
@@ -313,6 +315,7 @@ entries:
         - !KeyOf email-verified
 
   - model: authentik_core.application
+    id: application
     identifiers:
       slug: ${quote(gate.name)}
     attrs:
@@ -320,6 +323,32 @@ entries:
       provider: !KeyOf provider
       meta_launch_url: ${quote(`https://${hostname}/`)}
       policy_engine_mode: any
+
+  # Who gets through: the members of the application's own group, and
+  # the cluster's administrators. Something behind a gate has no
+  # accounts of its own, so this is the only thing deciding who uses
+  # it. The same rule the applications' own blueprints declare; see
+  # k8s/apps/methods/Methods.blueprint.yaml for why the group is only
+  # ever made, and why the rule is an expression.
+  - model: authentik_core.group
+    state: created
+    identifiers:
+      name: ${quote(group)}
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: access
+    identifiers:
+      name: ${quote(`${gate.title} - in ${group}, or a cluster admin`)}
+    attrs:
+      expression: |
+        return request.user.groups.filter(name__in=[${quote(group)}, ${quote(admins)}]).exists()
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf application
+      policy: !KeyOf access
+    attrs:
+      order: 0
 `;
   };
 }

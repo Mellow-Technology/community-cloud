@@ -54,22 +54,45 @@ entries:
       group: Cluster
       policy_engine_mode: any
 
-  # The same people as may sign in to the cluster itself (see
-  # ClusterSignIn.ts). Grafana shows what's running and where, and
-  # someone added to a group to use the CRM shouldn't find they can
-  # read that too. The groups are the ones the "profile" scope puts in
-  # the token: the person's own, not their parents'.
-  - model: authentik_policies_expression.expressionpolicy
-    id: cluster-access
+  # Who may use Grafana: the members of its own group, and the cluster's
+  # administrators. Being in a namespace's "k8s-" group isn't enough:
+  # Grafana shows every namespace's metrics and logs, so someone given
+  # one namespace shouldn't find they can read the others'.
+  #
+  # The group is made here so there's somewhere to put people from the
+  # first install, and only made: "created" leaves it alone ever after,
+  # members and all. The rule is an expression, not a binding to the
+  # group, so that it doesn't depend on the administrators' group
+  # existing yet. The groups it reads are the person's own, not their
+  # parents'.
+  #
+  # The application takes any one binding passing, so a cluster's owner
+  # can let more people in by binding another group to it in Authentik.
+  # This blueprint won't undo that.
+  - model: authentik_core.group
+    state: created
     identifiers:
-      name: Grafana - in a k8s- group
+      name: app-grafana
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: access
+    identifiers:
+      name: Grafana - in app-grafana, or a cluster admin
     attrs:
       expression: |
-        return request.user.groups.filter(name__startswith="k8s-").exists()
+        return request.user.groups.filter(name__in=["app-grafana", {{ .Values.clusterAdminGroup | quote }}]).exists()
 
   - model: authentik_policies.policybinding
     identifiers:
       target: !KeyOf application
-      policy: !KeyOf cluster-access
+      policy: !KeyOf access
     attrs:
       order: 0
+
+  # What this rule replaces: until Grafana had a group of its own,
+  # anyone in a "k8s-" group was let in. Removing the old rule takes
+  # its binding with it.
+  - model: authentik_policies_expression.expressionpolicy
+    state: absent
+    identifiers:
+      name: Grafana - in a k8s- group

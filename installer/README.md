@@ -689,9 +689,9 @@ Secret. It sends email through the cluster's mail server — see
 Making someone a Documenso administrator is done in its database —
 add `ADMIN` to their `roles` in the `User` table.
 
-Who may sign in to Documenso is decided in Authentik, by binding
-groups or policies to the application. With nothing bound, anyone
-with an Authentik account can.
+Who may sign in to Documenso is decided in Authentik: the members of
+`app-documenso`, and the cluster's administrators. See
+[who may use each application](#who-may-use-each-application).
 
 ProjectSend shares files with clients, on `values.domain.files`, and
 signs people in through Authentik over OpenID Connect, waiting for it
@@ -809,6 +809,40 @@ removed and the `k3s` bundle has restarted K3s with the installer's.
   `authentik:k8s-<their group>`.
 
 See `installer/src/cli/commands/ClusterSignIn.ts`.
+
+#### Who may use each application
+
+Having an account in Authentik gets someone nothing by itself. Each
+application the installer puts in Authentik lets in two sets of
+people, and its blueprint says so:
+
+| Application | Who Authentik lets in |
+|---|---|
+| Meteorologist | Anyone in a `k8s-` group, which is what a namespace's people are in. What they see there is what RBAC gives them. |
+| Grafana, Headlamp, Forgejo, Methods, Documenso, ProjectSend, and anything behind a gate | The members of the application's own group, `app-<slug>` (`app-grafana`, `app-methods`, `app-picoclaw`), and of `values.clusterAdminGroup`. |
+
+So someone added to a namespace gets Meteorologist and nothing else,
+and each other application is given by adding them to its group. The
+application's blueprint makes the group the first time it's applied,
+empty, and never touches it again. Someone not let in to an
+application doesn't see it among their applications in Authentik
+either.
+
+- The groups read are the ones a person is in directly, not those
+  groups' parents.
+- An application takes any one of its bindings passing. To let more
+  people in to one, bind another group or policy to it in Authentik;
+  applying the blueprint again leaves that alone.
+- Headlamp also needs a `k8s-` group, since the API server turns away
+  anyone without one.
+- Authentik's own administrators aren't an exception: an `akadmin`
+  who isn't in the cluster admin group is let in to none of them
+  until added to a group.
+
+Applying this to a cluster that already has people on it closes each
+application to anyone not yet in its group. Add them to the groups
+first: make `app-<slug>` by hand, and the blueprint will leave it as
+it finds it.
 
 A package for something with no sign in of its own can declare a
 `gate` instead, and gets an oauth2-proxy in front of it signing in

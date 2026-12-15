@@ -125,9 +125,12 @@ describe("Grafana and Authentik agreeing", async () => {
     assert.equal(MONITORING.authentik!.secret, "grafana-oidc");
   });
 
-  it("only lets in people Authentik has checked for a k8s- group", () => {
+  it("only lets in people Authentik has checked for Grafana's own group, or the administrators'", () => {
     const policy = entry("authentik_policies_expression.expressionpolicy");
-    assert.match(policy.attrs.expression, /name__startswith="k8s-"/);
+    // Not any "k8s-" group: that's every namespace's people, and
+    // Grafana shows every namespace's metrics and logs
+    assert.match(policy.attrs.expression, /name__in=\["app-grafana", "k8s-admins"\]/);
+    assert.doesNotMatch(policy.attrs.expression, /startswith/);
     assert.ok(entry("authentik_policies.policybinding"));
   });
 
