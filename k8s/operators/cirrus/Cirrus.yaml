@@ -26,6 +26,18 @@ spec:
         app.kubernetes.io/name: cirrus
     spec:
       serviceAccountName: cirrus
+      # Beside an API server when there's room: it asks Cirrus before
+      # some pods are let in (the webhook below), and whoever is
+      # starting one waits. On a cluster with nodes far apart, where
+      # Cirrus runs decides how long
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -39,6 +51,8 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            - name: admission
+              containerPort: 9443
           env:
             # Where GitLab reaches the webhooks; Cirrus.network.yaml
             - name: CIRRUS_WEBHOOK_BASE_URL
@@ -107,3 +121,53 @@ spec:
     - name: http
       port: 8080
       targetPort: http
+    # For the API server alone, which is told where by the webhook
+    - name: admission
+      port: 9443
+      targetPort: admission
+---
+# Asks Cirrus before a namespace takes more of the limits its
+# organization's namespaces share: the API server writes what a
+# namespace will use to its quota before it lets a pod or a claim in,
+# and that write is what's asked about
+# (operators/cirrus/src/organizations/admission.rs).
+#
+# Kept to as few requests as it can be, since someone waits for each:
+# only quotas Cirrus has labelled as shared, and only the API server's
+# own writes, not the quota controller's recounts. "Ignore" and one
+# second, so without Cirrus, or with it slow, pods start as they would
+# have: the quotas hold by themselves, only less exactly.
+#
+# Cirrus writes the certificate to trust (caBundle) and the path in when
+# it starts. They're left out here so that applying this again leaves
+# them alone.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: cirrus-organization-limits
+  labels:
+    app.kubernetes.io/name: cirrus
+    app.kubernetes.io/managed-by: "community-cloud"
+webhooks:
+  - name: organization-limits.community-cloud.technology
+    admissionReviewVersions: ["v1"]
+    sideEffects: NoneOnDryRun
+    failurePolicy: Ignore
+    timeoutSeconds: 1
+    clientConfig:
+      service:
+        name: cirrus
+        namespace: community-cloud
+        port: 9443
+    rules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["resourcequotas/status"]
+        scope: Namespaced
+    objectSelector:
+      matchLabels:
+        community-cloud.technology/pooled: "true"
+    matchConditions:
+      - name: by-the-api-server
+        expression: request.userInfo.username == "system:apiserver"

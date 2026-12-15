@@ -1,10 +1,12 @@
-//! Every WebApplication, DnsProvider and ServiceOffering in examples/ has to be one the
-//! operator can read, so the examples can't drift from the CRDs the way
+//! Every resource of Cirrus's in examples/ has to be one the operator
+//! can read, so the examples can't drift from the CRDs the way
 //! hand-written documentation does.
 
 use cirrus::crd::WebApplication;
 use cirrus::dns::DnsProvider;
 use cirrus::offerings::ServiceOffering;
+use cirrus::organizations::{Organization, OrganizationPlan, pool};
+use cirrus::settings::Settings;
 use serde::Deserialize;
 
 #[test]
@@ -26,6 +28,27 @@ fn examples_deserialize() {
                 let offering: ServiceOffering =
                     serde_yaml::from_value(value).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
                 assert!(!offering.spec.title.is_empty(), "{}", path.display());
+                continue;
+            }
+            if value["kind"].as_str() == Some("OrganizationPlan") {
+                let plan: OrganizationPlan =
+                    serde_yaml::from_value(value).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                assert!(
+                    pool::limits(None, Some(&plan.spec.limits)).is_ok(),
+                    "{}",
+                    path.display()
+                );
+                assert!(pool::container_defaults(plan.spec.container_defaults.as_ref()).is_ok());
+                continue;
+            }
+            if value["kind"].as_str() == Some("Organization") {
+                let organization: Organization =
+                    serde_yaml::from_value(value).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                assert!(
+                    organization.problems(&Settings::default()).is_empty(),
+                    "{}",
+                    path.display()
+                );
                 continue;
             }
             if value["kind"].as_str() != Some("WebApplication") {

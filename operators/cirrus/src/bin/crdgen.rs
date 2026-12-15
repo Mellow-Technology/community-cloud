@@ -1,5 +1,5 @@
 //! @file
-//! Prints Cirrus's CRDs, WebApplication and DnsProvider, as
+//! Prints Cirrus's CRDs, as
 //! k8s/operators/cirrus/Cirrus.crd.yaml carries them.
 //!
 //! The CRD is generated from the Rust types rather than written by

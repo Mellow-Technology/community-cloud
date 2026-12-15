@@ -21,6 +21,9 @@ pub struct Settings {
     /// its webhook.ALLOWED_HOST_LIST (k8s/apps/forgejo).
     pub internal_url: String,
     pub listen_address: String,
+    /// Where the API server's admission reviews are answered, over TLS
+    /// (organizations/admission.rs).
+    pub admission_address: String,
 
     /// Where the shared RabbitMQ lives. Its resources have to be made
     /// beside it.
@@ -160,6 +163,7 @@ impl Default for Settings {
             internal_url: "http://cirrus.community-cloud.svc.cluster.local:8080".to_string(),
             webhook_base_url: None,
             listen_address: "0.0.0.0:8080".to_string(),
+            admission_address: "0.0.0.0:9443".to_string(),
             services_namespace: "cc-office".to_string(),
             rabbitmq_cluster: "rabbitmq".to_string(),
             // Named for its maker, so it can't be mistaken for, or take
@@ -266,6 +270,7 @@ impl Settings {
                 .trim_end_matches('/')
                 .to_string(),
             listen_address: read("CIRRUS_LISTEN_ADDRESS", defaults.listen_address),
+            admission_address: read("CIRRUS_ADMISSION_ADDRESS", defaults.admission_address),
             services_namespace: read("CIRRUS_SERVICES_NAMESPACE", defaults.services_namespace),
             rabbitmq_cluster: read("CIRRUS_RABBITMQ_CLUSTER", defaults.rabbitmq_cluster),
             postgres_cluster: read("CIRRUS_POSTGRES_CLUSTER", defaults.postgres_cluster),

@@ -1,7 +1,7 @@
 //! @file
 //! Cirrus's entry point: the controllers — WebApplications,
-//! DnsProviders, ServiceOfferings and each namespace's capabilities —
-//! and the webhook server, side by side in one process.
+//! DnsProviders, ServiceOfferings, Organizations and each namespace's
+//! capabilities — and the webhook server, side by side in one process.
 //!
 //! They share a Kubernetes client and nothing else; the webhook only
 //! writes a release into a WebApplication's status, and the controller
@@ -15,6 +15,7 @@ use cirrus::capabilities;
 use cirrus::dns;
 use cirrus::domains;
 use cirrus::offerings;
+use cirrus::organizations::{self, ledger::Ledger};
 use cirrus::reconcile::{self, Context};
 use cirrus::settings::Settings;
 use cirrus::webhook;
@@ -48,12 +49,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = tokio::signal::ctrl_c().await;
     });
 
+    // What each organization uses, which its controller keeps and the
+    // admission webhook answers from
+    let ledger = Arc::new(Ledger::default());
     tokio::select! {
         result = server => result?,
         () = reconcile::run(client.clone(), settings.clone()) => {}
         () = dns::controller::run(client.clone(), settings.clone()) => {}
         () = domains::controller::run(client.clone(), settings.clone()) => {}
         () = capabilities::controller::run(client.clone(), settings.clone()) => {}
+        () = organizations::controller::run(client.clone(), settings.clone(), ledger.clone()) => {}
+        result = organizations::admission::run(client.clone(), settings.clone(), ledger) => result?,
         () = offerings::controller::run(client, settings) => {}
     }
     Ok(())

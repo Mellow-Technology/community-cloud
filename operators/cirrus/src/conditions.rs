@@ -36,6 +36,18 @@ pub const HOSTNAMES: &str = "HostnamesAccepted";
 /// without one still works, as it did before.
 pub const NETWORK_POLICY: &str = "NetworkPolicy";
 
+/// An Organization's (organizations/controller.rs): whether every
+/// namespace it asks for is there and its own.
+pub const NAMESPACES_READY: &str = "NamespacesReady";
+/// Whether the limits in force are the ones it asks for. False while
+/// they'd be below what it uses, and then it keeps the ones it had.
+pub const LIMITS_APPLIED: &str = "LimitsApplied";
+/// Whether its people are let in to its namespaces.
+pub const ACCESS_BOUND: &str = "AccessBound";
+/// Whether it uses no more than its limits. Not part of Ready: it's
+/// about what its people run, and nothing Cirrus is behind with.
+pub const WITHIN_LIMITS: &str = "WithinLimits";
+
 /// Set a condition in `conditions`, keeping its transition time when
 /// its status hasn't changed.
 pub fn set(
