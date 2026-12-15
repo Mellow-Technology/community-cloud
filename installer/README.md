@@ -219,6 +219,48 @@ been written to in the last quarter of an hour.
 sudo tail -f /var/lib/rancher/k3s/server/logs/audit.log | jq 'select(.user.username | startswith("authentik:"))'
 ```
 
+#### Secrets encrypted in the datastore
+
+Kubernetes keeps a Secret as it's given, readable by anyone who can
+read the datastore, which on K3s is a file on the server. So each
+server is started with `--secrets-encryption`, and the API server
+encrypts every Secret before storing it, with a key K3s makes
+(`secretbox`, which takes K3s v1.30.12 or later).
+
+- **What it's for** is the datastore once it's somewhere else: a copy
+  of the disk, a backup, a snapshot taken by whoever rents out the
+  machine. Someone with root on the running server can read the key
+  as easily as the datastore.
+- **The key is in
+  `/var/lib/rancher/k3s/server/cred/encryption-config.json`**, root's
+  alone. A copy of the datastore can't be read without it, so a
+  backup of a server has to take both, and is only as private as
+  wherever the key is kept.
+- **A server that has been running without it** is brought to it by
+  the k3s bundle, in the order K3s wants: told to (`k3s
+  secrets-encrypt enable`), restarted with the flag, its key made and
+  every Secret rewritten (`rotate-keys`, about five a second), and
+  restarted again. That's two restarts of the API server, a minute or
+  so each on a single server, during which workloads keep running and
+  nothing can be changed. Running the bundle again after a step
+  failed carries on from where it stopped.
+- **It takes a K3s from March 2026 or later** (v1.34.6, v1.35.3) to
+  turn on for a server that already holds Secrets. On an older one
+  the bundle says so, leaves encryption off and upgrades K3s as
+  usual; running it a second time turns it on.
+- **Values a Secret held before** are still in the datastore file
+  afterwards, as earlier revisions and in space not yet written over;
+  they were on a test server ten minutes after the rewrite. Every
+  Secret reads back encrypted and everything written from then on is,
+  but the file isn't scrubbed. For anything that matters, change the
+  value once encryption is on.
+- **Not tried with more than one server.** K3s wants the two commands
+  run on one server and every server restarted between them, which
+  the bundle doesn't arrange.
+
+The doctor asks each server (`k3s secrets-encrypt status`) and fails
+one that doesn't encrypt, or whose rewrite stopped part way.
+
 ### `network`
 
 Kernel networking settings sit at the top of this section; everything
