@@ -1,5 +1,6 @@
 # What Cirrus needs in Authentik to look after organizations' people:
-# an account of its own, and the flow an invited person joins through.
+# an account of its own, the flow an invited person joins through, and
+# where they land once they're in.
 #
 # Not a Kubernetes manifest. This is an Authentik blueprint, applied by
 # the cirrus package through Authentik's worker, the way an
@@ -275,6 +276,82 @@ entries:
       policy: !KeyOf place
     attrs:
       order: 1
+
+  # Where an organization's people land when they weren't on their way
+  # somewhere: Meteorologist, rather than Authentik's own page of
+  # applications. That page is still there to go to, for their password
+  # and the rest.
+  #
+  # Authentik has a default application for this, but only for accounts
+  # it calls external, and those are kept out of its own pages
+  # altogether, where a password or a second factor is changed.
+  #
+  # It's a step of its own after the one that signs someone in. Saying
+  # no only leaves it out, where a rule on the sign in itself would keep
+  # everyone out when it went wrong.
+  - model: authentik_stages_redirect.redirectstage
+    id: land
+    identifiers:
+      name: community-cloud-land
+    attrs:
+      mode: static
+      # Wherever the application says it opens
+      target_static: /application/launch/meteorologist/
+  - model: authentik_policies_expression.expressionpolicy
+    id: lands
+    identifiers:
+      name: community-cloud-land
+    attrs:
+      # Someone signing in to an application is left to get there.
+      # Authentik says so in one of three ways: an address to go to
+      # next, the application itself, or steps still to come
+      expression: |
+        from authentik.core.models import Application
+        plan = request.context.get("flow_plan")
+        if plan is None or "application" in plan.context or len(plan.bindings) > 1:
+            return False
+        asked = request.http_request.session.get("authentik/flows/get", {}).get("next") or "/"
+        if asked != "/":
+            return False
+        if not Application.objects.filter(slug="meteorologist").exists():
+            return False
+        return request.user.groups.filter(name__startswith="k8s-org-").exists()
+  - model: authentik_flows.flowstagebinding
+    id: land-joined
+    identifiers:
+      target: !KeyOf flow
+      stage: !KeyOf land
+      order: 40
+    attrs:
+      evaluate_on_plan: false
+      re_evaluate_policies: true
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf land-joined
+      policy: !KeyOf lands
+    attrs:
+      order: 0
+  # And in the flow everyone signs in through, past everything Authentik
+  # has in it. Left out on a cluster that has done away with that flow
+  - model: authentik_flows.flowstagebinding
+    id: land-signed-in
+    conditions:
+      - !Find [authentik_flows.flow, [slug, default-authentication-flow]]
+    identifiers:
+      target: !Find [authentik_flows.flow, [slug, default-authentication-flow]]
+      stage: !KeyOf land
+      order: 1000
+    attrs:
+      evaluate_on_plan: false
+      re_evaluate_policies: true
+  - model: authentik_policies.policybinding
+    conditions:
+      - !Find [authentik_flows.flow, [slug, default-authentication-flow]]
+    identifiers:
+      target: !KeyOf land-signed-in
+      policy: !KeyOf lands
+    attrs:
+      order: 0
 
   # And what it's given over each group and invitation it makes. Each is
   # found by its app as well as its name, since Django has groups of its
