@@ -1447,7 +1447,7 @@ email goes out through Authentik's mail settings, and whether it was
 delivered is in Authentik's log, not here. The link is under Directory >
 Invitations there too. Whoever opens it is asked for a name and a
 password. Their address is their username, and it and their group come
-from the invitation.
+from the invitation. They land in Meteorologist, when the cluster has it.
 
 This takes an account in Authentik, which the installer's `cirrus`
 package makes when Authentik is 2026.5.9 or later, or 2026.8.7 or later:

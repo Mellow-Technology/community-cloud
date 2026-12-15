@@ -863,6 +863,13 @@ to (`k8s/operators/cirrus/Cirrus.blueprint.yaml`). It also makes the
 cluster admin group and every application's, empty, so that account
 can't take one of those names first.
 
+Someone in an organization lands in Meteorologist when they join, and
+whenever they sign in to Authentik without having come from an
+application. Everyone else gets Authentik's page of applications, as
+does everyone on a cluster without Meteorologist. It's a last step added
+to Authentik's own sign in flow, `default-authentication-flow`; a cluster
+that signs people in through another has it only for joining.
+
 None of it is made without Authentik, or with one older than 2026.5.9
 (2026.8.7 in that line), where such an account could take Authentik
 over. The install says so and carries on. Install or upgrade the

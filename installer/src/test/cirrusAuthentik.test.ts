@@ -150,7 +150,7 @@ describe("joining an organization", () => {
   it("takes the group and the address from the invitation, and only an organization's group", async () => {
     const policies = await ofModel("authentik_policies_expression.expressionpolicy");
     const [usable, place] = policies;
-    assert.deepEqual(policies.map((policy) => policy.id), ["usable", "place"]);
+    assert.deepEqual(policies.map((policy) => policy.id), ["usable", "place", "lands"]);
     const start = constant(source("organizations/objects.rs"), "GROUP_START");
     assert.ok(usable.attrs.expression.includes(`group.name.startswith("${start}")`));
     assert.match(place.attrs.expression, /"username": email,/);
@@ -177,8 +177,51 @@ describe("joining an organization", () => {
       ["deny-binding", "usable", true],
       ["write-binding", "usable", false],
       ["write-binding", "place", false],
+      ["land-joined", "lands", false],
+      ["land-signed-in", "lands", false],
     ]);
     const [stage] = await ofModel("authentik_stages_invitation.invitationstage");
     assert.equal(stage.attrs.continue_flow_without_invitation, false);
+  });
+});
+
+describe("where an organization's people land", () => {
+  it("is Meteorologist, by the slug its own blueprint gives it", async () => {
+    const config = await loadFixtureConfig();
+    const blueprint = renderInstallerFile(config, "embed://apps/meteorologist/Meteorologist.blueprint.yaml", {});
+    const application = parse(blueprint.replace(/!(Context|Find|KeyOf)/g, "")).entries.find(
+      (entry: any) => entry.model === "authentik_core.application",
+    );
+    const [stage] = await ofModel("authentik_stages_redirect.redirectstage");
+    assert.equal(stage.attrs.target_static, `/application/launch/${application.identifiers.slug}/`);
+
+    const lands = (await ofModel("authentik_policies_expression.expressionpolicy")).find(({ id }) => id === "lands");
+    assert.ok(lands.attrs.expression.includes(`filter(slug="${application.identifiers.slug}")`));
+  });
+
+  it("is only theirs, and only when they weren't going somewhere else", async () => {
+    const lands = (await ofModel("authentik_policies_expression.expressionpolicy")).find(({ id }) => id === "lands");
+    const start = constant(source("organizations/objects.rs"), "GROUP_START");
+    assert.ok(lands.attrs.expression.includes(`name__startswith="${start}"`));
+    assert.match(lands.attrs.expression, /"application" in plan\.context/);
+    assert.match(lands.attrs.expression, /\.get\("next"\)/);
+  });
+
+  // A rule on the step that signs people in would keep everyone out
+  // when it failed; on one after it, it only leaves that step out
+  it("is decided after they're signed in, in a step of its own", async () => {
+    const bindings = await ofModel("authentik_flows.flowstagebinding");
+    const landing = bindings.filter((binding) => [binding.identifiers.stage].flat().includes("land"));
+    assert.deepEqual(landing.map((binding) => binding.id), ["land-joined", "land-signed-in"]);
+    for (const binding of landing) {
+      assert.equal(binding.attrs.evaluate_on_plan, false);
+      assert.equal(binding.attrs.re_evaluate_policies, true);
+    }
+
+    const [joined, signedIn] = landing;
+    const login = bindings.find((binding) => [binding.identifiers.stage].flat().includes("login"));
+    assert.ok(joined.identifiers.order > login.identifiers.order);
+    // Authentik's own flow signs in at 100
+    assert.ok(signedIn.identifiers.order > 100);
   });
 });
