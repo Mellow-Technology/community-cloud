@@ -95,6 +95,9 @@ pub struct Settings {
     /// The same Authentik as people reach it, which is where an
     /// invitation's link leads. Without it nobody can be invited.
     pub authentik_public_url: Option<String>,
+    /// The cluster's mailer (mailer/), which emails invitations.
+    /// Without one Authentik does, in its own words.
+    pub mailer_url: Option<String>,
     /// The private addresses an application may send Cirrus to after
     /// all, such as a GitLab on the cluster's own LAN: names and
     /// networks. Anything else an application names has to be a public
@@ -206,6 +209,7 @@ impl Default for Settings {
             dns_resolvers: Vec::new(),
             authentik_url: "http://authentik-server.cc-office.svc.cluster.local".to_string(),
             authentik_public_url: None,
+            mailer_url: None,
             outbound_allow: crate::outbound::Policy::default(),
         }
     }
@@ -318,6 +322,10 @@ impl Settings {
                 .trim_end_matches('/')
                 .to_string(),
             authentik_public_url: env::var("CIRRUS_AUTHENTIK_PUBLIC_URL")
+                .ok()
+                .map(|v| v.trim().trim_end_matches('/').to_string())
+                .filter(|v| !v.is_empty()),
+            mailer_url: env::var("CIRRUS_MAILER_URL")
                 .ok()
                 .map(|v| v.trim().trim_end_matches('/').to_string())
                 .filter(|v| !v.is_empty()),

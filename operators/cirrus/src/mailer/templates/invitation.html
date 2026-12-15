@@ -1,0 +1,13 @@
+{% extends "layout.html" %}
+{% block preview %}Join {{ organization }} as {{ a_role }}. This invitation works until {{ expires }}.{% endblock %}
+{% block content %}
+<h1 class="heading" style="margin:0 0 16px;font-family:'Space Grotesk',ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;font-size:24px;line-height:1.25;font-weight:600;letter-spacing:-0.025em;color:#12171c;">You're invited to {{ organization }}</h1>
+<p style="margin:0 0 24px;">You've been invited to join <strong>{{ organization }}</strong> on {{ brand.title }} as <strong>{{ a_role }}</strong>.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="background:#0568e2;border-radius:10px;"><a href="{{ link }}" style="display:inline-block;padding:13px 24px;font-size:16px;font-weight:600;line-height:1;color:#ffffff;text-decoration:none;">Accept invitation</a></td></tr></table>
+<p style="margin:24px 0 0;">You'll choose a name and password, and sign in with <strong>{{ to }}</strong>.</p>
+<p style="margin:12px 0 0;">This invitation works until {{ expires }}.</p>
+{% endblock %}
+{% block after %}
+<p style="margin:0 0 12px;">If the button doesn't work, open this address in your browser:<br><a class="link" href="{{ link }}" style="color:#0560cf;word-break:break-all;">{{ link }}</a></p>
+<p style="margin:0;">If you weren't expecting this, you can ignore this email.</p>
+{% endblock %}

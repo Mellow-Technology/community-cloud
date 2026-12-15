@@ -1437,15 +1437,17 @@ Organization changes. `status.members` says where each person is:
 |---|---|
 | `Joined` | Has an account, and is in their group |
 | `Invited` | Has no account, and was emailed an invitation, good until `invitedUntil` |
+| `Unsent` | Has an invitation that couldn't be emailed, with the mail server's reason. Tried again every ten minutes |
 | `Lapsed` | Didn't use it within seven days, or it was withdrawn in Authentik |
 | `Gone` | Was in, and no account has the address any more |
 | `Refused` | Can't be let in as listed, with why: not an address, listed with two roles, or an address two accounts share |
 
 Nobody is emailed twice without being asked for: to invite someone who's
 `Lapsed` or `Gone` again, take them off the list and put them back. The
-email goes out through Authentik's mail settings, and whether it was
-delivered is in Authentik's log, not here. The link is under Directory >
-Invitations there too. Whoever opens it is asked for a name and a
+email is the [mailer's](#the-mailer). On a cluster without one it's
+Authentik's, in its own words, and whether it was delivered is in
+Authentik's log, not here. The link is under Directory > Invitations
+there either way. Whoever opens it is asked for a name and a
 password. Their address is their username, and it and their group come
 from the invitation. They land in Meteorologist, when the cluster has it.
 
@@ -1488,6 +1490,92 @@ and an Organization made again under the same name has them back.
   how many are invited and haven't joined, which doesn't make it False.
   Namespaces and limits are unaffected.
 
+## The mailer
+
+What sends the emails Community Cloud itself has to send: a second
+program in Cirrus's image, `cirrus-mailer`, with a Deployment of its own
+(`k8s/operators/cirrus/Mailer.yaml`). An invitation to an organization is
+the only one so far. Applications don't send through it; each namespace
+has a mail server of its own.
+
+It holds the mail server's credentials, so that Cirrus needn't. A caller
+says which email, to whom, and its facts; the words are the mailer's, and
+a link in one can only lead to the cluster's own sign in. Only Cirrus is
+let in, by a service account token made for the mailer and by a network
+policy. The answer comes once the mail server has taken the email or
+refused it, and Cirrus puts a refusal on the Organization. Neither the
+address nor the link is logged.
+
+This limits what Cirrus has to be trusted with, and isn't a wall around
+the password: Cirrus's own account can read Secrets in any namespace.
+
+It runs when the `community-cloud` namespace is given a mail server under
+[`smtp`](../../installer/README.md#smtp), and sends as `no-reply@` its
+`fromDomain`. A new password is used without a restart.
+
+### Changing what they say
+
+The emails have the cluster's name and logo, from `values.branding`, and
+the colours of its sign in pages. Most mail programs won't show a logo
+that's an SVG, so use a PNG.
+
+To change more, put a template of your own in the ConfigMap
+`mailer-templates` in `community-cloud`. The installer never makes or
+changes it. Each key replaces the mailer's template of that name, and the
+rest stay as they are:
+
+| Template | |
+|---|---|
+| `layout.html` | What every HTML email sits in: the name and logo, the card, the footer |
+| `invitation.subject`, `invitation.txt`, `invitation.html` | An invitation to an organization |
+
+Start from the mailer's own:
+
+```bash
+kubectl -n community-cloud exec deploy/cirrus-mailer -- cirrus-mailer template invitation.html > invitation.html
+# change it, then
+kubectl -n community-cloud create configmap mailer-templates --from-file=invitation.html \
+  --dry-run=client -o yaml | kubectl apply -f -
+# and once the pod has it, within a minute or two
+kubectl -n community-cloud exec deploy/cirrus-mailer -- cirrus-mailer preview invitation html > preview.html
+```
+
+That `create` is the whole ConfigMap, so name every file you've changed.
+The first time, restart the mailer or wait: a ConfigMap that wasn't there
+when the pod started takes as long to appear as a change does.
+
+They're [Jinja](https://jinja.palletsprojects.com/templates/) templates,
+run by MiniJinja. An invitation has:
+
+| | |
+|---|---|
+| `brand.title`, `brand.logo` | From `values.branding`. `brand.logo` is empty without one |
+| `to` | The address it's sent to |
+| `organization` | The organization's title, or its name |
+| `role`, `a_role` | `owner`, and `an owner` |
+| `link` | Where it's accepted |
+| `expires` | The day the link stops working, as `31 January 2027` |
+
+A template that can't be used doesn't stop an email: the mailer's own go
+out, and its log says what was wrong. `preview` fails with the same
+reason, so run it after a change.
+
+### Settings
+
+`Mailer.yaml` sets these from the installer's configuration.
+
+| Variable | |
+|---|---|
+| `MAILER_SMTP_HOST`, `MAILER_SMTP_PORT` | The mail server |
+| `MAILER_SMTP_PROTOCOL` | `smtp+starttls`, `smtps`, or `smtp` for none. With the first, a server that won't upgrade gets nothing |
+| `MAILER_FROM` | The address emails are from |
+| `MAILER_BRAND_TITLE`, `MAILER_BRAND_LOGO` | The cluster's name, and an image's address |
+| `MAILER_LINKS_TO` | Where a link may lead. Unset, an email with one is refused |
+| `MAILER_CALLERS` | `community-cloud/cirrus`. The service accounts that may ask, with commas between |
+| `MAILER_CREDENTIALS` | `/etc/mailer/smtp`, a directory with `username` and `password` in it |
+| `MAILER_TEMPLATES` | `/etc/mailer/templates` |
+| `MAILER_LISTEN_ADDRESS` | `0.0.0.0:8080` |
+
 ## Configuration
 
 Cirrus reads its settings from the environment. The defaults are the
@@ -1521,6 +1609,7 @@ names the installer uses.
 | `CIRRUS_HOSTNAME_OWNERSHIP` | `report`: a hostname outside its namespace's domains is served and said to be. `enforce` refuses it; `off` checks nothing. See [Whose hostname it is](#whose-hostname-it-is) |
 | `CIRRUS_AUTHENTIK_URL` | `http://authentik-server.cc-office.svc.cluster.local`, where Cirrus reaches Authentik, for [organizations'](#organizations) people |
 | `CIRRUS_AUTHENTIK_PUBLIC_URL` | unset: nobody can be invited. Where people reach it, for an invitation's link. The installer sets `https://{values.domain.auth}` |
+| `CIRRUS_MAILER_URL` | unset: Authentik emails invitations. Where the [mailer](#the-mailer) is. The installer sets it when the `community-cloud` namespace has a mail server |
 | `CIRRUS_OUTBOUND_ALLOW` | nothing. The private addresses an application's forge or registry may be at: names, `*.` names and networks, with commas between. See [Where Cirrus will connect](#where-cirrus-will-connect) |
 | `CIRRUS_DNS_RESOLVERS` | the pod's own resolvers. Others to ask for a Domain's TXT record, by address, with commas between: `9.9.9.9, 10.0.0.2:5353` |
 | `RUST_LOG` | `info` |
@@ -1546,6 +1635,7 @@ cluster, not a real one.
 | `src/organizations/` | Organization and OrganizationPlan: their types, the limits namespaces share, what's made in each, the controller, and the admission webhook that holds them to the limits |
 | `src/reconcile/` | The reconciler. `mod.rs` runs the steps in order, with one module per thing it makes |
 | `src/forge/` | GitLab (webhooks, pipelines, registry digests), Forgejo, GitHub, and the builders |
+| `src/mailer/` | The mailer: the emails there are, their templates, sending, and who may ask. Cirrus's side of it is `client.rs` |
 | `src/webhook.rs` | The HTTP server: `/hooks/gitlab/<namespace>/<name>`, `/hooks/forgejo/<namespace>`, `/hooks/github/<namespace>/<name>`, `/healthz`, `/readyz` |
 | `src/resources.rs` | The other operators' kinds, and server-side apply |
 
@@ -1557,7 +1647,7 @@ every pull request. Pushes to `main` publish
 `cirrus-v<version>` publishes `:<version>` and `:latest`; a version
 with a hyphen, like `0.2.0-rc.1`, leaves `:latest` alone.
 
-The version is written in three places that move together: `Cargo.toml`,
+The version is written in four places that move together: `Cargo.toml`,
 `Cargo.lock`, and the image `k8s/operators/cirrus/Cirrus.yaml` pins,
 which is what the installer applies. The release script sets them all
 and pushes the tag, from the repository's root:

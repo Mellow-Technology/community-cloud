@@ -22,6 +22,7 @@
 //! hold it up.
 
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use k8s_openapi::jiff::{SignedDuration, Timestamp};
@@ -31,7 +32,9 @@ use sha2::{Digest, Sha256};
 use super::authentik::{Authentik, Group, Invitation, Person};
 use super::objects;
 use super::{MemberState, OrganizationMember, OrganizationMemberStatus, Role};
-use crate::error::Result;
+use crate::error::{Error, Result};
+use crate::mailer::client::Mailer;
+use crate::mailer::message::{self, Message};
 
 // How long an invitation can be used for: past a weekend and a few days
 // off, and not so long that one found in an old mailbox still works
@@ -46,6 +49,8 @@ pub struct Report {
     pub members: Vec<OrganizationMemberStatus>,
     /// What a person has to put right
     pub problems: Vec<String>,
+    /// Whose invitation couldn't be emailed, and why
+    pub unsent: Vec<String>,
 }
 
 /// Someone on the list: the one role they have, or why they can't have
@@ -162,6 +167,61 @@ fn step(invitation: Option<&Invitation>, before: Option<&OrganizationMemberStatu
         // delete one that hasn't
         Some(MemberState::Invited | MemberState::Lapsed) => Step::Lapsed(until),
         Some(MemberState::Joined | MemberState::Gone) => Step::Gone,
+        // Ran out, or was taken away, before they ever had it
+        Some(MemberState::Unsent) => Step::Invite,
+    }
+}
+
+/// How invitations go out.
+pub struct Post<'a> {
+    /// Without one, Authentik sends them
+    mailer: Option<&'a Mailer>,
+    /// What people call the organization
+    title: &'a str,
+    /// Why none can be sent, once one has found that out: waiting on a
+    /// mail server that isn't there, once for each person, would hold up
+    /// the organization's limits
+    down: OnceLock<String>,
+}
+
+impl<'a> Post<'a> {
+    pub fn new(mailer: Option<&'a Mailer>, title: &'a str) -> Self {
+        Self {
+            mailer,
+            title,
+            down: OnceLock::new(),
+        }
+    }
+    /// Email an invitation. The mailer not taking it is an answer; it's
+    /// about one person, and the others are still seen to.
+    async fn send(
+        &self,
+        authentik: &Authentik,
+        person: &Listed,
+        invitation: &Invitation,
+        until: Timestamp,
+    ) -> Result<std::result::Result<(), String>> {
+        let Some(mailer) = self.mailer else {
+            return authentik.email_invitation(invitation, &person.email).await.map(Ok);
+        };
+        if let Some(why) = self.down.get() {
+            return Ok(Err(why.clone()));
+        }
+        let link = authentik
+            .join_link(invitation)
+            .ok_or_else(|| Error::Config("Authentik's public address isn't known".to_string()))?;
+        let message = Message::Invitation(message::Invitation {
+            organization: self.title.to_string(),
+            role: person.role,
+            link,
+            expires: invitation.expires.unwrap_or(until),
+        });
+        match mailer.send(&person.email, message).await {
+            Ok(()) => Ok(Ok(())),
+            Err(Error::Mailer(why)) => Ok(Err(why)),
+            Err(Error::MailerDown(why)) => Ok(Err(self.down.get_or_init(|| why).clone())),
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -175,6 +235,7 @@ pub async fn sync(
     members: &[OrganizationMember],
     before: &[OrganizationMemberStatus],
     open: bool,
+    post: &Post<'_>,
     now: Timestamp,
 ) -> Result<Report> {
     let listed = listed(members);
@@ -186,7 +247,10 @@ pub async fn sync(
     for invitation in authentik.invitations(organization).await? {
         let email = invitation.says("email").to_string();
         let wanted = listed.iter().any(|each| each.email == email && each.refused.is_none());
-        if wanted && !invitations.contains_key(&email) {
+        // One that ran out before it could be sent was never theirs to
+        // use in time
+        let unused = !invitation.is_sent() && invitation.expires.is_some_and(|expires| expires <= now);
+        if wanted && !unused && !invitations.contains_key(&email) {
             invitations.insert(email, invitation);
         } else {
             authentik.delete_invitation(&invitation).await?;
@@ -247,6 +311,7 @@ pub async fn sync(
                 invitations.get(&person.email),
                 last,
                 open,
+                post,
                 now,
             )
             .await?
@@ -260,6 +325,11 @@ pub async fn sync(
         if state == MemberState::Refused {
             report
                 .problems
+                .push(format!("{}: {}", person.email, message.as_deref().unwrap_or_default()));
+        }
+        if state == MemberState::Unsent {
+            report
+                .unsent
                 .push(format!("{}: {}", person.email, message.as_deref().unwrap_or_default()));
         }
         report.members.push(OrganizationMemberStatus {
@@ -291,6 +361,7 @@ async fn place(
     invitation: Option<&Invitation>,
     before: Option<&OrganizationMemberStatus>,
     open: bool,
+    post: &Post<'_>,
     now: Timestamp,
 ) -> Result<Option<Placed>> {
     let accounts = authentik.people(&person.email).await?;
@@ -376,7 +447,10 @@ async fn place(
                     &made
                 }
             };
-            authentik.email_invitation(invitation, &person.email).await?;
+            if let Err(why) = post.send(authentik, person, invitation, until).await? {
+                let why = format!("their invitation couldn't be emailed, and is tried again every few minutes: {why}");
+                return Ok(Some((MemberState::Unsent, invitation.expires.or(Some(until)), Some(why))));
+            }
             authentik.change_invitation(invitation, &says(true)).await?;
             tracing::info!(organization, role = person.role.as_str(), "invited someone");
             (MemberState::Invited, invitation.expires.or(Some(until)), None)
@@ -413,6 +487,8 @@ pub async fn remove(authentik: &Authentik, organization: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn member(email: &str, role: Role) -> OrganizationMember {
         OrganizationMember {
@@ -513,6 +589,107 @@ mod tests {
             corrected(&now, &wanted),
             Some(json!({ "organization": "acme", "role": "member", "colour": "blue" }))
         );
+    }
+
+    /// Authentik with nobody in it, and a mailer that gives this answer.
+    async fn invite(status: u16, people: &[&str]) -> (Report, MockServer, MockServer) {
+        let (auth, post) = (MockServer::start().await, MockServer::start().await);
+        Mock::given(path("/api/v3/flows/instances/community-cloud-join/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "pk": "f" })))
+            .mount(&auth)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "pagination": { "next": 0 }, "results": [] })),
+            )
+            .mount(&auth)
+            .await;
+        Mock::given(path("/api/v3/core/groups/"))
+            .and(method("POST"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "pk": "g", "name": "k8s-org-acme-member" })))
+            .mount(&auth)
+            .await;
+        Mock::given(path("/api/v3/stages/invitation/invitations/"))
+            .and(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(201).set_body_json(json!({ "pk": "one", "expires": "2027-01-09T00:00:00Z" })),
+            )
+            .mount(&auth)
+            .await;
+        Mock::given(method("PATCH"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(&auth)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(json!({ "error": "no thank you" })))
+            .mount(&post)
+            .await;
+        let token = std::env::temp_dir().join(format!("cirrus-people-token-{}-{status}", std::process::id()));
+        std::fs::write(&token, "mine").unwrap();
+        let mailer = Mailer::new(&post.uri(), &token).unwrap();
+        let authentik = Authentik::new(&auth.uri(), Some("https://auth.example.test"), "token").unwrap();
+        let members: Vec<_> = people.iter().map(|email| member(email, Role::Member)).collect();
+        let post_by = Post::new(Some(&mailer), "Acme Ltd");
+        let now = at("2027-01-02T00:00:00Z");
+        let report = sync(&authentik, "acme", &members, &[], true, &post_by, now)
+            .await
+            .unwrap();
+        (report, auth, post)
+    }
+
+    async fn marked_sent(auth: &MockServer) -> usize {
+        let requests = auth.received_requests().await.unwrap();
+        // The group is corrected with one too
+        let invitations =
+            |each: &&wiremock::Request| each.method.as_str() == "PATCH" && each.url.path().contains("invitation");
+        requests.iter().filter(invitations).count()
+    }
+
+    #[tokio::test]
+    async fn the_mailer_is_given_the_facts_and_the_link() {
+        let (report, auth, post) = invite(200, &["ana@acme.example"]).await;
+        assert_eq!(report.members[0].state, MemberState::Invited);
+        assert!(report.unsent.is_empty());
+        assert_eq!(marked_sent(&auth).await, 1);
+        let asked: Value = post.received_requests().await.unwrap()[0].body_json().unwrap();
+        assert_eq!(
+            asked,
+            json!({
+                "to": "ana@acme.example",
+                "message": {
+                    "kind": "invitation",
+                    "organization": "Acme Ltd",
+                    "role": "member",
+                    "link": "https://auth.example.test/if/flow/community-cloud-join/?itoken=one",
+                    "expires": "2027-01-09T00:00:00Z",
+                },
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn an_invitation_that_was_not_taken_is_said_and_not_counted_as_sent() {
+        let people = ["ana@acme.example", "ben@acme.example"];
+        let (report, auth, post) = invite(502, &people).await;
+        assert!(report.members.iter().all(|each| each.state == MemberState::Unsent));
+        assert!(report.unsent[0].contains("ana@acme.example") && report.unsent[0].contains("no thank you"));
+        assert!(report.problems.is_empty());
+        assert_eq!(marked_sent(&auth).await, 0);
+        // One refusal says nothing about the next person
+        assert_eq!(post.received_requests().await.unwrap().len(), 2);
+
+        // With no mail server, one is enough to know
+        let (report, _auth, post) = invite(503, &people).await;
+        assert_eq!(report.unsent.len(), 2);
+        assert_eq!(post.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn one_that_never_went_out_is_made_again() {
+        let now = at("2027-01-02T00:00:00Z");
+        assert_eq!(step(None, Some(&was(MemberState::Unsent)), now), Step::Invite);
+        let waiting = invitation("2027-01-05T00:00:00Z", false);
+        assert_eq!(step(Some(&waiting), Some(&was(MemberState::Unsent)), now), Step::Send);
     }
 
     #[test]

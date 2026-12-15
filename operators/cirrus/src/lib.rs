@@ -20,6 +20,7 @@ pub mod domains;
 pub mod error;
 pub mod forge;
 pub mod isolation;
+pub mod mailer;
 pub mod naming;
 pub mod offerings;
 pub mod organizations;

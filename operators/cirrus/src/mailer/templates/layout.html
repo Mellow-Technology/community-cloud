@@ -1,0 +1,45 @@
+{#- What every email sits in. Tables and inline styles, because that's
+    what mail programs agree on; the stylesheet is for the ones that
+    read it, for dark mode and narrow screens. The colours are the sign
+    in pages' (k8s/apps/authentik/Authentik.blueprint.yaml). -#}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>{{ brand.title }}</title>
+<style>
+  :root { color-scheme: light dark; supported-color-schemes: light dark; }
+  @media (max-width: 480px) {
+    .card { padding: 28px 22px !important; }
+  }
+  @media (prefers-color-scheme: dark) {
+    .page { background: #0a0d10 !important; }
+    .card { background: #12161b !important; border-color: #262b31 !important; color: #d8dde2 !important; }
+    .brand, .heading { color: #f3f6f9 !important; }
+    .after { color: #a3abb3 !important; }
+    .link { color: #3d92ee !important; }
+  }
+</style>
+</head>
+<body class="page" style="margin:0;padding:0;background:#f8f9fb;">
+<div style="display:none;max-height:0;overflow:hidden;">{% block preview %}{% endblock %}</div>
+<table role="presentation" class="page" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f8f9fb;">
+<tr><td align="center" style="padding:40px 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;">
+<tr><td class="brand" style="padding:0 4px 20px;font-family:'Space Grotesk',ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;font-size:18px;font-weight:600;letter-spacing:-0.02em;color:#12171c;">
+{%- if brand.logo %}<img src="{{ brand.logo }}" alt="" height="28" style="height:28px;width:auto;border:0;vertical-align:middle;margin-right:10px;">{% endif -%}
+<span style="vertical-align:middle;">{{ brand.title }}</span></td></tr>
+<tr><td class="card" style="padding:36px;background:#ffffff;border:1px solid #e2e4e8;border-radius:14px;font-family:'IBM Plex Sans',ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;font-size:16px;line-height:1.55;color:#2a3036;">
+{% block content %}{% endblock %}
+</td></tr>
+<tr><td class="after" style="padding:20px 4px 0;font-family:'IBM Plex Sans',ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;font-size:13px;line-height:1.5;color:#555d65;">
+{% block after %}{% endblock %}
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>

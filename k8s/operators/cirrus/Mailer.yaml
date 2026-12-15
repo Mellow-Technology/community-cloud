@@ -1,0 +1,206 @@
+# The cluster's mailer: what sends the emails Community Cloud itself has
+# to send, such as an invitation to an organization. A second program
+# in Cirrus's image, run by itself so that the mail server's credentials
+# aren't Cirrus's to hold. See operators/cirrus/src/mailer.
+#
+# It sends through the server, and with the credentials, that "smtp" in
+# the configuration gives the community-cloud namespace. When it gives
+# none this runs no pods, rather than not being applied: taking mail
+# away then stops a mailer that was running.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cirrus-mailer
+  namespace: community-cloud
+  labels:
+    app.kubernetes.io/name: cirrus-mailer
+    app.kubernetes.io/managed-by: "community-cloud"
+---
+# To ask the API server whose a token is, and nothing else
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cirrus-mailer
+  labels:
+    app.kubernetes.io/name: cirrus-mailer
+    app.kubernetes.io/managed-by: "community-cloud"
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cirrus-mailer
+  labels:
+    app.kubernetes.io/name: cirrus-mailer
+    app.kubernetes.io/managed-by: "community-cloud"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cirrus-mailer
+subjects:
+  - kind: ServiceAccount
+    name: cirrus-mailer
+    namespace: community-cloud
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cirrus-mailer
+  namespace: community-cloud
+  labels:
+    app.kubernetes.io/name: cirrus-mailer
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+{{ if .Values.mail.enabled }}
+  replicas: 1
+{{ else }}
+  replicas: 0
+{{ end }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cirrus-mailer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cirrus-mailer
+    spec:
+      serviceAccountName: cirrus-mailer
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mailer
+          # Cirrus's, and always the same version: they speak to each
+          # other. scripts/release/cirrus.ts moves both
+          image: ghcr.io/mellow-technology/cirrus:0.18.0
+          command: ["/usr/local/bin/cirrus-mailer"]
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: MAILER_SMTP_HOST
+              value: {{ .Values.mail.host | quote }}
+            - name: MAILER_SMTP_PORT
+              value: {{ .Values.mail.port | quote }}
+            - name: MAILER_SMTP_PROTOCOL
+              value: {{ .Values.mail.protocol | quote }}
+            - name: MAILER_FROM
+              value: {{ printf "no-reply@%s" .Values.mail.fromDomain | quote }}
+            # Whose name is on them, as on the sign in pages
+            - name: MAILER_BRAND_TITLE
+              value: {{ .Values.branding.title | default "Community Cloud" | quote }}
+{{ if .Values.branding.logo }}
+            - name: MAILER_BRAND_LOGO
+              value: {{ .Values.branding.logo | quote }}
+{{ end }}
+{{ if .Values.domain.auth }}
+            # The one place a link in an email may lead, whoever asks
+            - name: MAILER_LINKS_TO
+              value: {{ printf "https://%s" .Values.domain.auth | quote }}
+{{ end }}
+            # The service accounts that may ask
+            - name: MAILER_CALLERS
+              value: "community-cloud/cirrus"
+            - name: RUST_LOG
+              value: info
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: credentials
+              mountPath: /etc/mailer/smtp
+              readOnly: true
+            - name: templates
+              mountPath: /etc/mailer/templates
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        # Read for every email, so a new password needs no restart
+        - name: credentials
+          secret:
+            secretName: cc-smtp
+        # The cluster's own wording, if it has any: a file here replaces
+        # the mailer's own template of that name. Nothing the installer
+        # makes or changes
+        - name: templates
+          configMap:
+            name: mailer-templates
+            optional: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cirrus-mailer
+  namespace: community-cloud
+  labels:
+    app.kubernetes.io/name: cirrus-mailer
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  selector:
+    app.kubernetes.io/name: cirrus-mailer
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# Cirrus in, and the node for probes. Out to the mail server's port,
+# wherever it is, and to the API server to ask whose a token is.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cirrus-mailer
+  namespace: community-cloud
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  description: "the mailer: asked by Cirrus only, and only sends mail"
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: cirrus-mailer
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: cirrus
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    - fromEntities:
+        - host
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+    - toEntities:
+        - kube-apiserver
+    - toEntities:
+        - all
+      toPorts:
+        - ports:
+            - port: {{ .Values.mail.port | default "587" | quote }}
+              protocol: TCP

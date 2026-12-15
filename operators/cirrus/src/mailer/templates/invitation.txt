@@ -1,0 +1,12 @@
+You've been invited to join {{ organization }} on {{ brand.title }} as {{ a_role }}.
+
+Accept the invitation:
+{{ link }}
+
+You'll choose a name and password, and sign in with {{ to }}.
+This invitation works until {{ expires }}.
+
+If you weren't expecting it, you can ignore this email.
+
+--
+Sent by {{ brand.title }}
