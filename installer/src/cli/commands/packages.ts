@@ -1033,7 +1033,7 @@ const builtInPackages: PackageDefinition[] = [
       url: "domain.git",
       signIn: SignIn.Authentik,
       admin: { secret: "forgejo-admin", login: "adminEmail" },
-      note: "Everyone else gets an account the first time they sign in through Authentik. Git goes over HTTPS, with an access token from Settings → Applications as the password, or over SSH on port 1337 with a key added in Settings → SSH Keys.",
+      note: "Members of the app-forgejo group in Authentik get an account the first time they sign in through it. Git goes over HTTPS, with an access token from Settings → Applications as the password, or over SSH on port 1337 with a key added in Settings → SSH Keys.",
     },
 
     // Cirrus finds it from this, and makes an organization per
@@ -1290,7 +1290,7 @@ const builtInPackages: PackageDefinition[] = [
       url: "domain.grafana",
       signIn: SignIn.Authentik,
       admin: { secret: "grafana-admin" },
-      note: "Anyone in a k8s- group can sign in, and the cluster admin group are administrators. The account in the Secret is for when Authentik is down: its username is admin, and it signs in at /login?disableAutoLogin.",
+      note: "Members of the app-grafana group in Authentik can sign in and look, and the cluster admin group are administrators. The account in the Secret is for when Authentik is down: its username is admin, and it signs in at /login?disableAutoLogin.",
     },
 
     authentik: {

@@ -66,6 +66,25 @@ export const AUTHENTIK_PACKAGE = "authentik";
 // requests from people signing in.
 export const AUTHENTIK_WORKER = "authentik-worker";
 
+// What an application's own group in Authentik is called: this, then
+// the application's slug. Each application lets in that group and the
+// cluster's administrators, so being given one application says
+// nothing about the others. Its own prefix, and not the "k8s-" one of
+// a namespace's group, because those are the groups the API server
+// lets in and Meteorologist opens to (see ClusterSignIn.ts): someone
+// given Grafana shouldn't be given the cluster with it.
+export const APPLICATION_GROUP_PREFIX = "app-";
+
+/**
+ * The Authentik group whose members may use an application.
+ *
+ * @param slug
+ * @returns
+ */
+export function applicationGroup(slug: string): string {
+  return `${APPLICATION_GROUP_PREFIX}${slug}`;
+}
+
 /**
  * The single sign on client a package needs.
  *

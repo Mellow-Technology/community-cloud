@@ -209,7 +209,8 @@ grafana:
       login_attribute_path: preferred_username
       name_attribute_path: name
       email_attribute_path: email
-      # Authentik has already turned away anyone in no "k8s-" group (see
+      # Authentik has already turned away anyone who is neither in
+      # "app-grafana" nor a cluster administrator (see
       # Monitoring.blueprint.yaml). Of those it lets through, the
       # cluster's administrators are Grafana's and everyone else may
       # look. Worked out at every sign in, so taking someone out of the

@@ -10,11 +10,10 @@
 # Every entry is found by its identifiers and made to match, so this
 # can be applied as often as the install is run.
 #
-# Who may sign in is left to Authentik, and that matters: Forgejo
-# makes an account for anyone Authentik sends it. With no policy bound
-# to the application, that's everyone with an Authentik account. Bind
-# a group to it in Authentik to narrow that down; this blueprint won't
-# undo it.
+# Who may sign in is decided in Authentik, and that matters: Forgejo
+# makes an account for anyone Authentik sends it. So the application
+# is bound to its own group, "app-forgejo", and to the cluster's
+# administrators; see the last entries.
 #
 # Forgejo doesn't go by whether an address is verified — someone whose
 # address is already an account's has to sign in to that account to
@@ -51,6 +50,7 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
 
   - model: authentik_core.application
+    id: application
     identifiers:
       slug: forgejo
     attrs:
@@ -64,3 +64,37 @@ entries:
       meta_icon: {{ printf "https://%s/assets/img/logo.svg" .Values.domain.git | quote }}
       group: Office
       policy_engine_mode: any
+
+  # Who may use Forgejo: the members of its own group, and the cluster's
+  # administrators. Forgejo makes an account for anyone Authentik sends
+  # it, so being let through here is all it takes to have one.
+  #
+  # The group is made here so there's somewhere to put people from the
+  # first install, and only made: "created" leaves it alone ever after,
+  # members and all. The rule is an expression, not a binding to the
+  # group, so that it doesn't depend on the administrators' group
+  # existing yet. The groups it reads are the person's own, not their
+  # parents'.
+  #
+  # The application takes any one binding passing, so a cluster's owner
+  # can let more people in by binding another group to it in Authentik.
+  # This blueprint won't undo that.
+  - model: authentik_core.group
+    state: created
+    identifiers:
+      name: app-forgejo
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: access
+    identifiers:
+      name: Forgejo - in app-forgejo, or a cluster admin
+    attrs:
+      expression: |
+        return request.user.groups.filter(name__in=["app-forgejo", {{ .Values.clusterAdminGroup | quote }}]).exists()
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf application
+      policy: !KeyOf access
+    attrs:
+      order: 0

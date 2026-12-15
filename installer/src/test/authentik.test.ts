@@ -14,7 +14,10 @@ import { parse, parseAllDocuments } from "yaml";
 
 import { buildPackageCommands } from "../cli/commands/Helm.ts";
 import { getPackage, packageCatalogue, resolveInstallOrder } from "../cli/commands/packages.ts";
-import { AUTHENTIK_NAMESPACE, buildApplyBrandingCommand } from "../cli/commands/Authentik.ts";
+import { applicationGroup, AUTHENTIK_NAMESPACE, buildApplyBrandingCommand } from "../cli/commands/Authentik.ts";
+import { CLUSTER_GROUP_PREFIX, METEOROLOGIST_CLIENT_ID } from "../cli/commands/ClusterSignIn.ts";
+import { buildGateBlueprint } from "../cli/commands/OAuth2Proxy.ts";
+import { buildTemplateValues } from "../util/template.ts";
 import { renderInstallerFile } from "../util/template.ts";
 import { configFrom, loadFixtureConfig } from "./helpers.ts";
 
@@ -197,4 +200,107 @@ describe("every package's Authentik client", () => {
       assert.equal(grants.includes("refresh_token"), offline, definition.name);
     });
   }
+});
+
+// An account in Authentik is not, by itself, a way in to anything. A
+// blueprint that binds nothing to its application leaves it open to
+// everyone with an account, which on a cluster shared with customers
+// is their accounts too.
+describe("who Authentik lets in to each application", () => {
+  /**
+   * A blueprint as plain data, with its own tags taken off.
+   *
+   * @param text
+   * @returns
+   */
+  function read(text: string): any[] {
+    return parse(text.replace(/!(Context|Find|KeyOf) ?/g, ""), { logLevel: "silent" }).entries;
+  }
+
+  /**
+   * Every blueprint the catalogue applies, with the package it's for:
+   * the applications' own, and the ones built for gates.
+   *
+   * @returns
+   */
+  async function blueprints(): Promise<{ name: string; entries: any[]; admins: string }[]> {
+    const config = await loadFixtureConfig();
+    const admins = String((buildTemplateValues(config) as any).Values.clusterAdminGroup);
+    const found: { name: string; entries: any[]; admins: string }[] = [];
+
+    for (const definition of packageCatalogue) {
+      if (definition.authentik?.blueprint) {
+        const text = renderInstallerFile(config, definition.authentik.blueprint, {
+          templateNamespace: definition.namespace,
+        });
+        found.push({ name: definition.name, entries: read(text), admins });
+      }
+      if (definition.gate) {
+        found.push({ name: `${definition.name}'s gate`, entries: read(buildGateBlueprint(definition.gate)(config, {})), admins });
+      }
+    }
+    return found;
+  }
+
+  it("binds a rule to every application, so none is open to everyone with an account", async () => {
+    const all = await blueprints();
+    assert.ok(all.length >= 8, "the applications' blueprints and a gate's");
+
+    for (const { name, entries } of all) {
+      const application = entries.find((entry) => entry.model === "authentik_core.application");
+      const binding = entries.find((entry) => entry.model === "authentik_policies.policybinding");
+      const policy = entries.find(
+        (entry) => entry.model === "authentik_policies_expression.expressionpolicy" && entry.state !== "absent",
+      );
+
+      assert.ok(application.id, name);
+      assert.equal(binding?.identifiers.target, application.id, name);
+      assert.equal(binding?.identifiers.policy, policy?.id, name);
+      // Any one binding passing is what lets a cluster's owner widen
+      // an application without the blueprint undoing it
+      assert.equal(application.attrs.policy_engine_mode, "any", name);
+    }
+  });
+
+  it("lets in an application's own group and the cluster's administrators, and nobody else", async () => {
+    for (const { name, entries, admins } of await blueprints()) {
+      const slug: string = entries.find((entry) => entry.model === "authentik_core.application").identifiers.slug;
+      if (slug === METEOROLOGIST_CLIENT_ID) continue;
+
+      const group = entries.find((entry) => entry.model === "authentik_core.group");
+      const policy = entries.find(
+        (entry) => entry.model === "authentik_policies_expression.expressionpolicy" && entry.state !== "absent",
+      );
+
+      assert.equal(group?.identifiers.name, applicationGroup(slug), name);
+      // Made, and then left alone: "present" would be applied again
+      // on every install
+      assert.equal(group.state, "created", name);
+      assert.equal(group.attrs, undefined, name);
+      assert.equal(
+        policy.attrs.expression.trim(),
+        `return request.user.groups.filter(name__in=["${applicationGroup(slug)}", "${admins}"]).exists()`,
+        name,
+      );
+    }
+  });
+
+  it("opens Meteorologist to a namespace's people, since what they see there is RBAC's to say", async () => {
+    const meteorologist = (await blueprints()).find((each) => each.name === "meteorologist")!;
+    const policy = meteorologist.entries.find((entry) => entry.model === "authentik_policies_expression.expressionpolicy");
+
+    assert.equal(
+      policy.attrs.expression.trim(),
+      `return request.user.groups.filter(name__startswith="${CLUSTER_GROUP_PREFIX}").exists()`,
+    );
+    assert.ok(!meteorologist.entries.some((entry) => entry.model === "authentik_core.group"));
+  });
+
+  it("takes away Grafana's old rule, which let in anyone with a namespace", async () => {
+    const grafana = (await blueprints()).find((each) => each.name === "monitoring")!;
+    const old = grafana.entries.find((entry) => entry.state === "absent");
+
+    assert.equal(old?.model, "authentik_policies_expression.expressionpolicy");
+    assert.equal(old.identifiers.name, "Grafana - in a k8s- group");
+  });
 });

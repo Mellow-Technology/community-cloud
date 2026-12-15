@@ -25,6 +25,16 @@ community-cloud run-template embed://apps/twenty/Twenty.yaml cc.config.json --dr
 Without `--dry-run`, `run-template` applies it. `--namespace` says
 whose mail settings to render `.Values.mail` with.
 
+## Who may sign in
+
+An application that signs people in through Authentik has a
+`.blueprint.yaml`, which makes its client there and says who may use
+it: the members of its own group, `app-<slug>`, and the cluster's
+administrators (`values.clusterAdminGroup`). Meteorologist is the
+exception, open to anyone in a `k8s-` group, since that's what a
+namespace's people are in. See
+[who may use each application](../../installer/README.md#who-may-use-each-application).
+
 ## The shared namespace (`office/`)
 
 | File | What it is |
@@ -319,9 +329,11 @@ the cluster as them: the installer has K3s's API server trust
 Authentik for the client `headlamp` (see
 [signing in to the cluster](../../installer/README.md#signing-in-to-the-cluster)),
 so what someone can see is what RBAC gives `authentik:<their username>`
-and their `authentik:<group>`s. Only members of a `k8s-` group get in;
-members of `values.clusterAdminGroup` (`k8s-admins` unless it's set)
-are cluster admins. Unlike the other applications' clients, Headlamp's
+and their `authentik:<group>`s. Authentik lets in the members of
+`app-headlamp` and of `values.clusterAdminGroup` (`k8s-admins` unless
+it's set), who are cluster admins. The API server then only takes
+members of a `k8s-` group, so someone in `app-headlamp` needs one of
+those too. Unlike the other applications' clients, Headlamp's
 client ID is fixed as `headlamp`, since the API server is told it.
 
 | File | What it is |
