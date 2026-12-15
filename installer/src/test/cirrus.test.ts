@@ -219,7 +219,8 @@ describe("Organization", () => {
         .filter((rule: any) => rule.resources.includes(resource))
         .flatMap((rule: any) => rule.verbs);
 
-    assert.deepEqual(over("organizations"), ["get", "list", "watch"]);
+    // Patch is for its finalizer. It never makes or deletes one
+    assert.deepEqual(over("organizations"), ["get", "list", "watch", "patch"]);
     for (const resource of ["namespaces", "resourcequotas", "limitranges"]) {
       // Server-side apply needs create and patch
       for (const verb of ["list", "watch", "create", "patch"]) {

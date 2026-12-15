@@ -111,7 +111,7 @@ export interface AuthentikClient {
 // it isn't valid, and apply. Validation runs inside a transaction that
 // is rolled back, so an invalid blueprint changes nothing at all
 // rather than half of what it describes.
-const APPLY_BLUEPRINT = [
+export const APPLY_BLUEPRINT = [
   "import sys",
   "from authentik.blueprints.v1.importer import Importer",
   "context = {",
@@ -149,7 +149,7 @@ function buildCheckApplication(slug: string): string {
  *
  * @returns
  */
-function execInWorker(): string {
+export function execInWorker(): string {
   return `kubectl -n ${AUTHENTIK_NAMESPACE} exec -i deployment/${AUTHENTIK_WORKER} --`;
 }
 

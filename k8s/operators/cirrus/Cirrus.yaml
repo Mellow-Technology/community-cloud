@@ -73,6 +73,13 @@ spec:
             # (operators/cirrus/src/domains)
             - name: CIRRUS_HOSTNAME_OWNERSHIP
               value: "{{ .Values.hostnameOwnership }}"
+{{ if .Values.domain.auth }}
+            # Where people reach Authentik, for the link in an invitation
+            # to an organization. Cirrus itself goes to it inside the
+            # cluster (operators/cirrus/src/organizations/authentik.rs)
+            - name: CIRRUS_AUTHENTIK_PUBLIC_URL
+              value: "https://{{ .Values.domain.auth }}"
+{{ end }}
 {{ if .Values.cirrusOutboundAllow }}
             # The private addresses an application's forge or registry
             # may be at after all, as names and networks. Without it

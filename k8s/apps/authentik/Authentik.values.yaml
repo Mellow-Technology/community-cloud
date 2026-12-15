@@ -73,6 +73,12 @@ worker:
       mountPath: /postgres-creds
       readOnly: true
 global:
+  # Ahead of the chart, whose last release in this line runs 2026.5.6.
+  # 2026.5.7 and 2026.5.9 fixed ways to become an administrator and to
+  # get past a sign in, and were only released as images. Take this out
+  # when the chart's version (packages.ts) has caught up
+  image:
+    tag: "2026.5.10"
   # Need to make sure this is noted to be
   # run by Community Cloud
   podLabels:

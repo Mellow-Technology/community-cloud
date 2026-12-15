@@ -27,10 +27,12 @@ import { loadFixtureConfig } from "./helpers.ts";
 //
 // And what a command works out for the files it applies, rather than
 // the configuration saying: here, which node the local-ai bundle's
-// models are for (see LocalAi.ts).
+// models are for (see LocalAi.ts), and every application's group in
+// Authentik (see CirrusAuthentik.ts).
 const RENDERED_FOR = {
   templateNamespace: "cc-office",
   templateValues: {
+    applicationGroups: ["app-forgejo", "app-grafana"],
     localAi: {
       node: "gpu-1",
       instance: "models-gpu-1",

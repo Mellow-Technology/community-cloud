@@ -33,6 +33,20 @@ describe("the authentik package", () => {
     assert.match(AUTHENTIK.version ?? "", /^\d+\.\d+\.\d+$/);
   });
 
+  it("runs an Authentik that Cirrus's account is safe in, at least as new as its chart", async () => {
+    // Older ones let an account with any rights over groups become a
+    // superuser; see CirrusAuthentik.ts
+    const values = parse(
+      renderInstallerFile(await loadFixtureConfig(), "embed://apps/authentik/Authentik.values.yaml"),
+    );
+    const parts = (version: string) => version.split(".").map(Number);
+    const [year, month, patch] = parts(values.global.image.tag) as [number, number, number];
+    assert.deepEqual([year, month], [2026, 5]);
+    assert.ok(patch >= 9);
+    assert.deepEqual(parts(AUTHENTIK.version!).slice(0, 2), [year, month]);
+    assert.ok(parts(AUTHENTIK.version!)[2]! <= patch);
+  });
+
   it("has its database and bucket before the chart that reads them", () => {
     const names = buildPackageCommands(AUTHENTIK).map((command) => command.name);
     const chart = names.findIndex((name) => name.startsWith("helm-install-authentik"));

@@ -1351,6 +1351,9 @@ spec:
   limits:               # optional: each in place of the plan's
     storage: 100Gi
   namespaces: [acme, acme-staging]
+  members:              # by the address of their Authentik account
+    - { email: ana@acme.example, role: owner }
+    - { email: ben@acme.example, role: viewer }
 ```
 
 Both are cluster-scoped, and nothing a tenant is given reaches them, so
@@ -1419,11 +1422,42 @@ organizations is in a group of each.
 | `owner`, `admin`, `member` | Kubernetes's `edit` |
 | `viewer` | Kubernetes's `view` |
 
-Cirrus writes the RoleBindings, and doesn't make the groups yet: make
-them in Authentik by the names in `status.groups`. Owners and admins get
-no more than members until Cirrus looks after people too. They aren't
-given Kubernetes's `admin`, which would let them write RoleBindings of
-their own.
+Owners and admins get no more than members until they can look after
+their organization's people themselves. They aren't given Kubernetes's
+`admin`, which would let them write RoleBindings of their own.
+
+Cirrus makes the groups and keeps each to who's in `members` with its
+role. Someone added to one by hand is taken out again, and someone taken
+off the list loses the group, and with it their access once the token
+they have runs out. Their account stays: it may be in another
+organization. Cirrus looks every five minutes, and at once when the
+Organization changes. `status.members` says where each person is:
+
+| State | |
+|---|---|
+| `Joined` | Has an account, and is in their group |
+| `Invited` | Has no account, and was emailed an invitation, good until `invitedUntil` |
+| `Lapsed` | Didn't use it within seven days, or it was withdrawn in Authentik |
+| `Gone` | Was in, and no account has the address any more |
+| `Refused` | Can't be let in as listed, with why: not an address, listed with two roles, or an address two accounts share |
+
+Nobody is emailed twice without being asked for: to invite someone who's
+`Lapsed` or `Gone` again, take them off the list and put them back. The
+email goes out through Authentik's mail settings, and whether it was
+delivered is in Authentik's log, not here. The link is under Directory >
+Invitations there too. Whoever opens it is asked for a name and a
+password. Their address is their username, and it and their group come
+from the invitation.
+
+This takes an account in Authentik, which the installer's `cirrus`
+package makes when Authentik is 2026.5.9 or later, or 2026.8.7 or later:
+earlier ones would let that account make itself an administrator. It can
+make groups and invitations, change the ones it made, and look people
+up by address, and nothing else. Its token is the Secret
+`community-cloud/cirrus-authentik`; delete that and run the package again
+to replace it. Without one, make the groups by hand, by the names in
+`status.groups`. A group Cirrus didn't make isn't taken over: delete it
+once Cirrus has an account, and it's made again with the people listed.
 
 **Taking a namespace off the list** takes its people's access away and
 leaves it running, still labelled and still counted, as `Detached` in
@@ -1431,7 +1465,10 @@ the status. Delete the namespace, or take its label and
 `cirrus-organization` quota off, to be done with it. Deleting one that's
 still listed has Cirrus make it again, empty.
 
-**Deleting an Organization** ends its people's access and nothing else.
+**Deleting an Organization** ends its people's access, takes its groups
+and invitations out of Authentik, and nothing else. It waits until that's
+done, so with Authentik down the Organization stays, its `Ready`
+condition saying why. Its RoleBindings go first either way.
 The namespaces stay, with their data, their label and their last quotas,
 and an Organization made again under the same name has them back.
 
@@ -1445,6 +1482,11 @@ and an Organization made again under the same name has them back.
 - **`NamespacesUnavailable`**: a namespace was refused or is being
   deleted. The others are unaffected.
 - **`BelowUse`**: a lower limit is waiting, as above.
+- **`PeopleRefused`**, **`AuthentikUnavailable`**, **`NotSetUp`**: someone
+  can't be let in, Authentik didn't answer, or there are people listed
+  and Cirrus has no account there. `PeopleReady` says the same, and
+  how many are invited and haven't joined, which doesn't make it False.
+  Namespaces and limits are unaffected.
 
 ## Configuration
 
@@ -1477,6 +1519,8 @@ names the installer uses.
 | `CIRRUS_TRUSTED_NAMESPACES` | the namespaces let in to every closed one by name: Prometheus's, `cnpg-system`, `rabbitmq-system`, `tailscale`. Commas between; replaces the list. Namespaces labelled `network.community-cloud.technology/trusted: "true"` are let in as well |
 | `CIRRUS_BUILDER_POLICIES` | `true`: each builds namespace gets policies limiting what a build can reach. `false` takes them away |
 | `CIRRUS_HOSTNAME_OWNERSHIP` | `report`: a hostname outside its namespace's domains is served and said to be. `enforce` refuses it; `off` checks nothing. See [Whose hostname it is](#whose-hostname-it-is) |
+| `CIRRUS_AUTHENTIK_URL` | `http://authentik-server.cc-office.svc.cluster.local`, where Cirrus reaches Authentik, for [organizations'](#organizations) people |
+| `CIRRUS_AUTHENTIK_PUBLIC_URL` | unset: nobody can be invited. Where people reach it, for an invitation's link. The installer sets `https://{values.domain.auth}` |
 | `CIRRUS_OUTBOUND_ALLOW` | nothing. The private addresses an application's forge or registry may be at: names, `*.` names and networks, with commas between. See [Where Cirrus will connect](#where-cirrus-will-connect) |
 | `CIRRUS_DNS_RESOLVERS` | the pod's own resolvers. Others to ask for a Domain's TXT record, by address, with commas between: `9.9.9.9, 10.0.0.2:5353` |
 | `RUST_LOG` | `info` |
@@ -1542,7 +1586,7 @@ script won't go out before it.
   they'd go.
 - A GitHub Actions runner on the cluster, and signing in to GitHub as a
   GitHub App rather than with a person's token.
-- An Organization's people, invitations and groups in Authentik, its
+- An Organization's owners looking after its people themselves, its
   domains, and its workspaces in the bundled applications. Suspending
   one, and removing its data once it's gone.
 - Leader election. Cirrus runs as one replica.

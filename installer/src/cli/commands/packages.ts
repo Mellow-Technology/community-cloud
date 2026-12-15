@@ -375,8 +375,9 @@ const builtInPackages: PackageDefinition[] = [
     description: "Single sign on, for the applications and for the cluster itself",
     chart: { repo: "https://charts.goauthentik.io", name: "authentik" },
     // Pinned. Authentik migrates its database on start and has no way
-    // back, so an upgrade should be one somebody chose.
-    version: "2026.5.3",
+    // back, so an upgrade should be one somebody chose. The last chart
+    // of its line; Authentik.values.yaml has it run a later Authentik.
+    version: "2026.5.6",
     namespace: "cc-office",
     valuesFile: "embed://apps/authentik/Authentik.values.yaml",
 
@@ -1357,6 +1358,11 @@ const builtInPackages: PackageDefinition[] = [
     // queue needs them there. Its webhook endpoint's certificate is
     // cert-manager's.
     requires: ["cert-manager", "cloudnative-pg", "seaweedfs", "rabbitmq-operator"],
+
+    // It puts organizations' people in their groups in Authentik, with
+    // an account made there when there's an Authentik to make it in; see
+    // CirrusAuthentik.ts. It runs without one.
+    after: ["authentik"],
 
     // No chart: Cirrus is ours, and its manifests are the whole of it.
     // The namespace again, for the label the cluster Gateway looks for,

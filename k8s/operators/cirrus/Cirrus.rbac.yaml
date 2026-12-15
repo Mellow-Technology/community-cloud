@@ -96,6 +96,11 @@ rules:
   - apiGroups: ["community-cloud.technology"]
     resources: ["organizations", "organizationplans"]
     verbs: ["get", "list", "watch"]
+  # For the finalizer that takes an organization's groups out of
+  # Authentik when it's deleted, which is kept in its metadata
+  - apiGroups: ["community-cloud.technology"]
+    resources: ["organizations"]
+    verbs: ["patch"]
   - apiGroups: ["community-cloud.technology"]
     resources: ["organizations/status"]
     verbs: ["get", "patch", "update"]

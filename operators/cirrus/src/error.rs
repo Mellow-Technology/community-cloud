@@ -39,6 +39,10 @@ pub enum Error {
     #[error("{0}")]
     Registry(String),
 
+    /// Authentik couldn't be reached, or wouldn't do something.
+    #[error("Authentik: {0}")]
+    Authentik(String),
+
     #[error("finalizer: {0}")]
     Finalizer(String),
 }

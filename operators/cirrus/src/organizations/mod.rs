@@ -12,16 +12,18 @@
 //!
 //! From one, Cirrus makes its namespaces, closed to everyone else's
 //! (isolation.rs); keeps all of them together within one set of limits
-//! (pool.rs); and lets its people in, by role (objects.rs).
+//! (pool.rs); lets its people in, by role (objects.rs); and puts them
+//! in the groups that say who they are, inviting the ones without an
+//! account (people.rs).
 //!
 //! Its people are groups in the identity provider, one for each role,
 //! named `k8s-org-<organization>-<role>`. The "k8s-" is what the API
 //! server already asks of a group before letting anyone in
 //! (installer/src/cli/commands/ClusterSignIn.ts), so nothing there
 //! changes. Someone in several organizations is in a group of each.
-//! Cirrus doesn't make the groups or put people in them yet: that needs
-//! a credential for Authentik, and is the next piece. Until then they're
-//! made by hand, under the names `status.groups` lists.
+//! Cirrus makes the groups and keeps them to the people listed, when
+//! it's been given an account in Authentik (authentik.rs). Without one
+//! they're made by hand, under the names `status.groups` lists.
 //!
 //! Limits come from an OrganizationPlan, so what "small" means is the
 //! cluster's to define and is changed in one place for everyone on it.
@@ -38,14 +40,16 @@
 
 pub mod admission;
 pub mod amounts;
+pub mod authentik;
 pub mod controller;
 pub mod ledger;
 pub mod objects;
+pub mod people;
 pub mod pool;
 
 use std::collections::BTreeMap;
 
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
 use kube::CustomResource;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -104,6 +108,48 @@ pub struct OrganizationSpec {
     /// leaves the namespace, and everything in it, where it is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub namespaces: Vec<String>,
+
+    /// Its people, by email address. Each is put in the group for their
+    /// role in Authentik, and someone with no account there is emailed
+    /// an invitation to make one. The groups hold who's listed here and
+    /// nobody else: taking someone off the list ends their access, and
+    /// leaves their account.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<OrganizationMember>,
+}
+
+/// One of an organization's people.
+#[derive(Deserialize, Serialize, Clone, Debug, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizationMember {
+    /// The address of their account in Authentik, or the one to invite.
+    /// Capitals make no difference.
+    pub email: String,
+    pub role: Role,
+}
+
+/// What someone is to an organization.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, JsonSchema, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Owner,
+    Admin,
+    Member,
+    /// Sees what's in its namespaces, and changes nothing
+    Viewer,
+}
+
+impl Role {
+    pub const ALL: [Self; 4] = [Self::Owner, Self::Admin, Self::Member, Self::Viewer];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Owner => "owner",
+            Self::Admin => "admin",
+            Self::Member => "member",
+            Self::Viewer => "viewer",
+        }
+    }
 }
 
 /// The most an organization may use, over all of its namespaces
@@ -207,6 +253,39 @@ pub struct OrganizationStatus {
     /// The group to put its people in for each role.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<OrganizationGroupStatus>,
+    /// Where each of its people has got to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<OrganizationMemberStatus>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizationMemberStatus {
+    /// The address, in lower case.
+    pub email: String,
+    pub role: Role,
+    pub state: MemberState,
+    /// When their invitation stops working, or did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invited_until: Option<Time>,
+    /// Why, when they aren't in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, JsonSchema, PartialEq, Eq)]
+pub enum MemberState {
+    /// Has an account, and is in the group for their role
+    Joined,
+    /// Has been emailed an invitation, and hasn't used it
+    Invited,
+    /// Didn't use it in time, or it was withdrawn in Authentik. Take
+    /// them off the list and put them back to send another
+    Lapsed,
+    /// Was in, and has no account under this address any more
+    Gone,
+    /// Can't be let in as listed
+    Refused,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema, PartialEq)]

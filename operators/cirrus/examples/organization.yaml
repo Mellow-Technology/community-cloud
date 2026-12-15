@@ -1,14 +1,15 @@
 # A customer taken on in one step: two namespaces, sharing one set of
-# limits, with a group for each role to put their people in.
+# limits, and their people let in by role.
 #
 # The plan is the cluster's own to define, and any number of
 # organizations can be on it: changing it changes all of them. Its
 # limits are for all of an organization's namespaces together, so what
 # staging isn't using, production may.
 #
-# Cirrus makes and limits the namespaces. The groups are made by hand in
-# Authentik for now, under the names in the Organization's status:
-#   kubectl get organization acme -o jsonpath='{.status.groups}'
+# People are listed by email address. Whoever has an account in Authentik
+# under it is put in the group for their role, and whoever doesn't is
+# emailed an invitation. Where each has got to:
+#   kubectl get organization acme -o jsonpath='{.status.members}'
 apiVersion: community-cloud.technology/v1alpha1
 kind: OrganizationPlan
 metadata:
@@ -37,3 +38,7 @@ spec:
   limits:
     storage: 100Gi
   namespaces: [acme, acme-staging]
+  members:
+    - { email: ana@acme.example, role: owner }
+    - { email: ben@acme.example, role: member }
+    - { email: cat@acme.example, role: viewer }
