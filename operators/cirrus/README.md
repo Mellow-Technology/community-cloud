@@ -28,6 +28,10 @@ It also runs ExternalDNS for each `DnsProvider`, so a namespace's
 hostnames are put in DNS without anyone editing records; see
 [Publishing DNS](#publishing-dns).
 
+And it looks after each `Organization`: a customer's or a team's
+namespaces, the limits they share, and who's let in; see
+[Organizations](#organizations).
+
 ## A WebApplication
 
 ```yaml
@@ -1319,6 +1323,129 @@ Deleting the DnsProvider removes its instances. With the default
 `sync` policy, an instance that's removed leaves its records behind,
 since nothing is left to delete them.
 
+## Organizations
+
+An `Organization` is a customer, team or client of the cluster. It
+says which namespaces they work in and how much they may use, and
+Cirrus does the rest. `examples/organization.yaml` is a whole one:
+
+```yaml
+apiVersion: community-cloud.technology/v1alpha1
+kind: OrganizationPlan
+metadata:
+  name: small
+spec:
+  limits:
+    cpu: "4"            # reserved by containers
+    memory: 8Gi         # containers' limits
+    storage: 50Gi       # every volume, databases' included
+    nvidiaGpu: 0        # none unless it says so; amdGpu too
+---
+apiVersion: community-cloud.technology/v1alpha1
+kind: Organization
+metadata:
+  name: acme
+spec:
+  title: Acme Ltd
+  plan: small
+  limits:               # optional: each in place of the plan's
+    storage: 100Gi
+  namespaces: [acme, acme-staging]
+```
+
+Both are cluster-scoped, and nothing a tenant is given reaches them, so
+they're the administrator's API: `kubectl`, or any client with an
+administrator's credentials.
+
+**Its namespaces** are made if they aren't there, labelled
+`community-cloud.technology/organization: <name>`, and closed to every
+other namespace, each other included ([Closed to other
+namespaces](#closed-to-other-namespaces)). One that already exists is
+refused until someone puts that label on it, so a slip in the list
+can't hand a running namespace to a customer. The cluster's own are
+always refused. Namespaces that belong to no organization are left
+alone.
+
+**Its limits** are for all of its namespaces together. Each gets a
+ResourceQuota, `cirrus-organization`, of what the others aren't using,
+written again whenever that changes, and a LimitRange with the plan's
+`containerDefaults`. Plans are the cluster's to define, as many as it
+likes; changing one changes every organization on it. A plan has to
+exist, or the organization has to have limits of its own: one with
+neither does nothing.
+
+- Two namespaces asking for the last of the room in the same moment
+  are kept to it by an admission webhook: the API server asks Cirrus
+  before a namespace's quota counts any more (see below).
+- While Cirrus isn't running, pods still start, within the quotas as
+  they last were: a namespace can't take up room another has given back
+  since, and several asking at once can pass the limits, at worst to
+  the whole of them once each. Nothing is stopped for that, but nothing
+  more is let in either, and `WithinLimits` is False until it's back
+  under.
+- A limit lowered below what's in use isn't applied: the organization
+  keeps all the limits it had, with `LimitsApplied` False, until it
+  fits. Otherwise a pod replaced after a node restarts might not come
+  back.
+- A quota made for one of the namespaces by someone else, Meteorologist
+  included, holds as well, and the tighter wins.
+- A namespace's builders run in a namespace of their own and aren't
+  counted.
+
+**The webhook** (`cirrus-organization-limits`, in `Cirrus.yaml`) is
+something a person starting a pod waits for, so it's asked as little as
+possible and answers from memory. It's only asked about organizations
+with more than one namespace, since with one the quota is exact. On one
+machine an answer takes about 1.3 ms, and creating a pod takes no longer
+than without it. Distance is what costs: each pod waits one round trip
+between the API server and Cirrus, and a refusal four, since Kubernetes
+tries a quota again. With 200 ms between them, pods took about 220 ms to
+create. So Cirrus prefers a control-plane node. An answer that takes over
+a second is given up on and the pod let in, within its quota. How long
+they take is in the API server's
+`apiserver_admission_webhook_admission_duration_seconds`, and how often
+it went without one in `apiserver_admission_webhook_fail_open_count`.
+
+Cirrus makes the webhook's certificate, and a path nobody can guess,
+each time it starts, and writes both in the configuration. Neither is
+kept anywhere else.
+
+**Its people** are let in by group, one for each role, named
+`k8s-org-<organization>-<role>` in Authentik. Someone in several
+organizations is in a group of each.
+
+| Role | In each of its namespaces |
+|---|---|
+| `owner`, `admin`, `member` | Kubernetes's `edit` |
+| `viewer` | Kubernetes's `view` |
+
+Cirrus writes the RoleBindings, and doesn't make the groups yet: make
+them in Authentik by the names in `status.groups`. Owners and admins get
+no more than members until Cirrus looks after people too. They aren't
+given Kubernetes's `admin`, which would let them write RoleBindings of
+their own.
+
+**Taking a namespace off the list** takes its people's access away and
+leaves it running, still labelled and still counted, as `Detached` in
+the status. Delete the namespace, or take its label and
+`cirrus-organization` quota off, to be done with it. Deleting one that's
+still listed has Cirrus make it again, empty.
+
+**Deleting an Organization** ends its people's access and nothing else.
+The namespaces stay, with their data, their label and their last quotas,
+and an Organization made again under the same name has them back.
+
+`Ready` is False, saying why, with:
+
+- **`Invalid`**: the name, or a namespace's, can't be used, or it has no
+  limits.
+- **`PlanNotFound`**, **`InvalidLimits`**: there's no such plan, or a
+  quantity in it can't be read. The limits already in force go on
+  being shared out.
+- **`NamespacesUnavailable`**: a namespace was refused or is being
+  deleted. The others are unaffected.
+- **`BelowUse`**: a lower limit is waiting, as above.
+
 ## Configuration
 
 Cirrus reads its settings from the environment. The defaults are the
@@ -1329,6 +1456,7 @@ names the installer uses.
 | `CIRRUS_WEBHOOK_BASE_URL` | unset: no webhooks, polling only. The installer sets `https://{values.domain.cirrus}` |
 | `CIRRUS_INTERNAL_URL` | `http://cirrus.community-cloud.svc.cluster.local:8080`, where the cluster's own Forgejo sends its hooks. It has to match the name in Forgejo's `webhook.ALLOWED_HOST_LIST` |
 | `CIRRUS_LISTEN_ADDRESS` | `0.0.0.0:8080` |
+| `CIRRUS_ADMISSION_ADDRESS` | `0.0.0.0:9443`, where the API server's admission reviews are answered, over TLS |
 | `CIRRUS_SERVICES_NAMESPACE` | `cc-office`, where the shared RabbitMQ is |
 | `CIRRUS_POSTGRES_CLUSTER` | `cirrus-postgres`, the name of each namespace's Postgres |
 | `CIRRUS_POSTGRES_INSTANCES` | `1` |
@@ -1358,7 +1486,7 @@ names the installer uses.
 ```bash
 cargo test                       # unit tests, plus a check that the CRD is current
 cargo clippy --all-targets -- -D warnings
-cargo run --bin crdgen > ../../k8s/operators/cirrus/Cirrus.crd.yaml   # after changing src/crd.rs, src/dns/mod.rs, src/offerings/mod.rs or src/domains/mod.rs
+cargo run --bin crdgen > ../../k8s/operators/cirrus/Cirrus.crd.yaml   # after changing src/crd.rs, src/dns/mod.rs, src/offerings/mod.rs, src/domains/mod.rs or src/organizations/mod.rs
 docker build -t cirrus:dev .
 ```
 
@@ -1371,6 +1499,7 @@ cluster, not a real one.
 | `src/crd.rs` | The WebApplication types; the CRD is generated from them |
 | `src/dns/` | DnsProvider: its types, the domain conflict check, the ExternalDNS it runs, and its controller |
 | `src/domains/` | Domain: proving a domain by its TXT record, who holds which, and which hostnames an application is given |
+| `src/organizations/` | Organization and OrganizationPlan: their types, the limits namespaces share, what's made in each, the controller, and the admission webhook that holds them to the limits |
 | `src/reconcile/` | The reconciler. `mod.rs` runs the steps in order, with one module per thing it makes |
 | `src/forge/` | GitLab (webhooks, pipelines, registry digests), Forgejo, GitHub, and the builders |
 | `src/webhook.rs` | The HTTP server: `/hooks/gitlab/<namespace>/<name>`, `/hooks/forgejo/<namespace>`, `/hooks/github/<namespace>/<name>`, `/healthz`, `/readyz` |
@@ -1413,6 +1542,9 @@ script won't go out before it.
   they'd go.
 - A GitHub Actions runner on the cluster, and signing in to GitHub as a
   GitHub App rather than with a person's token.
+- An Organization's people, invitations and groups in Authentik, its
+  domains, and its workspaces in the bundled applications. Suspending
+  one, and removing its data once it's gone.
 - Leader election. Cirrus runs as one replica.
 - Refusing a hostname when the WebApplication is saved. It's refused
   when Cirrus reconciles it, and said in a condition; an admission

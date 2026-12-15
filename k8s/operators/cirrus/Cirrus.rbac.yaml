@@ -89,9 +89,21 @@ rules:
   - apiGroups: ["community-cloud.technology"]
     resources: ["domains/status"]
     verbs: ["get", "patch", "update"]
+  # Organizations and the plans their limits come from: read, and their
+  # status. No role a tenant is given covers either, since whoever can
+  # write one sets limits and takes in namespaces
+  # (operators/cirrus/src/organizations)
+  - apiGroups: ["community-cloud.technology"]
+    resources: ["organizations", "organizationplans"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["community-cloud.technology"]
+    resources: ["organizations/status"]
+    verbs: ["get", "patch", "update"]
   # Namespaces are read to learn what each may have. Each builder gets
   # one of its own, made and labelled here, and owned by the namespace
-  # it builds for, which deletes it (operators/cirrus/src/forge/builder.rs)
+  # it builds for, which deletes it (operators/cirrus/src/forge/builder.rs).
+  # An Organization's are made here too, and never deleted: there's no
+  # delete
   - apiGroups: [""]
     resources: ["namespaces"]
     verbs: ["get", "list", "watch", "create", "patch", "update"]
@@ -131,6 +143,16 @@ rules:
     resources: ["clusterroles"]
     resourceNames: ["cirrus-gitlab-runner"]
     verbs: ["bind"]
+  # An Organization's people, let in to its namespaces with
+  # Kubernetes's own roles. "edit" is more than Cirrus itself may do, so
+  # this is real reach: whoever takes Cirrus over can give anyone "edit"
+  # in any namespace. Never "admin" or "cluster-admin": with "admin" a
+  # tenant could let in others themselves
+  # (operators/cirrus/src/organizations/objects.rs)
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    resourceNames: ["edit", "view"]
+    verbs: ["bind"]
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
@@ -163,9 +185,21 @@ rules:
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+  # Every quota is read for what a namespace has room for. Cirrus writes
+  # its own alone, cirrus-organization, which hold an Organization's
+  # namespaces to its limits. No delete: a namespace that leaves one
+  # keeps its limits until someone takes them off
   - apiGroups: [""]
-    resources: ["resourcequotas"]
-    verbs: ["get", "list"]
+    resources: ["resourcequotas", "limitranges"]
+    verbs: ["get", "list", "watch", "create", "patch", "update"]
+  # The webhook that has the API server ask before an organization's
+  # namespaces take more (Cirrus.yaml): where it is and what to trust,
+  # written each time Cirrus starts. That one alone: whoever can change
+  # a webhook can have the API server send them what it's about
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingwebhookconfigurations"]
+    resourceNames: ["cirrus-organization-limits"]
+    verbs: ["get", "patch"]
   - apiGroups: ["storage.k8s.io"]
     resources: ["storageclasses"]
     verbs: ["get", "list"]

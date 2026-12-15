@@ -1,0 +1,39 @@
+# A customer taken on in one step: two namespaces, sharing one set of
+# limits, with a group for each role to put their people in.
+#
+# The plan is the cluster's own to define, and any number of
+# organizations can be on it: changing it changes all of them. Its
+# limits are for all of an organization's namespaces together, so what
+# staging isn't using, production may.
+#
+# Cirrus makes and limits the namespaces. The groups are made by hand in
+# Authentik for now, under the names in the Organization's status:
+#   kubectl get organization acme -o jsonpath='{.status.groups}'
+apiVersion: community-cloud.technology/v1alpha1
+kind: OrganizationPlan
+metadata:
+  name: small
+spec:
+  title: Small
+  limits:
+    cpu: "4"
+    memory: 8Gi
+    storage: 50Gi
+    # GPUs left out are none
+  # What a container gets when it doesn't say. These are the defaults
+  containerDefaults:
+    cpuRequest: 100m
+    memoryRequest: 128Mi
+    memoryLimit: 512Mi
+---
+apiVersion: community-cloud.technology/v1alpha1
+kind: Organization
+metadata:
+  name: acme
+spec:
+  title: Acme Ltd
+  plan: small
+  # Anything here goes before the plan's; the rest is still the plan's
+  limits:
+    storage: 100Gi
+  namespaces: [acme, acme-staging]

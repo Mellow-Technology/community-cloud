@@ -22,6 +22,7 @@ pub mod forge;
 pub mod isolation;
 pub mod naming;
 pub mod offerings;
+pub mod organizations;
 pub mod outbound;
 pub mod reconcile;
 pub mod registry;

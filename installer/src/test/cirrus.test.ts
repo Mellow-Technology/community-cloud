@@ -11,10 +11,15 @@
  * ExternalDNS instances its DnsProviders run, that what they're bound
  * to is the ExternalDNS chart's read-only access and nothing more.
  */
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { parseAllDocuments } from "yaml";
 
+import {
+  AUTHENTIK_PREFIX,
+  CLUSTER_GROUP_PREFIX,
+} from "../cli/commands/ClusterSignIn.ts";
 import { buildPackageCommands } from "../cli/commands/Helm.ts";
 import { getPackage, resolveInstallOrder } from "../cli/commands/packages.ts";
 import { DNS_NAMESPACE } from "../util/dns.ts";
@@ -168,6 +173,162 @@ describe("Domain", () => {
     // Without the subresource, anyone who can write a Domain could
     // write "verified" along with it
     assert.deepEqual(crd.spec.versions[0].subresources, { status: {} });
+  });
+});
+
+describe("Organization", () => {
+  it("is for the whole cluster, as its plans are, with a status only its subresource can write", async () => {
+    const crds = await render(
+      ...CIRRUS.manifests!.before!.filter((path) =>
+        path.endsWith("Cirrus.crd.yaml"),
+      ),
+    );
+    const named = (kind: string) =>
+      crds.find((each) => each.spec.names.kind === kind);
+
+    assert.equal(named("Organization").spec.scope, "Cluster");
+    assert.equal(named("OrganizationPlan").spec.scope, "Cluster");
+    // The limits in force are read back from it
+    assert.deepEqual(named("Organization").spec.versions[0].subresources, {
+      status: {},
+    });
+  });
+
+  it("is out of reach of every role a tenant is given", async () => {
+    const roles = await render("embed://operators/cirrus/Cirrus.rbac.yaml");
+    const reaching = roles
+      .filter((each) => each.kind === "ClusterRole")
+      .filter((role) =>
+        role.rules.some((rule: any) =>
+          rule.resources.some((resource: string) =>
+            /^(organization|resourcequotas|limitranges|namespaces$)/.test(resource),
+          ) && rule.verbs.some((verb: string) => !["get", "list", "watch"].includes(verb)),
+        ),
+      )
+      .map((role) => role.metadata.name);
+    assert.deepEqual(reaching, ["cirrus"]);
+  });
+
+  it("can have its namespaces made, limited and opened by Cirrus, and never deleted", async () => {
+    const roles = await render("embed://operators/cirrus/Cirrus.rbac.yaml");
+    const cirrus = roles.find(
+      (each) => each.kind === "ClusterRole" && each.metadata.name === "cirrus",
+    );
+    const over = (resource: string): string[] =>
+      cirrus.rules
+        .filter((rule: any) => rule.resources.includes(resource))
+        .flatMap((rule: any) => rule.verbs);
+
+    assert.deepEqual(over("organizations"), ["get", "list", "watch"]);
+    for (const resource of ["namespaces", "resourcequotas", "limitranges"]) {
+      // Server-side apply needs create and patch
+      for (const verb of ["list", "watch", "create", "patch"]) {
+        assert.ok(over(resource).includes(verb), `${verb} ${resource}`);
+      }
+      assert.ok(!over(resource).includes("delete"), resource);
+    }
+  });
+
+  it("lets its people in by the names the API server gives Authentik's groups", () => {
+    // Cirrus writes the RoleBindings, and the installer tells the API
+    // server what to call a group and which to let in
+    const source = readFileSync(
+      new URL(
+        "../../../operators/cirrus/src/organizations/objects.rs",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const constant = (name: string) =>
+      source.match(new RegExp(`const ${name}: &str = "([^"]*)"`))?.[1];
+
+    assert.equal(constant("GROUP_PREFIX"), AUTHENTIK_PREFIX);
+    assert.ok(constant("GROUP_START")?.startsWith(CLUSTER_GROUP_PREFIX));
+  });
+
+  const admission = async () => {
+    const documents = await render(
+      "embed://operators/cirrus/Cirrus.yaml",
+      "embed://operators/cirrus/Cirrus.rbac.yaml",
+    );
+    const configuration = documents.find(
+      (each) => each.kind === "ValidatingWebhookConfiguration",
+    );
+    return { documents, configuration, webhook: configuration.webhooks[0] };
+  };
+
+  it("never has a pod wait long for Cirrus, or fail without it", async () => {
+    const { configuration, webhook } = await admission();
+
+    assert.equal(configuration.webhooks.length, 1);
+    assert.equal(webhook.failurePolicy, "Ignore");
+    assert.equal(webhook.timeoutSeconds, 1);
+    // Asked only about quotas an organization's namespaces share, and
+    // only when the API server is about to let something in
+    assert.deepEqual(webhook.objectSelector, {
+      matchLabels: { "community-cloud.technology/pooled": "true" },
+    });
+    assert.equal(webhook.matchConditions.length, 1);
+    assert.deepEqual(
+      webhook.rules.map((rule: any) => [rule.operations, rule.resources]),
+      [[["UPDATE"], ["resourcequotas/status"]]],
+    );
+  });
+
+  it("has the webhook where Cirrus looks for it and serves it", async () => {
+    const { documents, configuration, webhook } = await admission();
+    const read = (file: string) =>
+      readFileSync(
+        new URL(
+          `../../../operators/cirrus/src/organizations/${file}`,
+          import.meta.url,
+        ),
+        "utf8",
+      );
+    const source = read("admission.rs");
+    assert.ok(source.includes(`CONFIGURATION: &str = "${configuration.metadata.name}"`));
+    assert.ok(source.includes(`WEBHOOK: &str = "${webhook.name}"`));
+    assert.ok(
+      read("mod.rs").includes(
+        `POOLED_LABEL: &str = "${Object.keys(webhook.objectSelector.matchLabels)[0]}"`,
+      ),
+    );
+
+    const { name, namespace, port } = webhook.clientConfig.service;
+    assert.ok(source.includes(`SERVICE_HOST: &str = "${name}.${namespace}.svc"`));
+    const service = documents.find(
+      (each) => each.kind === "Service" && each.metadata.name === name,
+    );
+    const target = service.spec.ports.find((each: any) => each.port === port)?.targetPort;
+    const container = documents.find((each) => each.kind === "Deployment").spec
+      .template.spec.containers[0];
+    assert.equal(
+      container.ports.find((each: any) => each.name === target)?.containerPort,
+      9443,
+    );
+
+    // Cirrus writes these when it starts. Here, applying the manifest
+    // again would put them back to whatever it said
+    assert.equal(webhook.clientConfig.caBundle, undefined);
+    assert.equal(webhook.clientConfig.service.path, undefined);
+  });
+
+  it("lets Cirrus change that webhook and no other", async () => {
+    const { documents, configuration } = await admission();
+    const rules = documents
+      .filter((each) => each.kind === "ClusterRole")
+      .flatMap((role) => role.rules)
+      .filter((rule: any) =>
+        rule.apiGroups.includes("admissionregistration.k8s.io"),
+      );
+    assert.deepEqual(rules, [
+      {
+        apiGroups: ["admissionregistration.k8s.io"],
+        resources: ["validatingwebhookconfigurations"],
+        resourceNames: [configuration.metadata.name],
+        verbs: ["get", "patch"],
+      },
+    ]);
   });
 });
 
@@ -383,6 +544,14 @@ describe("the ExternalDNS instances Cirrus runs", () => {
         apiGroups: ["rbac.authorization.k8s.io"],
         resources: ["clusterroles"],
         resourceNames: ["cirrus-gitlab-runner"],
+        verbs: ["bind"],
+      },
+      // For an Organization's people. Never "admin", with which a
+      // tenant could let others in themselves
+      {
+        apiGroups: ["rbac.authorization.k8s.io"],
+        resources: ["clusterroles"],
+        resourceNames: ["edit", "view"],
         verbs: ["bind"],
       },
     ]);
