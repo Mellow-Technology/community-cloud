@@ -28,7 +28,8 @@
  *
  * And the API server holds every namespace to Pod Security's baseline
  * unless it's exempt; see PodSecurity.ts. It also keeps a log of who
- * did what through it; see AuditLog.ts.
+ * did what through it; see AuditLog.ts. And it encrypts Secrets
+ * before they reach the datastore; see SecretsEncryption.ts.
  *
  * Requires:
  * - curl
@@ -60,6 +61,12 @@ import {
 import { usesNebula } from "./NebulaNetwork.ts";
 import { PodSecurityCommands, PodSecurityVerify, buildPodSecurityArgs } from "./PodSecurity.ts";
 import { AuditLogCommands, AuditLogVerify, buildAuditLogArgs } from "./AuditLog.ts";
+import {
+  buildSecretsEncryptionArgs,
+  SecretsEncryptionFinish,
+  SecretsEncryptionPrepare,
+  SecretsEncryptionVerify,
+} from "./SecretsEncryption.ts";
 import { DEFAULT_CLUSTER_CIDR } from "../../util/clusterNetwork.ts";
 
 // Where the install script comes from
@@ -429,6 +436,9 @@ function buildInstallExec(config: CloudConfig, context: any): string {
   // A record of who does what through the API. See AuditLog.ts.
   args.push(...buildAuditLogArgs());
 
+  // Secrets encrypted in the datastore. See SecretsEncryption.ts.
+  args.push(...buildSecretsEncryptionArgs(context));
+
   return [...args, ...(extraServerArgs !== undefined ? extraServerArgs : [])].join(" ");
 }
 
@@ -646,6 +656,10 @@ export const K3sCommands: CommandSpec[] = [
   ...PodSecurityCommands,
   ...AuditLogCommands,
 
+  // While a server that has been running without it is still up, and
+  // before the install restarts it with the flag
+  SecretsEncryptionPrepare,
+
   /**
    * Give the kubelet Community Cloud's own settings, before K3s is
    * installed or restarted with them.
@@ -782,6 +796,9 @@ export const K3sCommands: CommandSpec[] = [
     output: OutputType.Raw,
   },
 
+  // Once the server is back and answering, with the flag
+  SecretsEncryptionFinish,
+
   /**
    * Check the cluster has the node on the addresses it was meant to.
    *
@@ -911,4 +928,5 @@ export const K3sCommands: CommandSpec[] = [
 
   PodSecurityVerify,
   AuditLogVerify,
+  SecretsEncryptionVerify,
 ];
