@@ -20,6 +20,16 @@ The Community Cloud Installer is a command-line interface (CLI) tool designed to
 
 ## Getting Started
 
+Install it with [Homebrew](https://brew.sh), on macOS or Linux:
+
+```bash
+brew install mellow-technology/tap/community-cloud
+```
+
+`brew upgrade community-cloud` moves to a newer release. Or download the
+executable for your machine, Windows and Alpine included, from the
+[releases](https://github.com/Mellow-Technology/community-cloud/releases).
+
 Build a configuration and check it, then install:
 
 ```bash
@@ -2035,6 +2045,14 @@ The tag's version is what the executables report with `--version`.
 Builds that aren't releases report `package.json`'s version with the
 commit on it, e.g. `0.1.0-dev.dcf704b`. A version with a hyphen in it,
 like `0.2.0-rc.1`, is published as a pre-release.
+
+The workflow then writes the Homebrew formula for the release, from
+`scripts/release/homebrew/community-cloud.rb` and the release's
+checksums. It installs and tests that on a Mac and pushes it to
+[Mellow-Technology/homebrew-tap](https://github.com/Mellow-Technology/homebrew-tap),
+with a deploy key of the tap's in the secret `HOMEBREW_TAP_KEY`.
+Pre-releases don't go there. If only this step fails, the release is
+still out, and the job can be run again by itself.
 
 ### Embedded manifests
 
