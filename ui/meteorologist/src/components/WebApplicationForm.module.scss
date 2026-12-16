@@ -64,12 +64,20 @@
   }
 }
 
+// A command in a sentence, broken anywhere rather than wider than a phone
+.command {
+  overflow-wrap: anywhere;
+}
+
 .badge {
   margin-inline-end: var(--gm-space-2);
 }
 
 .list {
   display: grid;
+  // A fieldset is otherwise never narrower than what's in it, which is
+  // wider than a phone
+  min-inline-size: 0;
   gap: var(--gm-space-3);
   margin: 0;
   padding: 0;

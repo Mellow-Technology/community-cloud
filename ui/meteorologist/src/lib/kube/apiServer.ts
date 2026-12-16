@@ -58,6 +58,7 @@ import {
 } from "../storage/types";
 import { DOMAIN_PLURAL, type Domain } from "../domains/types";
 import { OFFERING_PLURAL, type ServiceOffering } from "../offerings/types";
+import { ORGANIZATION_PLURAL, PLAN_PLURAL, type Organization, type OrganizationPlan } from "../organizations/types";
 import { GROUP, PLURAL, VERSION, type WebApplication } from "../webapp/types";
 import { KubeError, isNotFound, type KubeClient } from "./client";
 import type {
@@ -356,6 +357,8 @@ function clientFor(config: KubeConfig): KubeClient {
   const identities = { group: BUCKET_GROUP, version: BUCKET_VERSION, plural: "s3identities" };
   const credentialsKind = { group: BUCKET_GROUP, version: BUCKET_VERSION, plural: "s3credentials" };
   const dns = { group: GROUP, version: VERSION, plural: DNS_PLURAL };
+  const organizations = { group: GROUP, version: VERSION, plural: ORGANIZATION_PLURAL };
+  const plans = { group: GROUP, version: VERSION, plural: PLAN_PLURAL };
   const merge = setHeaderOptions("Content-Type", PatchStrategy.MergePatch);
   const apply = setHeaderOptions("Content-Type", PatchStrategy.ServerSideApply);
 
@@ -776,6 +779,62 @@ function clientFor(config: KubeConfig): KubeClient {
     deleteDomain: (namespace, name) =>
       attempt(async () => {
         await optional(() => custom.deleteNamespacedCustomObject({ ...domains, namespace, name }));
+      }),
+
+    listOrganizations: async () =>
+      // A 404 means this Cirrus is from before there were any
+      (await optional(
+        async () => ((await custom.listClusterCustomObject(organizations)) as { items: Organization[] }).items,
+      )) ?? [],
+
+    getOrganization: (name) =>
+      attempt(async () => (await custom.getClusterCustomObject({ ...organizations, name })) as Organization),
+
+    createOrganization: (organization) =>
+      attempt(
+        async () => (await custom.createClusterCustomObject({ ...organizations, body: organization })) as Organization,
+      ),
+
+    replaceOrganization: (organization) =>
+      attempt(
+        async () =>
+          (await custom.replaceClusterCustomObject({
+            ...organizations,
+            name: organization.metadata.name,
+            body: organization,
+          })) as Organization,
+      ),
+
+    deleteOrganization: (name) =>
+      attempt(async () => {
+        await optional(() => custom.deleteClusterCustomObject({ ...organizations, name }));
+      }),
+
+    listOrganizationPlans: async () =>
+      // A 404 means this Cirrus is from before there were any
+      (await optional(
+        async () => ((await custom.listClusterCustomObject(plans)) as { items: OrganizationPlan[] }).items,
+      )) ?? [],
+
+    getOrganizationPlan: (name) =>
+      attempt(async () => (await custom.getClusterCustomObject({ ...plans, name })) as OrganizationPlan),
+
+    createOrganizationPlan: (plan) =>
+      attempt(async () => (await custom.createClusterCustomObject({ ...plans, body: plan })) as OrganizationPlan),
+
+    replaceOrganizationPlan: (plan) =>
+      attempt(
+        async () =>
+          (await custom.replaceClusterCustomObject({
+            ...plans,
+            name: plan.metadata.name,
+            body: plan,
+          })) as OrganizationPlan,
+      ),
+
+    deleteOrganizationPlan: (name) =>
+      attempt(async () => {
+        await optional(() => custom.deleteClusterCustomObject({ ...plans, name }));
       }),
 
     listBuckets: async (namespace) =>

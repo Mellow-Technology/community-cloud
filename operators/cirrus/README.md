@@ -1357,8 +1357,8 @@ spec:
 ```
 
 Both are cluster-scoped, and nothing a tenant is given reaches them, so
-they're the administrator's API: `kubectl`, or any client with an
-administrator's credentials.
+they're the administrator's API: `kubectl`, Meteorologist's
+Organizations page, or any client with an administrator's credentials.
 
 **Its namespaces** are made if they aren't there, labelled
 `community-cloud.technology/organization: <name>`, and closed to every

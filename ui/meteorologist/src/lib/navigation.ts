@@ -38,6 +38,7 @@ export function navigation({ admin, storage }: Reach): { href: string; label: st
     ...(storage ? [{ href: "/storage", label: "Storage" }] : []),
     ...(admin
       ? [
+          { href: "/organizations", label: "Organizations" },
           { href: "/office", label: "Office" },
           { href: "/map", label: "Map" },
         ]
