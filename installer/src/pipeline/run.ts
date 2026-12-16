@@ -177,6 +177,17 @@ class Memory {
   }
 
   /**
+   * Everything learned, by node.
+   *
+   * @returns
+   */
+  all(): Record<string, Record<string, unknown>> {
+    return Object.fromEntries(
+      [...this.nodes].map(([name, learned]) => [name, { ...this.cluster, ...learned }]),
+    );
+  }
+
+  /**
    * Keep what a step learned, where whoever needs it will find it.
    *
    * @param step
@@ -308,6 +319,7 @@ export async function runPlan(
     failures,
     elapsedMs: Date.now() - started,
     outcomes,
+    learned: memory.all(),
   };
 
   reporter.finished(summary);

@@ -94,7 +94,7 @@ export async function connectToNode(
  * @param node
  * @returns
  */
-function isThisMachine(node: any): boolean {
+export function isThisMachine(node: any): boolean {
   const hostname = os.hostname().toLowerCase();
   const shortName = hostname.split(".")[0];
 

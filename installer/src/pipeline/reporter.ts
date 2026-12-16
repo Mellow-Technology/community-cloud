@@ -66,6 +66,11 @@ export interface RunSummary {
   // is what's left to group, count and summarise afterwards, which is
   // how the doctor turns a run into a report.
   outcomes: StepOutcome[];
+
+  // What each node's steps put in the context, by node. For a command
+  // that runs more than one pipeline and has to carry something from
+  // one to the next, as an OS upgrade does across a restart.
+  learned?: Record<string, Record<string, unknown>>;
 }
 
 /**

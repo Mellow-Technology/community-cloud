@@ -1777,6 +1777,94 @@ address changed and the port left alone, a `username` that overrides
 what `~/.ssh/config` would have resolved — and without the check the
 first sign of it is a cluster missing a node nobody can account for.
 
+## Upgrading the operating system
+
+```bash
+community-cloud upgrade-os node-4 cc.config.json            # one node
+community-cloud upgrade-os all cc.config.json               # every node in turn, servers last
+community-cloud upgrade-os node-4 cc.config.json --dry-run  # every step, nothing run
+```
+
+Security fixes to ordinary packages install themselves. The `os-updates`
+bundle, part of an install, sets up Ubuntu's `unattended-upgrades` for
+that and holds back the kernel, NVIDIA's drivers, containerd and Nebula:
+those take effect at a restart, or break something until there is one.
+On a cluster from before it was added, run it once:
+
+```bash
+community-cloud run-bundle os-updates all cc.config.json
+```
+
+Everything held back waits for `upgrade-os`. `doctor` says what each node
+runs, how many updates are waiting and whether it needs a restart.
+
+One node goes through all of this before the next is touched:
+
+1. **Can it be spared?** Every other node has to be Ready and not
+   cordoned, and SeaweedFS whole. What already isn't working is noted.
+2. **Download** the updates, while the node is still working.
+3. **Drain** it. Postgres clusters with a single instance go into
+   CloudNativePG's maintenance first, since their disruption budget
+   otherwise never lets them be moved.
+4. **Install and restart.** It's always restarted, so a node that can't
+   come back is found out now.
+5. **Back into service, and checked:** everything that was working is
+   again, Cilium reaches every node, each Postgres on it takes a write,
+   the NVIDIA driver still works if it did, and AppArmor isn't denying
+   containers anything new.
+
+The first node to fail stops the run, so with `all` the first one tries
+a new kernel for the rest. To choose which that is, upgrade it by name
+first. A node with nothing to install and no restart due is left alone.
+
+**Something on the node is down while it restarts.** A volume on a
+node's disks can't go elsewhere, so whatever has one waits for its node:
+minutes, with its databases' applications. While a lone server restarts
+the Kubernetes API is away too, and what runs on other nodes keeps
+running.
+
+### When one stops partway
+
+It says what failed and what state the node is in. Put it right and run
+the same command again: the node carries a note of where it had got to
+(the annotation `community-cloud.technology/os-upgrade`), so it carries
+on, from any machine. Until then the node may be cordoned and its
+databases in maintenance.
+
+- **The drain didn't finish.** It names what stayed. `--skip-drain`
+  stops the workloads with the node, and `--drain-timeout <seconds>`
+  gives them longer.
+- **It didn't come back.** Look at its console. An earlier kernel is
+  under "Advanced options" in GRUB's menu. `--restart-timeout <seconds>`
+  is for a machine that's slow to start.
+- **AppArmor denies something new.** Look at what before going on. If
+  it's harmless, running the command again takes that as your answer.
+- **A kernel is no good.** Start the node on the earlier one, then hold
+  it there and on the nodes not yet upgraded:
+  `sudo apt-mark hold linux-image-generic linux-headers-generic linux-generic`.
+  `upgrade-os` leaves held packages alone, and it and `doctor` list them.
+
+### Ubuntu kernels from 7.0.0-41
+
+On these, with a K3s older than 1.36.8 or 1.37.4, AppArmor stops the
+processes in a container signalling each other
+([containerd#14485](https://github.com/containerd/containerd/issues/14485)).
+Postgres hangs: its pod says Running and it answers "too many clients".
+`upgrade-os` won't move a node onto one until that's dealt with, and
+`doctor` says when a node is on one already.
+
+Upgrade K3s first. A node with a corrected profile of its own at
+`/etc/apparmor.d/cri-containerd.apparmor.d` is let through, and should
+have that file removed once its K3s is upgraded, or it goes on being used
+in place of containerd's.
+
+### What it doesn't do
+
+Moving a node between Ubuntu releases, such as 24.04 to 26.04: drain it
+and use `do-release-upgrade`, or take it out and add it back. Nor does it
+upgrade K3s, which the `k3s` bundle does. It won't restart the machine
+it's run from.
+
 ## Taking a node out
 
 ```bash

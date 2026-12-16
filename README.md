@@ -158,6 +158,7 @@ It covers:
 - **Mail and DNS**: per-namespace SMTP credentials, and hostnames published through ExternalDNS
 - **Plugins**: further packages and bundles from approved plugin archives — see [docs/plugins.md](./docs/plugins.md)
 - **Adding nodes**: `add-node` joins a machine to a running cluster
+- **OS upgrades**: security fixes install themselves, and `upgrade-os` upgrades and restarts nodes one at a time, checking each before the next
 - **Teardown**: `uninstall` drains a node and removes K3s while keeping its configuration, images and volume groups; `clean` removes those separately, and only destroys the disks when told to twice
 
 ### Building the Installer

@@ -40,22 +40,23 @@ import { loadPlugins } from "../plugins/registry.ts";
  *  1. cluster-online — is there a cluster to join
  *  2. preflight      — say what would stop this before anything changes
  *  3. base           — the packages every later step assumes
- *  4. network        — kernel networking
- *  5. nebula         — onto the mesh, when the cluster has one
- *  6. gpu            — detect hardware, so the labels can describe it
- *  7. registries     — credentials, before K3s starts and reads them
- *  8. lvm            — volume groups, before anything wants storage
- *  9. k3s            — the agent joins, on its mesh address if it has one
- * 10. nodeLabels     — the node described to the cluster
- * 11. gateway-addresses — the pool and the cluster Gateway brought up
+ *  4. os-updates     — security updates that install themselves
+ *  5. network        — kernel networking
+ *  6. nebula         — onto the mesh, when the cluster has one
+ *  7. gpu            — detect hardware, so the labels can describe it
+ *  8. registries     — credentials, before K3s starts and reads them
+ *  9. lvm            — volume groups, before anything wants storage
+ * 10. k3s            — the agent joins, on its mesh address if it has one
+ * 11. nodeLabels     — the node described to the cluster
+ * 12. gateway-addresses — the pool and the cluster Gateway brought up
  *                     to date, for a gateway node with an address of
  *                     its own. The one cluster-wide step, and only
  *                     the part of "gateway" that is about addresses.
- * 12. nvidia         — the runtime and the device plugin, which restarts
+ * 13. nvidia         — the runtime and the device plugin, which restarts
  *                      K3s on a node with NVIDIA hardware
- * 13. amd            — the device plugin, on a node whose amdgpu driver
+ * 14. amd            — the device plugin, on a node whose amdgpu driver
  *                      works
- * 14. node-joined    — the cluster's own word that it worked
+ * 15. node-joined    — the cluster's own word that it worked
  *
  * nebula-network isn't here: the mesh's roles belong to the cluster,
  * and were made when it was installed. Enrolling looks them up.
@@ -64,6 +65,7 @@ export const ADD_NODE_PIPELINE = [
   "cluster-online",
   "preflight",
   "base",
+  "os-updates",
   "network",
   "nebula",
   "gpu",
