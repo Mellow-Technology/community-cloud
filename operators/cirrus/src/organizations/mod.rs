@@ -286,6 +286,8 @@ pub enum MemberState {
     Gone,
     /// Can't be let in as listed
     Refused,
+    /// Has an invitation that couldn't be emailed. It's tried again
+    Unsent,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema, PartialEq)]

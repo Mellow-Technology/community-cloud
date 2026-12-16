@@ -158,7 +158,7 @@ gets `worker-gpu`, and one with `"gateway": true` gets `gateway`.
 | `disable` | — | Packaged components to leave out, e.g. `metrics-server`. `traefik`, `servicelb` and `local-storage` are *always* left out whatever this says — Cilium's Envoy serves the Gateway API, Cilium's own IP management hands out load balancer addresses, and TopoLVM provisions local volumes. K3s's local-path provisioner also claims to be the default storage class, and Kubernetes allows only one. |
 | `extraServerArgs`, `extraAgentArgs` | — | Anything else to pass through. |
 | `podSecurityExemptions` | — | Namespaces Pod Security leaves alone, besides the ones that are always exempt. See [Pod Security](#pod-security). |
-| `branding` | — | What Authentik is called and shown with: `{ "title", "logo", "favicon", "background" }`, each optional. The title is "Community Cloud" unless given. The other three are addresses of images, and one left out is left as Authentik has it. |
+| `branding` | — | What Authentik, and the emails the cluster's [mailer](../operators/cirrus/README.md#the-mailer) sends, are called and shown with: `{ "title", "logo", "favicon", "background" }`, each optional. The title is "Community Cloud" unless given. The other three are addresses of images, and one left out is left as Authentik has it. |
 | `signInClients` | — | Clients in Authentik, besides Headlamp's and Meteorologist's, whose tokens the API server accepts — `{ "application": "<slug>", "clientId": "<id>" }` each, such as one made for kubectl. See [signing in to the cluster](#signing-in-to-the-cluster). |
 | `kubeconfig` | `/etc/rancher/k3s/k3s.yaml` | Where kubectl should look, for a cluster this didn't build. |
 
@@ -1091,6 +1091,11 @@ file and running the install again, and a namespace with nothing in it
 that sends mail gets no Secret even when it's listed. Applications restart for a new
 server on their own; for a new password alone, restart them with
 `kubectl rollout restart`.
+
+`community-cloud` is the cluster's own: its mailer sends invitations to
+[organizations](../operators/cirrus/README.md#the-mailer), and
+Alertmanager sends alerts to `values.adminEmail`. Without mail, Authentik
+sends invitations in its own words, and alerts stay in Grafana.
 
 A namespace without mail keeps it to itself — Twenty, Lago
 and Documenso send nothing. `community-cloud configure --section mail`

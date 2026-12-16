@@ -43,6 +43,15 @@ pub enum Error {
     #[error("Authentik: {0}")]
     Authentik(String),
 
+    /// An email didn't go out, and why.
+    #[error("{0}")]
+    Mailer(String),
+
+    /// No email would have: the mailer, or the mail server behind it,
+    /// can't be used.
+    #[error("{0}")]
+    MailerDown(String),
+
     #[error("finalizer: {0}")]
     Finalizer(String),
 }

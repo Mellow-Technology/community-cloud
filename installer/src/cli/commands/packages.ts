@@ -1375,10 +1375,19 @@ const builtInPackages: PackageDefinition[] = [
         "embed://operators/cirrus/Cirrus.crd.yaml",
         "embed://operators/cirrus/Cirrus.rbac.yaml",
       ],
-      after: ["embed://operators/cirrus/Cirrus.yaml", "embed://operators/cirrus/Cirrus.network.yaml"],
+      after: [
+        // Before Cirrus, which may have an invitation to send as it starts
+        "embed://operators/cirrus/Mailer.yaml",
+        "embed://operators/cirrus/Cirrus.yaml",
+        "embed://operators/cirrus/Cirrus.network.yaml",
+      ],
     },
 
-    rollout: ["deployment/cirrus"],
+    rollout: ["deployment/cirrus-mailer", "deployment/cirrus"],
+
+    // Its mailer sends invitations to organizations, when the
+    // namespace has been given a mail server
+    mail: true,
 
     // Where GitLab sends its webhooks, and the domain that keeps the
     // records its DnsProviders' ExternalDNS instances make apart from

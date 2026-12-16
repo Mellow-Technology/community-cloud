@@ -4,12 +4,13 @@
  * .github/workflows/cirrus.yml publishes
  * ghcr.io/mellow-technology/cirrus:<version>.
  *
- * Its version is written in three places, and they have to move
+ * Its version is written in four places, and they have to move
  * together. Cargo.lock repeats Cargo.toml's, and `cargo build --locked`
  * refuses a lockfile that's behind. Cirrus.yaml pins the image the
  * installer applies, beside the CRD built from the same source, so a
  * release whose pin is older would install an operator that doesn't
- * match its own CRD.
+ * match its own CRD. Mailer.yaml pins the same image, for the second
+ * program in it.
  *
  * The pin names the image before the tag publishes it; between `set`
  * reaching main and the release, an installer built from main points
@@ -35,6 +36,7 @@ export const cirrus = {
       /^name = "cirrus"\nversion = "([^"]+)"/m,
     ),
     patternPlace(CIRRUS_MANIFEST, "the image Cirrus.yaml pins", CIRRUS_IMAGE),
+    patternPlace("k8s/operators/cirrus/Mailer.yaml", "the image Mailer.yaml pins", CIRRUS_IMAGE),
   ],
 };
 

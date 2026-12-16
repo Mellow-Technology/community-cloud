@@ -365,7 +365,18 @@ impl Authentik {
             .map(drop)
     }
 
-    /// Have Authentik email an invitation. It answers before it has
+    /// Where an invitation is accepted, when people can reach Authentik.
+    pub fn join_link(&self, invitation: &Invitation) -> Option<String> {
+        let (host, scheme) = self.public.as_ref()?;
+        let host = host.to_str().ok()?;
+        Some(format!(
+            "{scheme}://{host}/if/flow/{JOIN_FLOW}/?itoken={}",
+            invitation.pk
+        ))
+    }
+
+    /// Have Authentik email an invitation, on a cluster without the
+    /// mailer. It answers before it has
     /// sent anything, so a mail server that won't take it shows in
     /// Authentik's own log and not here.
     pub async fn email_invitation(&self, invitation: &Invitation, email: &str) -> Result<()> {
@@ -471,6 +482,11 @@ mod tests {
             .mount(&server)
             .await;
         let invitation: Invitation = serde_json::from_value(json!({ "pk": "one" })).unwrap();
+        // The link Authentik would put in its own
+        assert_eq!(
+            authentik(&server).await.join_link(&invitation).as_deref(),
+            Some("https://auth.example.test/if/flow/community-cloud-join/?itoken=one")
+        );
         authentik(&server)
             .await
             .email_invitation(&invitation, "ana@acme.example")

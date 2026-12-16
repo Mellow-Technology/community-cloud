@@ -43,7 +43,7 @@ use serde_json::json;
 
 use super::authentik::Authentik;
 use super::ledger::Ledger;
-use super::people::{self, Report};
+use super::people::{self, Post, Report};
 use super::pool::{self, Amounts};
 use super::{
     ContainerDefaults, MemberState, NamespaceState, ORGANIZATION_LABEL, Organization, OrganizationGroupStatus,
@@ -54,6 +54,7 @@ use crate::conditions::{self, ACCESS_BOUND, LIMITS_APPLIED, NAMESPACES_READY, PE
 use crate::error::{Error, Result};
 use crate::forge::builder::is_builds_namespace;
 use crate::isolation::is_platform;
+use crate::mailer::client::Mailer;
 use crate::resources::{self, FIELD_MANAGER, is_not_found};
 use crate::settings::Settings;
 
@@ -73,6 +74,14 @@ const FINALIZER: &str = "community-cloud.technology/organization-people";
 // each of those does look again
 const PEOPLE_SETTLED: Duration = Duration::from_secs(4 * 60);
 const PEOPLE_BLOCKED: Duration = Duration::from_secs(45);
+
+// How long before an invitation that couldn't be emailed is tried
+// again. Longer: a mail server asked every minute to take something it
+// has refused starts to think badly of the cluster
+const PEOPLE_UNSENT: Duration = Duration::from_secs(10 * 60);
+
+// PeopleReady's reason when that's all that's wrong
+const UNSENT: &str = "InvitationsUnsent";
 
 pub struct Context {
     pub client: Client,
@@ -97,6 +106,7 @@ impl Looked {
     /// Whether it still holds for the organization as it is now.
     fn holds(&self, generation: Option<i64>, open: bool, now: Instant) -> bool {
         let lasts = match self.people {
+            People::Problem(UNSENT, _) => PEOPLE_UNSENT,
             People::Problem(..) => PEOPLE_BLOCKED,
             People::Unused | People::Ready(_) => PEOPLE_SETTLED,
         };
@@ -495,12 +505,22 @@ async fn settle_people(
         Err(Error::Kube(error)) => return Err(error.into()),
         Err(error) => return Ok(People::Problem("AuthentikUnavailable", error.to_string())),
     };
-    match people::sync(&authentik, &name, members, &before, open, Timestamp::now()).await {
-        Ok(Report { members, problems }) => {
+    let mailer = Mailer::connect(&ctx.settings)?;
+    let title = organization.spec.title.as_deref().map(str::trim).unwrap_or_default();
+    let post = Post::new(mailer.as_ref(), if title.is_empty() { &name } else { title });
+    match people::sync(&authentik, &name, members, &before, open, &post, Timestamp::now()).await {
+        Ok(Report {
+            members,
+            mut problems,
+            unsent,
+        }) => {
             status.members = members;
-            if problems.is_empty() {
+            if problems.is_empty() && unsent.is_empty() {
                 Ok(People::Ready(waiting_on(&status.members)))
+            } else if problems.is_empty() {
+                Ok(People::Problem(UNSENT, unsent.join("; ")))
             } else {
+                problems.extend(unsent);
                 Ok(People::Problem("PeopleRefused", problems.join("; ")))
             }
         }
@@ -806,6 +826,10 @@ mod tests {
         // A problem is looked at again sooner
         let blocked = looked(People::Problem("AuthentikUnavailable", String::new()));
         assert!(!blocked.holds(Some(3), true, at + BLOCKED_REQUEUE));
+        // One the mail server may have had enough of, later
+        let unsent = looked(People::Problem(UNSENT, String::new()));
+        assert!(unsent.holds(Some(3), true, at + SETTLED_REQUEUE));
+        assert!(!unsent.holds(Some(4), true, minute));
     }
 
     #[test]

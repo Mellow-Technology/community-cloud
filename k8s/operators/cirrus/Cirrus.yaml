@@ -80,6 +80,12 @@ spec:
             - name: CIRRUS_AUTHENTIK_PUBLIC_URL
               value: "https://{{ .Values.domain.auth }}"
 {{ end }}
+{{ if .Values.mail.enabled }}
+            # What emails invitations (Mailer.yaml). Without it Authentik
+            # does, in its own words
+            - name: CIRRUS_MAILER_URL
+              value: "http://cirrus-mailer.community-cloud.svc.cluster.local:8080"
+{{ end }}
 {{ if .Values.cirrusOutboundAllow }}
             # The private addresses an application's forge or registry
             # may be at after all, as names and networks. Without it
@@ -107,11 +113,25 @@ spec:
             # and ConfigMap among them, which grows with the cluster
             limits:
               memory: 256Mi
+          volumeMounts:
+            - name: mailer-token
+              mountPath: /var/run/secrets/cirrus-mailer
+              readOnly: true
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+      volumes:
+        # Who Cirrus is, to the mailer and nobody else: the API server
+        # doesn't take it
+        - name: mailer-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: cirrus-mailer
+                  expirationSeconds: 3600
+                  path: token
 ---
 apiVersion: v1
 kind: Service
