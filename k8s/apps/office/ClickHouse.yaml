@@ -1,0 +1,124 @@
+# The ClickHouse the applications in cc-office that need one share.
+#
+# Made by Altinity's ClickHouse operator, which the clickhouse-operator
+# package installs along with this. It's reached as "cc-clickhouse" in
+# cc-office, on 8123 over HTTP and 9000 over its own protocol. The
+# cluster's databases are Postgres, in cc-postgres; this is for
+# applications built on ClickHouse, which keep large numbers of events
+# and count them quickly, such as Swetrix.
+#
+# An application doesn't edit this. The operator has no resource for a
+# database or a user, as the others here do, so an application makes its
+# own with the script in ClickHouse.provision.yaml. They're kept on the
+# volume with the data.
+#
+# One instance, as cc-postgres has. Its volume is local, so the pod
+# stays on the node where the claim was first made, and losing that
+# node loses what's in it: there are no backups yet.
+apiVersion: clickhouse.altinity.com/v1
+kind: ClickHouseInstallation
+metadata:
+  name: cc-clickhouse
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  defaults:
+    templates:
+      serviceTemplate: cc-clickhouse
+      podTemplate: clickhouse
+      dataVolumeClaimTemplate: data
+
+  configuration:
+    clusters:
+      - name: main
+        layout:
+          shardsCount: 1
+          replicasCount: 1
+
+    # Who makes the applications' databases and users, with the password
+    # in the cc-clickhouse Secret the installer makes. Nothing else
+    # connects as it.
+    users:
+      admin/password:
+        valueFrom:
+          secretKeyRef:
+            name: cc-clickhouse
+            key: password
+      admin/networks/ip: "::/0"
+      admin/access_management: 1
+
+    settings:
+      # Enough for the applications here, and an amount rather than a
+      # share. ClickHouse otherwise helps itself to nine tenths of the
+      # node's memory, with everything else on the node beside it.
+      max_server_memory_usage: "4294967296"
+
+      # The default is 5GB, which is more than the limit above
+      mark_cache_size: "536870912"
+
+    files:
+      # ClickHouse keeps tables about itself that grow faster than a
+      # small application's data, and write to the disk all day. The
+      # log of queries stays, for a month, since it's what says why
+      # something is slow. Named to be read after the operator's own.
+      config.d/99-community-cloud-logs.xml: |
+        <clickhouse>
+          <logger>
+            <level>warning</level>
+          </logger>
+          <asynchronous_insert_log remove="1"/>
+          <asynchronous_metric_log remove="1"/>
+          <latency_log remove="1"/>
+          <metric_log remove="1"/>
+          <opentelemetry_span_log remove="1"/>
+          <part_log remove="1"/>
+          <processors_profile_log remove="1"/>
+          <query_metric_log remove="1"/>
+          <query_thread_log remove="1"/>
+          <session_log remove="1"/>
+          <text_log remove="1"/>
+          <trace_log remove="1"/>
+        </clickhouse>
+
+  templates:
+    serviceTemplates:
+      - name: cc-clickhouse
+        generateName: cc-clickhouse
+        spec:
+          type: ClusterIP
+          ports:
+            - name: http
+              port: 8123
+            - name: tcp
+              port: 9000
+
+    podTemplates:
+      - name: clickhouse
+        spec:
+          nodeSelector:
+            node-role.kubernetes.io/worker: worker
+          containers:
+            - name: clickhouse
+              # A long term release, which gets fixes for a year, and
+              # the one Swetrix is released against. Pinned, because a
+              # newer ClickHouse changes the files on disk.
+              image: clickhouse/clickhouse-server:26.8.66.20-alpine
+              imagePullPolicy: IfNotPresent
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 1Gi
+
+    # Fast SSDs, as for cc-postgres. The size comes from
+    # "storage.allocations" in the configuration. Deleting this resource
+    # leaves the claim, and the data in it.
+    volumeClaimTemplates:
+      - name: data
+        reclaimPolicy: Retain
+        spec:
+          storageClassName: cc-local-ssd-fast
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: {{ .Values.clickhouseVolumeSize }}

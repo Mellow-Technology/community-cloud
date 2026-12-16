@@ -1,0 +1,50 @@
+# Swetrix's configuration.
+#
+# Everything here is safe to read. The secrets (its database password,
+# the Redis password, its own key and the Authentik client) come from
+# their own Secrets in Swetrix.yaml.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: swetrix
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+data:
+  # Where people reach it. Sites send what they count to /backend here.
+  BASE_URL: {{ printf "https://%s" .Values.domain.analytics | quote }}
+
+  # Where the interface finds the API, inside the cluster
+  API_ORIGIN: "http://swetrix-api:5005"
+
+  # Everything it keeps is in cc-clickhouse, accounts and settings as
+  # well as what it counts. See apps/office/ClickHouse.yaml.
+  CLICKHOUSE_HOST: "http://cc-clickhouse"
+  CLICKHOUSE_PORT: "8123"
+  CLICKHOUSE_DATABASE: "swetrix"
+
+  # The shared Redis, for its cache, queues and sign ins under way.
+  # Swetrix can't be given a database number, so it's in 0 with Twenty.
+  # Their keys don't overlap, and nothing Swetrix keeps there is the
+  # only copy.
+  REDIS_HOST: "redis"
+  REDIS_PORT: "6379"
+
+  # Authentik is the only way in. An account is made the first time
+  # someone signs in, which Swetrix counts as registering, so that has
+  # to be on; with Authentik as the only way in, nobody can register
+  # with a password.
+  OIDC_ENABLED: "true"
+  OIDC_ONLY_AUTH: "true"
+  DISABLE_REGISTRATION: "false"
+  OIDC_DISCOVERY_URL: {{ printf "https://%s/application/o/swetrix/.well-known/openid-configuration" .Values.domain.auth | quote }}
+
+  # The visitor's address, when the interface asks on their behalf. The
+  # route lets nobody else send it; see Swetrix.network.yaml.
+  CLIENT_IP_HEADER: "x-client-ip-address"
+
+  # No mail. Passwords are Authentik's, and someone added to a project
+  # sees it in Swetrix. Without this it would try to deliver mail itself,
+  # straight from the cluster. Any value at all turns it on, "false"
+  # included.
+  SMTP_MOCK: "true"

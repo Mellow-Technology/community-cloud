@@ -186,6 +186,12 @@ const builtInBundles: BundleDefinition[] = [
     teardown: true,
   },
   {
+    name: "clickhouse",
+    description: "Install the ClickHouse operator into community-cloud, and the ClickHouse cc-office shares",
+    commands: buildPackagesBundle(["clickhouse-operator"]),
+    checkedBy: "helm-charts",
+  },
+  {
     name: "cluster",
     description: "Record this cluster's configuration in the cluster itself",
     commands: ClusterConfigCommands,
@@ -407,6 +413,12 @@ const builtInBundles: BundleDefinition[] = [
       ...unlessKnown(LvmCommands, "storageClassesPresent"),
       ...NodeLabelCommands,
     ],
+  },
+  {
+    name: "swetrix",
+    description: "Install Swetrix web analytics into cc-office, signing in through Authentik",
+    commands: buildSinglePackageBundle("swetrix"),
+    checkedBy: "helm-charts",
   },
   {
     name: "twenty",

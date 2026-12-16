@@ -45,6 +45,8 @@ namespace's people are in. See
 | `RedisStandalone.yaml` | The Redis the applications share, made by the OpsTree operator. |
 | `RabbitmqCluster.yaml` | The RabbitMQ the applications share, made by the RabbitMQ Cluster Operator. |
 | `MariaDB.yaml` | The MariaDB the applications that need MySQL share, `cc-mariadb`, made by the MariaDB operator. |
+| `ClickHouse.yaml` | The ClickHouse the applications that keep large numbers of events share, `cc-clickhouse`, made by Altinity's ClickHouse operator. |
+| `ClickHouse.provision.yaml` | The script an application runs to get a database and user of its own in it. |
 
 The cluster and the roles come with the `cloudnative-pg` package,
 which also makes each role's Secret. Applications added since bring
@@ -71,6 +73,18 @@ run on MySQL, with its root password in the `cc-mariadb` Secret. As
 with cc-postgres, an application brings its own `Database`, `User` and
 `Grant`, with the user's password in a Secret of its own, and only the
 operator connects as root. It has no backups yet.
+
+The ClickHouse comes with the `clickhouse-operator` package, which
+installs Altinity's operator into `community-cloud` and applies
+`ClickHouse.yaml`. It's `cc-clickhouse` in `cc-office`, on 8123 over
+HTTP and 9000 over its own protocol, limited to 4GiB of memory. The
+operator has no resource for a database or a user, so an application
+runs `provision.sh`, from `ClickHouse.provision.yaml`, in an init
+container instead. That makes both, with the password from a Secret of
+the application's own, and the user can reach nothing but its own
+database. The file says what the script needs. The administrator it
+connects as is `admin`, with its password in the `cc-clickhouse`
+Secret. It has no backups yet.
 
 ## Authentik (`authentik/`)
 
@@ -262,6 +276,31 @@ there too. So a setting taken out of `Forgejo.config.yaml` stays as it
 was; change it instead. The key it encrypts what it stores with is the
 `forgejo-secret-key` Secret, which shouldn't be replaced.
 
+## Swetrix (`swetrix/`)
+
+[Swetrix](https://swetrix.com) is web analytics without cookies.
+Install it with the `swetrix` package; it's reached at
+`values.domain.analytics`.
+
+| File | What it is |
+|---|---|
+| `Swetrix.yaml` | The API and the web interface, and the init container that makes its database. |
+| `Swetrix.config.yaml` | Its configuration. |
+| `Swetrix.network.yaml` | Its listeners on the cluster Gateway, and its routes: `/backend` to the API, the rest to the interface. |
+| `Swetrix.blueprint.yaml` | Its client in Authentik — a blueprint, not a manifest. |
+
+It signs in through Authentik with OpenID Connect, and only that way.
+An account is made for whoever Authentik lets through, and knows them
+by their email address. Accounts, settings and everything it counts
+are in cc-clickhouse. Its cache and queues are in the shared Redis, in
+database 0, which is Twenty's too because Swetrix can't be given
+another. It sends no mail.
+
+The whole hostname is public, since the browsers of people visiting a
+site send what they do to `/backend`. The API takes a visitor's address
+from the Gateway, and the route takes off the header that could
+override it.
+
 ## ProjectSend (`projectsend/`)
 
 [ProjectSend](https://projectsend.org) is file sharing with clients.
@@ -418,7 +457,7 @@ the application. Picoclaw is the one that does.
 
 - **Databases** are CloudNativePG, never a chart's bundled one, or
   for an application that only runs on MySQL, the shared MariaDB from
-  the MariaDB operator
+  the MariaDB operator. One built on ClickHouse uses the shared one
 - **Files** are in a bucket each in SeaweedFS, or on a TopoLVM volume
   through `cc-local-ssd-fast` where an application needs a disk
 - **Certificates** are cert-manager and Let's Encrypt, from the

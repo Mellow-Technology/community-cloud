@@ -22,6 +22,7 @@
       "billingApi": "billing-api.example.test",
       "signing": "sign.example.test",
       "methods": "methods.example.test",
+      "analytics": "insights.example.test",
       "git": "git.example.test",
       "cirrus": "cirrus.example.test",
       "meteorologist": "meteorologist.example.test",

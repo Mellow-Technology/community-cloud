@@ -551,6 +551,10 @@
               "type": "string",
               "description": "SeaweedFS's S3, for the links applications give browsers to the files in their buckets."
             },
+            "analytics": {
+              "type": "string",
+              "description": "Swetrix, web analytics: its interface, and what the sites it counts send to. Ad blockers look for names such as analytics, stats and tracking."
+            },
             "files": {
               "type": "string",
               "description": "ProjectSend, for sharing files with clients, signed into through Authentik."
@@ -921,6 +925,11 @@
               "type": "integer",
               "minimum": 1,
               "description": "The shared MariaDB, cc-mariadb, for the applications that need MySQL. Defaults to 10."
+            },
+            "clickhouseGb": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The shared ClickHouse, cc-clickhouse, for the applications that keep events in it, such as Swetrix. Defaults to 10."
             },
             "projectsendGb": {
               "type": "integer",

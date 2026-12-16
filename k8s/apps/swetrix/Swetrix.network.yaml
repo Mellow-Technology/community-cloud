@@ -1,0 +1,120 @@
+# How Methods is reached: a ListenerSet on the cluster Gateway, as for
+# the other applications, on values.domain.analytics.
+#
+# The certificate is cert-manager's, asked for by the annotation:
+# cert-manager makes one for the HTTPS listener and answers the
+# HTTP-01 challenge through the HTTP one.
+#
+# All of it is public, and has to be: the browsers of people visiting
+# the sites it counts send what they do to /backend. The interface is
+# behind Swetrix's own sign in, which is through Authentik.
+apiVersion: gateway.networking.k8s.io/v1
+kind: ListenerSet
+metadata:
+  name: swetrix
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+  annotations:
+    cert-manager.io/cluster-issuer: cc-lets-encrypt
+spec:
+  parentRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: cc-letsencrypt-web-gateway
+    namespace: community-cloud
+  listeners:
+    - name: http
+      port: 80
+      protocol: HTTP
+      hostname: {{ .Values.domain.analytics }}
+    - name: https
+      port: 443
+      protocol: HTTPS
+      hostname: {{ .Values.domain.analytics }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: swetrix-tls
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: swetrix
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: ListenerSet
+      name: swetrix
+      sectionName: https
+  hostnames:
+    - {{ .Values.domain.analytics }}
+  rules:
+    # The API, which expects requests without the prefix. A visitor's
+    # address is what Swetrix tells people and places apart by. The API
+    # takes it from X-Client-IP-Address when the interface asks on
+    # someone's behalf, so nobody outside may send that; for everyone
+    # else it's in X-Forwarded-For, from the Gateway.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /backend
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove: ["X-Client-IP-Address"]
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /
+      backendRefs:
+        - name: swetrix-api
+          port: 5005
+      # Exports and imports take longer than the 15 seconds Envoy
+      # otherwise allows; zero turns the limit off
+      timeouts:
+        request: 0s
+
+    # The interface. It believes these two headers over the Gateway's.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove: ["CF-Connecting-IP", "X-Real-IP"]
+      backendRefs:
+        - name: swetrix
+          port: 3000
+      timeouts:
+        request: 0s
+---
+# Plain HTTP is only ever sent to HTTPS. The ACME challenge cert-manager
+# attaches to the same listener is more specific, so it still answers.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: swetrix-redirect
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: ListenerSet
+      name: swetrix
+      sectionName: http
+  hostnames:
+    - {{ .Values.domain.analytics }}
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301

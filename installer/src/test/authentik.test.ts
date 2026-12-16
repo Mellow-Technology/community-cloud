@@ -133,6 +133,7 @@ describe("the authentik package", () => {
       "apps/headlamp/Headlamp.blueprint.yaml",
       "apps/meteorologist/Meteorologist.blueprint.yaml",
       "apps/methods/Methods.blueprint.yaml",
+      "apps/swetrix/Swetrix.blueprint.yaml",
       "apps/projectsend/ProjectSend.blueprint.yaml",
       "monitoring/Monitoring.blueprint.yaml",
     ];

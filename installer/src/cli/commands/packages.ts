@@ -629,6 +629,128 @@ const builtInPackages: PackageDefinition[] = [
     ],
   },
   {
+    name: "clickhouse-operator",
+    description: "The ClickHouse operator, and the one ClickHouse the applications in cc-office that need it share",
+    chart: { repo: "https://helm.altinity.com", name: "altinity-clickhouse-operator" },
+    // Pinned, for the reason the MariaDB operator is
+    version: "0.28.0",
+    namespace: CLUSTER_NAMESPACE,
+    valuesFile: "embed://database/ClickHouse/ClickHouseOperator.values.yaml",
+
+    // For applications that count large numbers of events, which is
+    // what ClickHouse is for and Postgres isn't. Altinity's operator
+    // rather than ClickHouse's own, which is still at 0.0.x. Its
+    // resource types come with the chart, which leaves them behind when
+    // it's removed. The ClickHouse is on "cc-local-ssd-fast", as
+    // cc-postgres is.
+    requires: ["topolvm"],
+
+    manifests: {
+      // The operator runs the cluster, so it's in community-cloud; the
+      // ClickHouse is in cc-office, with the applications using it
+      before: ["embed://apps/office/Office.namespace.yaml"],
+      after: [
+        "embed://apps/office/ClickHouse.yaml",
+        "embed://apps/office/ClickHouse.provision.yaml",
+        "embed://networking/policies/ClickHouse.policy.yaml",
+      ],
+    },
+
+    secrets: [
+      // Who the operator connects as, to look after ClickHouse and read
+      // its metrics. The name is the one the chart has the operator
+      // look for, and it adds the user to ClickHouse itself.
+      {
+        name: "clickhouse-operator",
+        description: "the user the ClickHouse operator connects as",
+        username: "clickhouse_operator",
+      },
+
+      // Who makes the applications' databases and users; see
+      // ClickHouse.provision.yaml. Each of those has its own password,
+      // from its own package.
+      {
+        name: "cc-clickhouse",
+        description: "the administrator of the ClickHouse in cc-office",
+        namespace: "cc-office",
+        username: "admin",
+      },
+    ],
+  },
+  {
+    name: "swetrix",
+    description: "Web analytics without cookies, signed into through Authentik",
+    namespace: "cc-office",
+
+    // Everything it keeps is in the shared ClickHouse, with its cache
+    // and queues in the shared Redis
+    requires: ["clickhouse-operator", "redis-operator"],
+    after: ["authentik"],
+
+    // No chart: the project publishes a compose file and nothing else
+    manifests: {
+      // The namespace again, for the label the cluster Gateway looks
+      // for, as for Documenso
+      before: ["embed://apps/office/Office.namespace.yaml"],
+
+      after: [
+        "embed://apps/swetrix/Swetrix.config.yaml",
+        "embed://apps/swetrix/Swetrix.yaml",
+        "embed://apps/swetrix/Swetrix.network.yaml",
+      ],
+    },
+
+    secrets: [
+      // Its user in cc-clickhouse, made with this password as Swetrix
+      // starts. The name is the database's too.
+      {
+        name: "swetrix-db",
+        description: "the Swetrix database user",
+        username: "swetrix",
+      },
+
+      // What it signs sessions with, and encrypts the keys to other
+      // services it's given with. Losing it loses those.
+      {
+        name: "swetrix-secret-key",
+        description: "the key Swetrix signs sessions and encrypts credentials with",
+        keyBytes: 32,
+      },
+      {
+        name: "swetrix-oidc",
+        description: "the client Swetrix signs in to Authentik as",
+      },
+    ],
+
+    // The API ahead of ClickHouse: the operator makes the StatefulSet a
+    // little after it's asked, and waiting on one that isn't there yet
+    // fails. The API doesn't start until ClickHouse answers, so by the
+    // time it's up the other exists.
+    rollout: [
+      "statefulset/redis",
+      "deployment/swetrix-api",
+      "statefulset/chi-cc-clickhouse-main-0-0",
+      "deployment/swetrix",
+    ],
+
+    values: ["domain.analytics", "domain.auth"],
+
+    app: {
+      title: "Swetrix",
+      url: "domain.analytics",
+      signIn: SignIn.Authentik,
+      admin: {
+        how: "Everyone gets an account the first time they sign in through Authentik. There's no administrator: whoever adds a site owns it, and shares it with others who have signed in from its settings.",
+      },
+    },
+
+    authentik: {
+      blueprint: "embed://apps/swetrix/Swetrix.blueprint.yaml",
+      secret: "swetrix-oidc",
+      slug: "swetrix",
+    },
+  },
+  {
     name: "projectsend",
     description: "File sharing with clients, signed into through Authentik",
     namespace: "cc-office",

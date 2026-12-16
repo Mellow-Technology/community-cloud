@@ -62,6 +62,14 @@ export const ALLOCATIONS: Allocation[] = [
     defaultGb: 10,
   },
   {
+    key: "clickhouseGb",
+    value: "clickhouseVolumeSize",
+    description: "The shared ClickHouse, for the applications that keep events in it",
+    // It compresses what it keeps well, so this goes a long way for a
+    // few sites, and the claim can be grown later
+    defaultGb: 10,
+  },
+  {
     key: "projectsendGb",
     value: "projectsendVolumeSize",
     description: "ProjectSend's files: its volume, or its bucket's quota when they're kept in S3",
