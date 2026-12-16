@@ -1,7 +1,8 @@
 /**
  * @file
  * The network map: where the cluster's nodes are, and the traffic
- * between them. Only for people who can list nodes; see
+ * between them. Only for cluster admins, as the page about running
+ * the cluster rather than using it; see
  * src/lib/map/network.ts.
  */
 import type { Metadata } from "next";
@@ -11,9 +12,10 @@ import { NetworkMap } from "@/components/NetworkMap";
 import { PageHeader } from "@/components/PageHeader";
 import styles from "@/components/page.module.scss";
 import { getKube } from "@/lib/kube";
-import { isForbidden, settle } from "@/lib/kube/client";
+import { settle } from "@/lib/kube/client";
 import { worldPaths } from "@/lib/map/geography";
 import { getNetworkMap } from "@/lib/map/network";
+import { getIsAdmin } from "@/lib/reach";
 
 export const metadata: Metadata = { title: "Network map" };
 
@@ -27,6 +29,14 @@ export const dynamic = "force-dynamic";
  * @returns
  */
 export default async function MapPage({ searchParams }: { searchParams: Promise<{ site?: string }> }) {
+  if (!(await getIsAdmin())) {
+    return (
+      <>
+        <PageHeader eyebrow="Cluster" title="Network map" />
+        <p className={styles.empty}>The network map is for cluster admins.</p>
+      </>
+    );
+  }
   const { site } = await searchParams;
   const map = await settle(async () => getNetworkMap(await getKube()));
   const world = worldPaths();
@@ -40,8 +50,6 @@ export default async function MapPage({ searchParams }: { searchParams: Promise<
       />
       {map.ok ? (
         <NetworkMap initial={map.value} land={world.land} sphere={world.sphere} site={site} />
-      ) : isForbidden(map.error) ? (
-        <p className={styles.empty}>The network map is for cluster admins: it needs nodes to be listable.</p>
       ) : (
         <ErrorNotice error={map.error} title="Couldn't draw the network map" />
       )}

@@ -12,11 +12,12 @@ know about:
   pipeline) is shown apart, as its forge status, so a running
   application with a broken webhook isn't called degraded. This, the
   applications list and each application's page update by themselves
-  (see [Live status](#live-status)). For people who can list nodes it
+  (see [Live status](#live-status)). For cluster admins it
   also shows the network map, without its tables, and choosing a site
   opens it on the map's own page.
 - **Namespaces**: which Community Cloud capabilities each namespace has,
-  with a switch to turn each one on or off. A capability is a label
+  with a switch to turn each one on or off, or a label saying which it
+  is for someone who can't change it. A capability is a label
   that the cluster's shared services select on:
   - `whereWereGoing=weDontNeedRoads` lets the cluster Gateway accept
     ListenerSets from the namespace
@@ -220,7 +221,11 @@ know about:
   lists their traffic; `/map?site=` opens with that site chosen.
 
 - **Storage**, in two tabs, each with its own address and the
-  namespace filter carried between them:
+  namespace filter carried between them. It, and a namespace's Storage
+  tab, are only there for someone who may list buckets in a namespace
+  with the Buckets capability. Kubernetes's `edit` and `view` don't
+  include SeaweedFS's kinds, so today that's cluster admins and anyone
+  given a role of your own making:
   - **Buckets** (`/storage`): list, view, create, edit and delete
     SeaweedFS `Bucket` resources (`seaweed.seaweedfs.com/v1`,
     `src/lib/storage/`). The list
@@ -236,12 +241,15 @@ know about:
     contents when it's deleted, and placement. A new bucket's name in
     SeaweedFS is `<namespace>-<name>` unless another is typed, as Cirrus
     names them, since every namespace's buckets share one list. SeaweedFS
-    only makes buckets for namespaces with the Buckets capability.
+    only makes buckets for namespaces with the Buckets capability, and
+    only those are listed: not SeaweedFS's own namespace, which has some
+    for the cluster's services, nor one that had the capability turned
+    off, whose buckets are still there.
   - **Users** (`/storage/users`): SeaweedFS's S3 users, from its
     `S3Identity` resources, with the Secret each one's keys are in (from
     its `S3Credentials`, by name only), every bucket that names it and
     what it may do there, and what looks after it. **New user** (`/storage/users/new`) makes an S3Identity, with its first key if asked (on by default, since nothing can use a user without one), and then opens the user's Access Keys tab, where the secret key can be seen. S3Identity, S3Credentials and Bucket are all namespaced, but a user's name in SeaweedFS is one list across every namespace, so it's `<namespace>-<name>` unless another is typed, and can't change later. A user's name opens its page, which shows its keys and the buckets it may use above two tabs. **Edit** (`/storage/users/<namespace>/<name>/edit`) changes what can change on an S3Identity: its display name and email, whether it's disabled, and whether deleting it takes the user out of SeaweedFS (its reclaim policy); its name in SeaweedFS can't change once set. **Access Keys** (`…/keys`) lists its key pairs, its `S3Credentials`, with each access key's ID, the Secret it's in and when it was made. The secret key is read from the Secret only when asked, as the person asking, so only those who can read Secrets there see it. It makes new keys, into a Secret named for the user unless another is given, so a key can be replaced without a gap, and deletes old ones, which takes the key out of SeaweedFS unless its reclaim policy is Retain.
-- **Office**: the office applications the installer put on the
+- **Office**, for cluster admins: the office applications the installer put on the
   cluster, such as ProjectSend, Methods and Twenty, each with its
   address, its health, how people sign in, and how an administrator
   gets in. It's made from the record each package's install leaves:
@@ -350,7 +358,10 @@ add WebApplications to both (`k8s/operators/cirrus/Cirrus.rbac.yaml`).
 Neither role can change a namespace or its quota, so capabilities,
 region and limits stay with cluster admins. Those people see them but
 can't change them, and an action RBAC wouldn't allow isn't offered,
-which is worked out with `SelfSubjectAccessReview`.
+which is worked out with `SelfSubjectAccessReview`. Nor is a page they've
+no use for: the header has Office and Map for cluster admins, meaning
+those allowed everything, and Storage for those with buckets to see
+(`src/lib/navigation.ts`).
 
 The cluster-wide reads most pages start with are refused for them, so
 pages go through `src/lib/namespace/access.ts`, which falls back to

@@ -16,7 +16,7 @@ import styles from "@/components/page.module.scss";
 import { getKube } from "@/lib/kube";
 import { settle } from "@/lib/kube/client";
 import type { Namespace } from "@/lib/kube/types";
-import { acrossNamespaces } from "@/lib/namespace/access";
+import { acrossNamespaces, withinNamespaces } from "@/lib/namespace/access";
 import { BUCKET_PHASE_ORDER, bucketHealth, bucketHref, bucketManager, bucketName } from "@/lib/storage/present";
 import { bucketsFor, identityName, isDisabled, keysFor, userEditHref } from "@/lib/storage/users";
 import { secretLabel } from "@/lib/storage/types";
@@ -24,28 +24,38 @@ import { secretLabel } from "@/lib/storage/types";
 /**
  * @param props
  * @param props.namespace only this namespace's users, read in one
- * @param props.namespaces otherwise, every namespace to read across
+ * @param props.namespaces otherwise, the namespaces whose users to list
+ * @param props.reached every namespace the person can see
  * @param props.canCreate whether to offer adding one when there are none
  * @returns
  */
 export async function UserList({
   namespace,
   namespaces = [],
+  reached,
   canCreate = false,
 }: {
   namespace?: string;
   namespaces?: Namespace[];
+  reached: Namespace[];
   canCreate?: boolean;
 }) {
   const kube = await getKube();
-  const across = <T,>(read: (namespace?: string) => Promise<T[]>) =>
-    settle(() => (namespace ? read(namespace) : acrossNamespaces(namespaces, read)));
-  // Buckets from every namespace the person can see, since a user may
-  // be given access to a bucket in any of them
+  // Buckets from every namespace the person can see, and not only the
+  // ones listed, since a user may be given access to a bucket in any
+  // of them, and what a user can reach shouldn't be left out
   const [identities, credentials, buckets] = await Promise.all([
-    across((each) => kube.listS3Identities(each)),
-    across((each) => kube.listS3Credentials(each)),
-    settle(() => acrossNamespaces(namespaces, (each) => kube.listBuckets(each))),
+    settle(() =>
+      namespace
+        ? kube.listS3Identities(namespace)
+        : withinNamespaces(namespaces, (each) => kube.listS3Identities(each)),
+    ),
+    settle(() =>
+      namespace
+        ? kube.listS3Credentials(namespace)
+        : acrossNamespaces(namespaces, (each) => kube.listS3Credentials(each)),
+    ),
+    settle(() => acrossNamespaces(reached, (each) => kube.listBuckets(each))),
   ]);
 
   if (!identities.ok) {

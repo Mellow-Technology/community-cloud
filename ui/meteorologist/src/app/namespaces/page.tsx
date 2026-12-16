@@ -27,8 +27,9 @@ import { findBuiltinForgejo } from "@/lib/forgejo/builtin";
 
 import { getKube } from "@/lib/kube";
 import { settle } from "@/lib/kube/client";
-import { acrossNamespaces, namespacesAllowing, reachableNamespaces } from "@/lib/namespace/access";
+import { acrossNamespaces, namespacesAllowing } from "@/lib/namespace/access";
 import { tenantNamespaces } from "@/lib/namespace/system";
+import { getNamespaces } from "@/lib/reach";
 
 export const metadata: Metadata = { title: "Namespaces" };
 
@@ -40,7 +41,7 @@ export default async function NamespacesPage({ searchParams }: { searchParams: P
   const kube = await getKube();
   // Only what this cluster can do: Forgejo only with its Forgejo
   const capabilities = offeredCapabilities({ forgejo: (await findBuiltinForgejo(kube)) !== undefined });
-  const namespaces = await settle(() => reachableNamespaces(kube));
+  const namespaces = await getNamespaces();
   const everything = namespaces.ok ? namespaces.value : [];
   const reached = showSystem ? everything : tenantNamespaces(everything);
   const hidden = everything.length - tenantNamespaces(everything).length;

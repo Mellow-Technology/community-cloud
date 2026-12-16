@@ -18,6 +18,7 @@ import { ErrorNotice } from "@/components/ErrorNotice";
 import { NamespaceHeader } from "@/components/NamespaceHeader";
 import { NamespaceTabs } from "@/components/NamespaceTabs";
 import { PageHeader } from "@/components/PageHeader";
+import { storageNamespaces } from "@/lib/storage/namespaces";
 import { getKube } from "@/lib/kube";
 import { isNotFound, settle } from "@/lib/kube/client";
 import { namespacesAllowing } from "@/lib/namespace/access";
@@ -57,10 +58,12 @@ export default async function NamespaceApplicationsPage({ params }: { params: Pr
     );
   }
 
+  const storage = await storageNamespaces(kube, [found.value]);
+
   return (
     <>
       <NamespaceHeader name={name} canDeploy={deploying.size > 0} />
-      <NamespaceTabs namespace={name} selected="applications">
+      <NamespaceTabs namespace={name} selected="applications" storage={storage.length > 0}>
         {/* The header and tabs first, then the list once it's read */}
         <Suspense fallback={<ApplicationListPlaceholder showNamespace={false} />}>
           <ApplicationList namespace={name} canCreate={deploying.size > 0} showNamespace={false} />

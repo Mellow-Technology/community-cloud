@@ -24,6 +24,7 @@ import pageStyles from "@/components/page.module.scss";
 import styles from "./office.module.scss";
 import { getKube } from "@/lib/kube";
 import { isForbidden, settle } from "@/lib/kube/client";
+import { getIsAdmin } from "@/lib/reach";
 import {
   RECORD_NAMESPACE,
   SIGN_IN_LABELS,
@@ -84,6 +85,14 @@ function Administrator({ record }: { record: OfficeRecord }) {
  * @returns
  */
 export default async function OfficePage() {
+  if (!(await getIsAdmin())) {
+    return (
+      <>
+        <PageHeader eyebrow="Community Cloud" title="Office" />
+        <p className={pageStyles.empty}>Office is for cluster admins.</p>
+      </>
+    );
+  }
   const kube = await getKube();
   const records = await settle(() => readPackageRecords(kube));
   const apps = records.ok ? officeApps(records.value) : [];

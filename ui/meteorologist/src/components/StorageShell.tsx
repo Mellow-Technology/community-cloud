@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 
 import { ErrorNotice } from "@/components/ErrorNotice";
 import { NamespaceFilter } from "@/components/NamespaceFilter";
-import { NoNamespaces } from "@/components/NoNamespaces";
+import { NoNamespaces, NoStorage } from "@/components/NoNamespaces";
 import { PageHeader } from "@/components/PageHeader";
 import { StorageTabs } from "@/components/StorageTabs";
 import type { Settled } from "@/lib/kube/client";
@@ -20,6 +20,7 @@ import type { StorageTab } from "@/lib/storage/tabs";
  * @param props.tab
  * @param props.namespace the namespace being shown, if only one
  * @param props.namespaces the namespaces the person can see
+ * @param props.offered the ones of those with buckets to show
  * @param props.actions what goes in the header for this tab
  * @param props.children the tab's content
  * @returns
@@ -28,16 +29,19 @@ export function StorageShell({
   tab,
   namespace,
   namespaces,
+  offered,
   actions,
   children,
 }: {
   tab: StorageTab;
   namespace?: string;
   namespaces: Settled<Namespace[]>;
+  offered: Namespace[];
   actions?: ReactNode;
   children: ReactNode;
 }) {
   const reached = namespaces.ok ? namespaces.value : [];
+  const elsewhere = namespace !== undefined && !offered.some((ns) => ns.metadata.name === namespace);
   return (
     <>
       <PageHeader
@@ -47,12 +51,14 @@ export function StorageShell({
         actions={actions}
       />
 
-      <NamespaceFilter namespaces={reached} selected={namespace} />
+      <NamespaceFilter namespaces={offered} selected={elsewhere ? undefined : namespace} />
 
       {!namespaces.ok && <ErrorNotice error={namespaces.error} title="Couldn't list namespaces" />}
 
       {namespaces.ok && reached.length === 0 ? (
         <NoNamespaces />
+      ) : namespaces.ok && (offered.length === 0 || elsewhere) ? (
+        <NoStorage namespace={namespace} />
       ) : (
         <StorageTabs selected={tab} namespace={namespace}>
           {children}

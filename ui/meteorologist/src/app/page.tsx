@@ -24,11 +24,12 @@ import { hasCapability, offeredCapabilities } from "@/lib/capabilities";
 import { findBuiltinForgejo } from "@/lib/forgejo/builtin";
 
 import { getKube } from "@/lib/kube";
-import { isForbidden, settle } from "@/lib/kube/client";
+import { settle } from "@/lib/kube/client";
 import { worldPaths } from "@/lib/map/geography";
 import { getNetworkMap } from "@/lib/map/network";
-import { acrossNamespaces, namespacesAllowing, reachableNamespaces } from "@/lib/namespace/access";
+import { acrossNamespaces, namespacesAllowing } from "@/lib/namespace/access";
 import { tenantNamespaces } from "@/lib/namespace/system";
+import { getIsAdmin, getNamespaces } from "@/lib/reach";
 import { HEALTH_ORDER, appHealth, countHealth, presentHealth } from "@/lib/webapp/health";
 import { GROUP, PLURAL } from "@/lib/webapp/types";
 import { appHref } from "@/lib/webapp/present";
@@ -41,7 +42,7 @@ export default async function OverviewPage() {
   const kube = await getKube();
   // Only what this cluster can do: Forgejo only with its Forgejo
   const capabilities = offeredCapabilities({ forgejo: (await findBuiltinForgejo(kube)) !== undefined });
-  const namespaces = await settle(() => reachableNamespaces(kube));
+  const [namespaces, admin] = await Promise.all([getNamespaces(), getIsAdmin()]);
   const reached = namespaces.ok ? namespaces.value : [];
   const [apps, certificates, usage, deployable, map] = await Promise.all([
     settle(() => acrossNamespaces(reached, (namespace) => kube.listWebApplications(namespace))),
@@ -52,7 +53,7 @@ export default async function OverviewPage() {
       { verb: "create", resource: PLURAL, group: GROUP },
       reached.map((ns) => ns.metadata.name),
     ),
-    settle(() => getNetworkMap(kube)),
+    admin ? settle(() => getNetworkMap(kube)) : undefined,
   ]);
 
   const counts = apps.ok ? countHealth(apps.value) : undefined;
@@ -77,8 +78,8 @@ export default async function OverviewPage() {
 
       {namespaces.ok && reached.length === 0 && <NoNamespaces />}
 
-      {/* Only for those who can list nodes: for anyone else it isn't there */}
-      {map.ok ? (
+      {/* Only for cluster admins: for anyone else it isn't there */}
+      {map?.ok && (
         <section className={styles.lead}>
           <div className={styles.headingRow}>
             <h2 className={styles.heading}>Network map</h2>
@@ -86,9 +87,8 @@ export default async function OverviewPage() {
           </div>
           <NetworkMap initial={map.value} {...worldPaths()} overview />
         </section>
-      ) : (
-        !isForbidden(map.error) && <ErrorNotice error={map.error} title="Couldn't draw the network map" />
       )}
+      {map?.ok === false && <ErrorNotice error={map.error} title="Couldn't draw the network map" />}
 
       <section className={styles.stats}>
         <div className={styles.headingRow}>
@@ -171,12 +171,14 @@ export default async function OverviewPage() {
                   )
                   .join(", ") + ". "
               : ""}
-            Turn on what each namespace may use.
+            {admin ? "Turn on what each namespace may use." : "What each namespace may use."}
           </Card>
-          <Card title="Office" href="/office" footer="Office →">
-            The applications installed for the cluster&apos;s people, how each is signed in to, and, for cluster admins,
-            the administrator passwords.
-          </Card>
+          {admin && (
+            <Card title="Office" href="/office" footer="Office →">
+              The applications installed for the cluster&apos;s people, how each is signed in to, and the administrator
+              passwords.
+            </Card>
+          )}
           {deployable.size > 0 && (
             <Card title="New application" href="/apps/new" footer="Start →">
               Run an image with a database, a bucket or a queue, served on your own hostname and updated from GitLab.

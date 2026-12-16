@@ -92,6 +92,37 @@ export async function acrossNamespaces<T>(
 }
 
 /**
+ * acrossNamespaces, for a list that's about some namespaces and not the
+ * rest. Someone who may read the whole cluster gets it all in one
+ * answer, so what's from elsewhere is left out of that.
+ *
+ * @param namespaces
+ * @param read
+ * @returns
+ */
+export async function withinNamespaces<T extends { metadata: { namespace?: string } }>(
+  namespaces: Namespace[],
+  read: (namespace?: string) => Promise<T[]>,
+): Promise<T[]> {
+  // Nothing to ask, and asking anyway could be refused
+  if (namespaces.length === 0) return [];
+  const names = new Set(namespaces.map((ns) => ns.metadata.name));
+  return (await acrossNamespaces(namespaces, read)).filter((each) => names.has(each.metadata.namespace ?? ""));
+}
+
+/**
+ * Whether the person may do anything at all, which is what being a
+ * cluster admin is. For what's about running the cluster rather than
+ * using it. One that can't be answered is a no.
+ *
+ * @param kube
+ * @returns
+ */
+export async function isClusterAdmin(kube: Pick<KubeClient, "canI">): Promise<boolean> {
+  return kube.canI({ verb: "*", resource: "*", group: "*" }).catch(() => false);
+}
+
+/**
  * Which of some namespaces the person may do something in. For deciding
  * what to offer, so a question the API server can't answer counts as
  * no: the worst that does is hide a button until the next load.

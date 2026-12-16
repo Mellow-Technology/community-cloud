@@ -9,19 +9,17 @@
  * thing.
  */
 import type { Metadata } from "next";
-import Link from "next/link";
 import { IBM_Plex_Mono, IBM_Plex_Sans, Space_Grotesk } from "next/font/google";
+import { Suspense } from "react";
 import { Announcement } from "gui-mellow/Announcement";
 import { Container } from "gui-mellow/Container";
-import { SiteHeader } from "gui-mellow/SiteHeader";
-import { ThemeScript, ThemeToggle } from "gui-mellow/ThemeToggle";
+import { ThemeScript } from "gui-mellow/ThemeToggle";
 import "gui-mellow/styles.scss";
 
 import { CloudsBackground } from "@/components/CloudsBackground";
+import { Header, HeaderForViewer } from "@/components/Header";
 import { LiveStatusProvider } from "@/components/LiveStatus";
 import { StatusBarProvider } from "@/components/StatusBar";
-import { ViewerMenu } from "@/components/ViewerMenu";
-import { WeathervaneMark } from "@/components/WeathervaneMark";
 import { getViewer } from "@/lib/kube";
 import styles from "./layout.module.scss";
 
@@ -65,31 +63,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               {DEV_NOTICES[viewer.mode]}
             </Announcement>
           )}
-          <SiteHeader
-            brand={
-              <Link href="/" className={styles.brand}>
-                <WeathervaneMark />
-                Meteorologist
-              </Link>
-            }
-            items={[
-              { href: "/", label: "Overview" },
-              { href: "/namespaces", label: "Namespaces" },
-              { href: "/apps", label: "Applications" },
-              { href: "/storage", label: "Storage" },
-              { href: "/office", label: "Office" },
-              { href: "/map", label: "Map" },
-            ]}
-            actions={
-              <>
-                {viewer && <ViewerMenu viewer={viewer} />}
-                {/* Left to the system's setting on a phone, where the header has no room for it */}
-                <span className={styles.theme}>
-                  <ThemeToggle />
-                </span>
-              </>
-            }
-          />
+          {viewer ? (
+            <Suspense fallback={<Header viewer={viewer} />}>
+              <HeaderForViewer viewer={viewer} />
+            </Suspense>
+          ) : (
+            <Header />
+          )}
           <StatusBarProvider>
             <LiveStatusProvider>
               <Container as="main" className={styles.main}>

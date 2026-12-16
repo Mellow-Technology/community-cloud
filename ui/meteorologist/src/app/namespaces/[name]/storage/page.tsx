@@ -13,12 +13,15 @@ import { BucketList } from "@/components/BucketList";
 import { ErrorNotice } from "@/components/ErrorNotice";
 import { NamespaceHeader } from "@/components/NamespaceHeader";
 import { NamespaceTabs } from "@/components/NamespaceTabs";
+import { NoStorage } from "@/components/NoNamespaces";
 import { PageHeader } from "@/components/PageHeader";
 import styles from "@/components/page.module.scss";
 import { UserList } from "@/components/UserList";
+import { storageNamespaces } from "@/lib/storage/namespaces";
 import { getKube } from "@/lib/kube";
 import { isNotFound, settle } from "@/lib/kube/client";
-import { namespacesAllowing, reachableNamespaces } from "@/lib/namespace/access";
+import { namespacesAllowing } from "@/lib/namespace/access";
+import { getNamespaces } from "@/lib/reach";
 import { storageTabHref } from "@/lib/storage/tabs";
 import { BUCKET_GROUP, BUCKET_PLURAL } from "@/lib/storage/types";
 import { GROUP, PLURAL } from "@/lib/webapp/types";
@@ -47,7 +50,7 @@ export default async function NamespaceStoragePage({ params }: { params: Promise
     namespacesAllowing(kube, { verb: "create", resource: "s3identities", group: BUCKET_GROUP }, [name]),
     // Users can be given buckets in any namespace, so the users list
     // reads buckets across those the person can see
-    settle(() => reachableNamespaces(kube)),
+    getNamespaces(),
   ]);
 
   if (!found.ok) {
@@ -62,10 +65,22 @@ export default async function NamespaceStoragePage({ params }: { params: Promise
     );
   }
 
+  const storage = await storageNamespaces(kube, [found.value]);
+  if (storage.length === 0) {
+    return (
+      <>
+        <NamespaceHeader name={name} canDeploy={deploying.size > 0} />
+        <NamespaceTabs namespace={name} selected="storage" storage>
+          <NoStorage namespace={name} />
+        </NamespaceTabs>
+      </>
+    );
+  }
+
   return (
     <>
       <NamespaceHeader name={name} canDeploy={deploying.size > 0} />
-      <NamespaceTabs namespace={name} selected="storage">
+      <NamespaceTabs namespace={name} selected="storage" storage>
         <section className={styles.section}>
           <div className={styles.headingRow}>
             <h2 className={styles.heading}>Buckets</h2>
@@ -81,7 +96,7 @@ export default async function NamespaceStoragePage({ params }: { params: Promise
             <Link href={storageTabHref("users", name)}>In Storage →</Link>
           </div>
           <Suspense fallback={<p className={styles.empty}>Reading users…</p>}>
-            <UserList namespace={name} namespaces={reached.ok ? reached.value : []} canCreate={addingUsers.size > 0} />
+            <UserList namespace={name} reached={reached.ok ? reached.value : []} canCreate={addingUsers.size > 0} />
           </Suspense>
         </section>
       </NamespaceTabs>

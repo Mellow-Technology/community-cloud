@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { KubeError, type KubeClient } from "../kube/client";
 import { fixtureClient, limitedToNamespaces } from "../kube/fixtures";
 import type { Namespace } from "../kube/types";
-import { acrossNamespaces, namespacesAllowing, reachableNamespaces } from "./access";
+import { acrossNamespaces, isClusterAdmin, namespacesAllowing, reachableNamespaces, withinNamespaces } from "./access";
 
 const forbidden = () => new KubeError(403, "forbidden", "Forbidden");
 
@@ -167,5 +167,41 @@ describe("where someone may do something", () => {
       ["a"],
     );
     expect(allowed.size).toBe(0);
+  });
+});
+
+describe("a list about some namespaces", () => {
+  const all = [{ metadata: { name: "one", namespace: "shop" } }, { metadata: { name: "two", namespace: "seaweedfs" } }];
+  const listed = (found: typeof all) => found.map((each) => each.metadata.name);
+
+  test("leaves out what's elsewhere, for someone who may read it all", async () => {
+    expect(listed(await withinNamespaces([ns("shop")], async () => all))).toEqual(["one"]);
+  });
+
+  test("asks nothing when there are none", async () => {
+    const read = async () => {
+      throw forbidden();
+    };
+    expect(await withinNamespaces([], read)).toEqual([]);
+  });
+});
+
+describe("a cluster admin", () => {
+  test("is someone who may do everything", async () => {
+    expect(await isClusterAdmin(fixtureClient())).toBe(true);
+    expect(await isClusterAdmin(limitedToNamespaces(fixtureClient(), ["team-shop"]))).toBe(false);
+    const kube = {
+      canI: async ({ verb, resource }: { verb: string; resource: string }) => verb === "list" && resource === "nodes",
+    };
+    expect(await isClusterAdmin(kube)).toBe(false);
+  });
+
+  test("isn't someone it can't be asked about", async () => {
+    const kube = {
+      canI: async () => {
+        throw new Error("no answer");
+      },
+    };
+    expect(await isClusterAdmin(kube)).toBe(false);
   });
 });
