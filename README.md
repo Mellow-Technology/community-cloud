@@ -135,7 +135,13 @@ community-cloud/
 
 ## Installer
 
-The installer (`installer/`) is a Bun-based CLI that automates multi-node K3s cluster deployment:
+The installer (`installer/`) is a Bun-based CLI that automates multi-node K3s cluster deployment. Install it with Homebrew, or from the [releases](https://github.com/Mellow-Technology/community-cloud/releases):
+
+```bash
+brew install mellow-technology/tap/community-cloud
+```
+
+It covers:
 
 - **Configuration**: `community-cloud` with no arguments builds or edits a configuration interactively (Inquirer), checked against a JSON Schema
 - **Checks**: `preflight` before an install, and a read-only `doctor` for a running cluster

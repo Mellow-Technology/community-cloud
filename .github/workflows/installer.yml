@@ -6,7 +6,8 @@
 #   executables are kept as workflow artifacts for a week.
 # - A tag "installer-v<version>", e.g. installer-v0.2.0: the same, then
 #   a release with every executable and a SHA256SUMS file. The version
-#   in the tag is what the executables report with --version.
+#   in the tag is what the executables report with --version. Homebrew's
+#   formula follows, in Mellow-Technology/homebrew-tap.
 #   scripts/release/installer.ts checks package.json agrees and pushes
 #   it.
 #
@@ -220,7 +221,13 @@ jobs:
           cat > notes.md <<NOTES
           The Community Cloud installer, $VERSION, as a single executable for each platform. Nothing else needs installing: the manifests it applies are inside it.
 
-          Download the one for your machine, make it executable, and run it:
+          With Homebrew, on macOS or Linux:
+
+          \`\`\`bash
+          brew install mellow-technology/tap/community-cloud
+          \`\`\`
+
+          Or download the one for your machine, make it executable, and run it:
 
           \`\`\`bash
           chmod +x community-cloud-linux-x64
@@ -239,3 +246,52 @@ jobs:
             --notes-file notes.md \
             --generate-notes \
             $prerelease
+
+  # The formula for the release that's just been published, tried on a
+  # Mac before it's pushed to the tap. A pre-release isn't what someone
+  # running `brew upgrade` is after, so those are left out.
+  #
+  # The tap is another repository, which this one's token can't write
+  # to. HOMEBREW_TAP_KEY is a deploy key of the tap's, so it can write
+  # there and nowhere else.
+  homebrew:
+    if: github.repository == 'Mellow-Technology/community-cloud' && !contains(needs.version.outputs.version, '-')
+    needs: [version, release]
+    runs-on: macos-latest
+    concurrency:
+      group: homebrew-tap
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: source
+      - uses: actions/checkout@v5
+        with:
+          repository: Mellow-Technology/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_KEY }}
+          path: tap
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Write the formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS
+          mkdir -p tap/Formula
+          bun source/scripts/release/homebrew.ts "$VERSION" SHA256SUMS > community-cloud.rb
+          mv community-cloud.rb tap/Formula/community-cloud.rb
+          git -C tap config user.name "github-actions[bot]"
+          git -C tap config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C tap add Formula/community-cloud.rb
+          # Nothing to commit when the job is run again
+          git -C tap diff --cached --quiet || git -C tap commit -m "community-cloud $VERSION"
+      - name: Install from it
+        run: |
+          brew tap mellow-technology/tap "$PWD/tap"
+          brew install mellow-technology/tap/community-cloud
+          brew test mellow-technology/tap/community-cloud
+      - name: Publish
+        run: git -C tap push origin HEAD:main

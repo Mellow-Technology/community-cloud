@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { cirrus } from "./cirrus";
+import { FORMULA_TEMPLATE, parseChecksums, renderFormula } from "./homebrew";
 import { installer } from "./installer";
 import { meteorologist } from "./meteorologist";
 import {
@@ -56,6 +57,41 @@ describe("places", () => {
     for (const place of component.places) {
       const text = await readFile(join(ROOT, place.file), "utf8");
       expect(place.read(text)).toMatch(/^\d+\.\d+\.\d+/);
+    }
+  });
+});
+
+describe("the Homebrew formula", () => {
+  const targets = ["macos-arm64", "macos-x64", "linux-arm64", "linux-x64"];
+  const sums = (names: string[]) =>
+    names.map((name, index) => `${String(index).repeat(64)}  community-cloud-${name}\n`).join("");
+
+  test("has every executable's address and its own checksum", async () => {
+    const template = await readFile(join(ROOT, FORMULA_TEMPLATE), "utf8");
+    const formula = renderFormula(template, "1.2.3", parseChecksums(sums(targets)));
+    expect(formula).toContain(`version "1.2.3"`);
+    expect(formula).not.toContain("{{");
+    for (const [index, target] of targets.entries()) {
+      const url = `https://github.com/Mellow-Technology/community-cloud/releases/download/installer-v1.2.3/community-cloud-${target}`;
+      expect(formula).toContain(`url "${url}"\n      sha256 "${String(index).repeat(64)}"`);
+    }
+  });
+
+  test("isn't written for a release that's missing one", async () => {
+    const template = await readFile(join(ROOT, FORMULA_TEMPLATE), "utf8");
+    expect(() => renderFormula(template, "1.2.3", parseChecksums(sums(targets.slice(1))))).toThrow("macos-arm64");
+    expect(() => renderFormula(template, "v1.2", parseChecksums(sums(targets)))).toThrow("isn't a version");
+  });
+
+  // The executables are named by the build, so a target renamed there
+  // fails here and not at the next release
+  test("offers only what the installer is built for", async () => {
+    const template = await readFile(join(ROOT, FORMULA_TEMPLATE), "utf8");
+    const build = await readFile(join(ROOT, "installer/scripts/build.ts"), "utf8");
+    const offered = [...template.matchAll(/\{\{url:([\w-]+)\}\}/g)].map((match) => match[1]);
+    expect(offered.toSorted()).toEqual(targets.toSorted());
+    for (const target of targets) {
+      expect(build).toContain(`output: "community-cloud-${target}"`);
     }
   });
 });

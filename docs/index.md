@@ -11,7 +11,9 @@ Community Cloud is a multi-node, multi-site Kubernetes platform built on K3s. It
 The installer (`installer/`) is a Bun CLI that builds and inspects
 clusters. It ships as a single executable with every manifest under
 `k8s/` compiled into it, so it needs nothing on the machine it runs
-from — no Bun, no Node, no checkout.
+from — no Bun, no Node, no checkout. Get it with
+`brew install mellow-technology/tap/community-cloud`, or from the
+[releases](https://github.com/Mellow-Technology/community-cloud/releases).
 
 Full configuration reference: [installer/README.md](../installer/README.md#configuration).
 How much memory each node needs: [What you need](../installer/README.md#what-you-need).
