@@ -668,7 +668,7 @@ export const TOOLS: Tool[] = [
     name: "get_capabilities",
     title: "What this namespace can have",
     description:
-      "What Cirrus can give applications here, which differs between installs and namespaces: Postgres, RabbitMQ and buckets, each available or not and why; the storage types for volumes; whether applications can have public hostnames; whether network policies limit what they can reach; and the services they can connect to, with the APIs each speaks. Read it before creating an application.",
+      "What Cirrus can give applications here, which differs between installs and namespaces: Postgres, RabbitMQ and buckets, each available or not and why; the storage types for volumes; whether applications can have public hostnames; whether network policies limit what they can reach; whether the namespace is closed to the others (isolation); and the services they can connect to, with the APIs each speaks. Read it before creating an application.",
     inputSchema: {
       type: "object",
       properties: {

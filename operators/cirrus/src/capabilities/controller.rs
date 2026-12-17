@@ -45,6 +45,11 @@ use crate::settings::Settings;
 // How often a namespace is looked at again on its own
 const REQUEUE: Duration = Duration::from_secs(180);
 
+// And while it isn't closed as it should be: Cilium can take longer to
+// answer than isolation.rs waits, and until it has, the namespace is
+// reported as failed.
+const REQUEUE_UNSETTLED: Duration = Duration::from_secs(15);
+
 const RABBITMQ_CLUSTER: Kind = Kind {
     group: "rabbitmq.com",
     version: "v1beta1",
@@ -201,8 +206,12 @@ async fn reconcile(namespace: Arc<Namespace>, ctx: Arc<Context>) -> Result<Actio
             None
         }
     };
+    let unsettled = capabilities
+        .isolation
+        .as_ref()
+        .is_some_and(|isolation| isolation.state == crate::isolation::IsolationState::Failed);
     write(&ctx.client, &name, &capabilities).await?;
-    Ok(Action::requeue(REQUEUE))
+    Ok(Action::requeue(if unsettled { REQUEUE_UNSETTLED } else { REQUEUE }))
 }
 
 /// Whether a kind's CRD is installed: listing it works, or is a 404.

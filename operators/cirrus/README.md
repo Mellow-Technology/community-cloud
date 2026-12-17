@@ -858,6 +858,9 @@ it's labelled:
 kubectl label namespace shop network.community-cloud.technology/isolation=on
 ```
 
+Meteorologist has the same as a switch on the namespace's page, and
+says who has been connecting to it before closing it.
+
 Both labels are on the Namespace itself, which nobody with a role
 inside a namespace can change.
 
@@ -894,7 +897,8 @@ For other software in a namespace of its own:
 When a namespace stops being one to close — the label comes off or
 changes, or the setting does — Cirrus removes the `cirrus-namespace`
 policy it wrote. A namespace is looked at when it's made or changed
-and every three minutes, so a new one is closed within moments. On a
+and every three minutes, or every fifteen seconds while closing it
+hasn't worked, so a new one is closed within moments. On a
 cluster without Cilium there's no policy to write, and every namespace
 is reported open.
 

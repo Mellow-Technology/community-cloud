@@ -39,7 +39,18 @@ know about:
   `network.community-cloud.technology/isolation: "on"`, which has
   Cirrus close it to other namespaces on the network (see
   [Closed to other namespaces](../../operators/cirrus/README.md#closed-to-other-namespaces)).
-  There's no screen for network policy yet (CC-116).
+  The list says which namespaces are closed, and each one's page says
+  why not when it isn't, and who is still let in. That's Cirrus's
+  report read beside the label (`src/lib/namespace/isolation.ts`), so
+  one that's labelled and couldn't be closed shows as a failure. Cluster
+  admins can close a namespace or leave it open from its page. Before
+  closing one, Meteorologist asks Hubble Relay
+  (`METEOROLOGIST_HUBBLE_RELAY`) who has been connecting to it and says
+  which would be refused (`src/lib/namespace/callers.ts`); Hubble keeps
+  only the last minute or two, so a caller that connects now and then can be
+  missed. Trusted namespaces are shown and not set here: that label
+  opens every closed namespace at once, and stays a `kubectl` job.
+  Rules for single applications have no screen yet (CC-116).
 
   A namespace can be created from here, and each one has a page in
   seven tabs: General (capabilities, Postgres, usage against its quota

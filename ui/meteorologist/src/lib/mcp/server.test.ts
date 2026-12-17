@@ -239,7 +239,11 @@ test("creating with wait says it's still going when the time runs out", async ()
 describe("what the namespace can have", () => {
   test("is Cirrus's report", async () => {
     const result = await call("get_capabilities", {});
-    expect(result.structuredContent).toMatchObject({ reported: true, services: { bucket: { available: false } } });
+    expect(result.structuredContent).toMatchObject({
+      reported: true,
+      services: { bucket: { available: false } },
+      isolation: { state: "closed" },
+    });
   });
 
   test("is said to be unknown where Cirrus hasn't reported", async () => {

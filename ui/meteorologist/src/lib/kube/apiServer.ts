@@ -562,6 +562,19 @@ function clientFor(config: KubeConfig): KubeClient {
         })),
       ),
 
+    listConfigMapsNamed: (name, namespace) =>
+      attempt(async () => {
+        const fieldSelector = `metadata.name=${name}`;
+        const list =
+          namespace === undefined
+            ? await core.listConfigMapForAllNamespaces({ fieldSelector })
+            : await core.listNamespacedConfigMap({ namespace, fieldSelector });
+        return list.items.map((configMap): ConfigMap => ({
+          metadata: { name, namespace: configMap.metadata?.namespace, labels: configMap.metadata?.labels },
+          data: configMap.data,
+        }));
+      }),
+
     getConfigMap: (namespace, name) =>
       optional(async () => {
         const configMap = await core.readNamespacedConfigMap({ namespace, name });
