@@ -45,6 +45,7 @@ import { RECORD_KEY, RECORD_LABEL, RECORD_NAMESPACE, type PackageRecord } from "
 import { parseQuantity } from "../quantity";
 import type { Domain } from "../domains/types";
 import type { ServiceOffering } from "../offerings/types";
+import { ORGANIZATION_LABEL, type Organization, type OrganizationPlan } from "../organizations/types";
 import type { Bucket, S3CredentialsSummary, S3Identity } from "../storage/types";
 import { API_VERSION, GROUP, KIND, PLURAL, type WebApplication } from "../webapp/types";
 import { KubeError, type KubeClient } from "./client";
@@ -75,6 +76,8 @@ interface FixtureStore {
   certificates: Map<string, Certificate>;
   configMaps: Map<string, ConfigMap>;
   buckets: Map<string, Bucket>;
+  organizations: Map<string, Organization>;
+  organizationPlans: Map<string, OrganizationPlan>;
   s3Identities: S3Identity[];
   s3Credentials: S3CredentialsSummary[];
   offerings: ServiceOffering[];
@@ -501,6 +504,142 @@ function fixtureOffering(
 }
 
 /**
+ * An OrganizationPlan.
+ *
+ * @param name
+ * @param title
+ * @param limits
+ * @returns
+ */
+function fixturePlan(name: string, title: string, limits: OrganizationPlan["spec"]["limits"]): OrganizationPlan {
+  return {
+    apiVersion: API_VERSION,
+    kind: "OrganizationPlan",
+    metadata: { name, generation: 1, resourceVersion: "1", creationTimestamp: CREATED },
+    spec: { title, limits },
+  };
+}
+
+// One that's well, with someone still to join, and one Cirrus has
+// trouble with
+const FIXTURE_ORGANIZATIONS: Organization[] = [
+  {
+    apiVersion: API_VERSION,
+    kind: "Organization",
+    metadata: { name: "acme", generation: 2, resourceVersion: "1", creationTimestamp: CREATED },
+    spec: {
+      title: "Acme Ltd",
+      plan: "small",
+      limits: { storage: "100Gi" },
+      namespaces: ["team-shop"],
+      members: [
+        { email: "ana@acme.example", role: "owner" },
+        { email: "ben@acme.example", role: "member" },
+        { email: "cat@acme.example", role: "viewer" },
+      ],
+    },
+    status: {
+      observedGeneration: 2,
+      limits: {
+        "requests.cpu": "4",
+        "limits.memory": "8Gi",
+        "requests.storage": "100Gi",
+        "requests.nvidia.com/gpu": "0",
+        "requests.amd.com/gpu": "0",
+      },
+      used: { "requests.cpu": "1250m", "limits.memory": "6656Mi", "requests.storage": "45Gi" },
+      namespaces: [{ name: "team-shop", state: "Ready" }],
+      groups: ["owner", "admin", "member", "viewer"].map((role) => ({ role, group: `k8s-org-acme-${role}` })),
+      members: [
+        { email: "ana@acme.example", role: "owner", state: "Joined" },
+        { email: "ben@acme.example", role: "member", state: "Invited", invitedUntil: "2026-12-23T09:00:00Z" },
+        { email: "cat@acme.example", role: "viewer", state: "Lapsed", invitedUntil: "2026-12-01T09:00:00Z" },
+      ],
+      conditions: [
+        { type: "NamespacesReady", status: "True", reason: "Done", lastTransitionTime: CREATED },
+        { type: "LimitsApplied", status: "True", reason: "Done", lastTransitionTime: CREATED },
+        { type: "WithinLimits", status: "True", reason: "Within", lastTransitionTime: CREATED },
+        { type: "Ready", status: "True", reason: "Ready", lastTransitionTime: CREATED },
+      ],
+    },
+  },
+  {
+    apiVersion: API_VERSION,
+    kind: "Organization",
+    metadata: { name: "globex", generation: 1, resourceVersion: "1", creationTimestamp: CREATED },
+    spec: { limits: { cpu: "2", memory: "4Gi" }, namespaces: ["sandbox"] },
+    status: {
+      observedGeneration: 1,
+      limits: { "requests.cpu": "2", "limits.memory": "4Gi" },
+      used: { "requests.cpu": "0", "limits.memory": "0" },
+      namespaces: [
+        {
+          name: "sandbox",
+          state: "Refused",
+          message:
+            "it was there already; label it community-cloud.technology/organization=globex to give it, and what's in it, to this organization",
+        },
+      ],
+      conditions: [
+        {
+          type: "Ready",
+          status: "False",
+          reason: "NamespacesUnavailable",
+          message:
+            "sandbox: it was there already; label it community-cloud.technology/organization=globex to give it, and what's in it, to this organization",
+          lastTransitionTime: CREATED,
+        },
+      ],
+    },
+  },
+];
+
+/**
+ * An organization as Cirrus would leave it a moment after it's saved,
+ * with every namespace given and everyone new invited. Nothing is
+ * checked, so a real Cirrus may find fault with one this doesn't.
+ *
+ * @param organization
+ * @returns
+ */
+function settledOrganization(organization: Organization): Organization {
+  const { metadata, spec, status } = organization;
+  const limits = { ...store().organizationPlans.get(spec.plan ?? "")?.spec.limits, ...spec.limits };
+  const inForce = Object.fromEntries(
+    [
+      ["requests.cpu", limits.cpu],
+      ["limits.memory", limits.memory],
+      ["requests.storage", limits.storage],
+      ["requests.nvidia.com/gpu", String(limits.nvidiaGpu ?? 0)],
+      ["requests.amd.com/gpu", String(limits.amdGpu ?? 0)],
+    ].filter((entry): entry is [string, string] => entry[1] !== undefined),
+  );
+  return {
+    ...organization,
+    status: {
+      ...status,
+      observedGeneration: metadata.generation,
+      limits: inForce,
+      used: Object.fromEntries(Object.keys(inForce).map((key) => [key, status?.used?.[key] ?? "0"])),
+      namespaces: (spec.namespaces ?? []).map((name) => ({ name, state: "Ready" })),
+      groups: ["owner", "admin", "member", "viewer"].map((role) => ({
+        role,
+        group: `k8s-org-${metadata.name}-${role}`,
+      })),
+      members: (spec.members ?? []).map(({ email, role }) => ({
+        ...(status?.members?.find((each) => each.email === email.toLowerCase()) ?? {
+          state: "Invited" as const,
+          invitedUntil: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+        }),
+        email: email.toLowerCase(),
+        role,
+      })),
+      conditions: [{ type: "Ready", status: "True", reason: "Ready", lastTransitionTime: now() }],
+    },
+  };
+}
+
+/**
  * The cluster as it starts.
  *
  * @returns
@@ -512,6 +651,7 @@ function seed(): FixtureStore {
       "app.kubernetes.io/managed-by": "community-cloud",
     }),
     namespace("team-shop", {
+      [ORGANIZATION_LABEL]: "acme",
       ...capabilityLabels("gateway", "forgejo"),
       "placement.community-cloud.technology/region": "sea",
       "placement.community-cloud.technology/affinity": "required",
@@ -1028,6 +1168,13 @@ function seed(): FixtureStore {
         },
       ].map((each): [string, ConfigMap] => [key(each.metadata.namespace ?? "", each.metadata.name), each]),
     ]),
+    organizationPlans: new Map(
+      [
+        fixturePlan("small", "Small", { cpu: "4", memory: "8Gi", storage: "50Gi" }),
+        fixturePlan("large", "Large", { cpu: "32", memory: "128Gi", storage: "1Ti", nvidiaGpu: 1 }),
+      ].map((each) => [each.metadata.name, each]),
+    ),
+    organizations: new Map(FIXTURE_ORGANIZATIONS.map((each) => [each.metadata.name, copy(each)])),
     buckets: new Map(
       [
         fixtureBucket("cc-office", "authentik", {
@@ -1397,7 +1544,7 @@ function store(): FixtureStore {
   const holder = globalThis as typeof globalThis & { __meteorologistFixtures?: FixtureStore };
   // A store from before this module last changed shape is started
   // again rather than read half-formed
-  if (holder.__meteorologistFixtures?.agents === undefined || holder.__meteorologistFixtures.domains === undefined) {
+  if (holder.__meteorologistFixtures?.organizations === undefined) {
     holder.__meteorologistFixtures = seed();
   }
   return holder.__meteorologistFixtures;
@@ -1525,6 +1672,16 @@ export function limitedToNamespaces(client: KubeClient, allowed: string[]): Kube
       within("secrets", namespace);
       return client.listSecrets(namespace);
     },
+    listOrganizations: async () => refuse("organizations"),
+    getOrganization: async () => refuse("organizations"),
+    createOrganization: async () => refuse("organizations"),
+    replaceOrganization: async () => refuse("organizations"),
+    deleteOrganization: async () => refuse("organizations"),
+    listOrganizationPlans: async () => refuse("organizationplans"),
+    getOrganizationPlan: async () => refuse("organizationplans"),
+    createOrganizationPlan: async () => refuse("organizationplans"),
+    replaceOrganizationPlan: async () => refuse("organizationplans"),
+    deleteOrganizationPlan: async () => refuse("organizationplans"),
     listBuckets: scoped("buckets", client.listBuckets),
     listDomains: async (namespace) => {
       within("domains", namespace);
@@ -1758,6 +1915,124 @@ export function fixtureClient(): KubeClient {
       });
       store().offerings[at] = replaced;
       return copy(replaced);
+    },
+
+    listOrganizations: async () => copy([...store().organizations.values()]),
+
+    getOrganization: async (name) => {
+      const found = store().organizations.get(name);
+      if (found === undefined) {
+        throw new KubeError(404, `organizations.community-cloud.technology "${name}" not found`, "NotFound");
+      }
+      return copy(found);
+    },
+
+    createOrganization: async (organization) => {
+      const { name } = organization.metadata;
+      if (store().organizations.has(name)) {
+        throw new KubeError(409, `organizations.community-cloud.technology "${name}" already exists`, "AlreadyExists");
+      }
+      const created = settledOrganization({
+        ...copy(organization),
+        metadata: {
+          ...organization.metadata,
+          creationTimestamp: now(),
+          generation: 1,
+          resourceVersion: String((store().version += 1)),
+        },
+      });
+      store().organizations.set(name, created);
+      return copy(created);
+    },
+
+    replaceOrganization: async (organization) => {
+      const existing = store().organizations.get(organization.metadata.name);
+      if (existing === undefined) {
+        throw new KubeError(
+          404,
+          `organizations.community-cloud.technology "${organization.metadata.name}" not found`,
+          "NotFound",
+        );
+      }
+      if (organization.metadata.resourceVersion !== existing.metadata.resourceVersion) {
+        throw new KubeError(409, "the object has been modified", "Conflict");
+      }
+      const replaced = settledOrganization({
+        ...existing,
+        spec: copy(organization.spec),
+        metadata: {
+          ...existing.metadata,
+          generation: (existing.metadata.generation ?? 1) + 1,
+          resourceVersion: String((store().version += 1)),
+        },
+      });
+      store().organizations.set(organization.metadata.name, replaced);
+      return copy(replaced);
+    },
+
+    deleteOrganization: async (name) => {
+      store().organizations.delete(name);
+    },
+
+    listOrganizationPlans: async () => copy([...store().organizationPlans.values()]),
+
+    getOrganizationPlan: async (name) => {
+      const found = store().organizationPlans.get(name);
+      if (found === undefined) {
+        throw new KubeError(404, `organizationplans.community-cloud.technology "${name}" not found`, "NotFound");
+      }
+      return copy(found);
+    },
+
+    createOrganizationPlan: async (plan) => {
+      const { name } = plan.metadata;
+      if (store().organizationPlans.has(name)) {
+        throw new KubeError(
+          409,
+          `organizationplans.community-cloud.technology "${name}" already exists`,
+          "AlreadyExists",
+        );
+      }
+      const created = {
+        ...copy(plan),
+        metadata: {
+          ...plan.metadata,
+          creationTimestamp: now(),
+          generation: 1,
+          resourceVersion: String((store().version += 1)),
+        },
+      };
+      store().organizationPlans.set(name, created);
+      return copy(created);
+    },
+
+    replaceOrganizationPlan: async (plan) => {
+      const existing = store().organizationPlans.get(plan.metadata.name);
+      if (existing === undefined) {
+        throw new KubeError(
+          404,
+          `organizationplans.community-cloud.technology "${plan.metadata.name}" not found`,
+          "NotFound",
+        );
+      }
+      if (plan.metadata.resourceVersion !== existing.metadata.resourceVersion) {
+        throw new KubeError(409, "the object has been modified", "Conflict");
+      }
+      const replaced = {
+        ...existing,
+        spec: copy(plan.spec),
+        metadata: {
+          ...existing.metadata,
+          generation: (existing.metadata.generation ?? 1) + 1,
+          resourceVersion: String((store().version += 1)),
+        },
+      };
+      store().organizationPlans.set(plan.metadata.name, replaced);
+      return copy(replaced);
+    },
+
+    deleteOrganizationPlan: async (name) => {
+      store().organizationPlans.delete(name);
     },
 
     listBuckets: async (namespace) =>

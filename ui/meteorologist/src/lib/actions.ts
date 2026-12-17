@@ -108,6 +108,15 @@ import {
   type NamespaceForm,
 } from "./namespace/settings";
 import { findAdminSecret, readPackageRecords } from "./office";
+import {
+  fromOrganizationForm,
+  fromPlanForm,
+  validateOrganizationForm,
+  validatePlanForm,
+  type OrganizationForm,
+  type PlanForm,
+} from "./organizations/form";
+import { titleOf } from "./organizations/present";
 import { fromBucketForm, validateBucketForm, type BucketForm } from "./storage/form";
 import { newKeyNames, secretNameProblem } from "./storage/keys";
 import { SEAWEED_REF, type ReclaimPolicy, type S3Identity } from "./storage/types";
@@ -1728,4 +1737,147 @@ export async function revealEnvironmentValue(
     if (value === undefined) throw new Error(`${key} isn't in ${secret}.`);
     return value;
   });
+}
+
+// How often a save is tried when Cirrus writes a status in the middle
+// of it. Once is unlikely, so running out means something else is wrong
+const SAVE_TRIES = 3;
+
+/**
+ * Changes a resource whose status Cirrus keeps writing, refusing only
+ * if what people set has changed since the form was opened.
+ *
+ * Elsewhere that's told by the resourceVersion. An organization's moves
+ * each time one of its pods starts, as Cirrus counts it, so going by
+ * that would refuse nearly every save for nothing. Its generation only
+ * moves with its spec.
+ *
+ * @param generation the one the form was opened with
+ * @param read
+ * @param replace given the resource as it is now
+ * @returns
+ */
+async function replaceUnlessEdited<T extends { metadata: { generation?: number } }>(
+  generation: number,
+  read: () => Promise<T>,
+  replace: (current: T) => Promise<T>,
+): Promise<T> {
+  for (let tried = 1; ; tried += 1) {
+    const current = await read();
+    if (current.metadata.generation !== generation) {
+      throw new KubeError(409, "the object has been modified", "Conflict");
+    }
+    try {
+      return await replace(current);
+    } catch (error) {
+      if (!(error instanceof KubeError && error.status === 409) || tried === SAVE_TRIES) throw error;
+    }
+  }
+}
+
+/**
+ * Makes an Organization from the form, or saves one being edited.
+ *
+ * @param form
+ * @param generation the one the form was opened with, when editing
+ * @returns
+ */
+export async function saveOrganization(
+  form: OrganizationForm,
+  generation?: number,
+): Promise<ActionResult<{ name: string }>> {
+  const result = await run(async () => {
+    const problem = Object.values(validateOrganizationForm(form))[0];
+    if (problem !== undefined) {
+      throw new Error(problem);
+    }
+    const kube = await getKube();
+    const saved =
+      generation === undefined
+        ? await kube.createOrganization(fromOrganizationForm(form))
+        : await replaceUnlessEdited(
+            generation,
+            () => kube.getOrganization(form.name),
+            (current) => kube.replaceOrganization(fromOrganizationForm(form, current)),
+          );
+    return { name: saved.metadata.name };
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * Deletes an Organization, once its name has been typed to confirm.
+ * Its namespaces are left as they are.
+ *
+ * @param name
+ * @param typed what was typed to confirm
+ * @returns
+ */
+export async function deleteOrganization(name: string, typed: string): Promise<ActionResult> {
+  if (!confirmsDeletion(typed, name)) {
+    return { ok: false, error: `Type ${name} to delete it.` };
+  }
+  const result = await run(async () => {
+    await (await getKube()).deleteOrganization(name);
+    return undefined;
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * Makes an OrganizationPlan from the form, or saves one being edited,
+ * which changes every organization on it.
+ *
+ * @param form
+ * @param generation the one the form was opened with, when editing
+ * @returns
+ */
+export async function saveOrganizationPlan(form: PlanForm, generation?: number): Promise<ActionResult> {
+  const result = await run(async () => {
+    const problem = Object.values(validatePlanForm(form))[0];
+    if (problem !== undefined) {
+      throw new Error(problem);
+    }
+    const kube = await getKube();
+    if (generation === undefined) {
+      await kube.createOrganizationPlan(fromPlanForm(form));
+    } else {
+      await replaceUnlessEdited(
+        generation,
+        () => kube.getOrganizationPlan(form.name),
+        (current) => kube.replaceOrganizationPlan(fromPlanForm(form, current)),
+      );
+    }
+    return undefined;
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * Deletes an OrganizationPlan, once its name has been typed to confirm,
+ * and only when no organization is on it: Cirrus makes nothing new for
+ * one whose plan isn't there.
+ *
+ * @param name
+ * @param typed what was typed to confirm
+ * @returns
+ */
+export async function deleteOrganizationPlan(name: string, typed: string): Promise<ActionResult> {
+  if (!confirmsDeletion(typed, name)) {
+    return { ok: false, error: `Type ${name} to delete it.` };
+  }
+  const result = await run(async () => {
+    const kube = await getKube();
+    const on = (await kube.listOrganizations()).filter((each) => each.spec.plan === name);
+    if (on.length > 0) {
+      throw new Error(`Move ${on.map(titleOf).join(", ")} to another plan first.`);
+    }
+    await kube.deleteOrganizationPlan(name);
+    return undefined;
+  });
+  revalidatePath("/", "layout");
+  return result;
 }

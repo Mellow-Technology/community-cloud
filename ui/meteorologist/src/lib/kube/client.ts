@@ -30,6 +30,7 @@ import type { MapNode } from "../map/sites";
 import type { DnsProvider } from "../dns/types";
 import type { Domain } from "../domains/types";
 import type { ServiceOffering } from "../offerings/types";
+import type { Organization, OrganizationPlan } from "../organizations/types";
 import type { Bucket, NewS3Credentials, S3CredentialsSummary, S3Identity } from "../storage/types";
 import type { WebApplication } from "../webapp/types";
 
@@ -425,6 +426,88 @@ export interface KubeClient {
    * @returns
    */
   deleteDomain(namespace: string, name: string): Promise<void>;
+
+  /**
+   * Cirrus's Organizations. Empty when this Cirrus has none to offer.
+   * These and their plans are cluster-scoped, and only cluster admins
+   * may read or change either.
+   *
+   * @returns
+   */
+  listOrganizations(): Promise<Organization[]>;
+
+  /**
+   * One Organization.
+   *
+   * @param name
+   * @returns
+   */
+  getOrganization(name: string): Promise<Organization>;
+
+  /**
+   * Makes an Organization.
+   *
+   * @param organization
+   * @returns
+   */
+  createOrganization(organization: Organization): Promise<Organization>;
+
+  /**
+   * Replaces an Organization's spec, at the resourceVersion it
+   * carries; a 409 when it's since changed. Cirrus writing its status
+   * counts as a change.
+   *
+   * @param organization
+   * @returns
+   */
+  replaceOrganization(organization: Organization): Promise<Organization>;
+
+  /**
+   * Deletes an Organization, if it's there. It stays until Cirrus has
+   * taken its groups out of Authentik.
+   *
+   * @param name
+   */
+  deleteOrganization(name: string): Promise<void>;
+
+  /**
+   * The sizes organizations can be given.
+   *
+   * @returns
+   */
+  listOrganizationPlans(): Promise<OrganizationPlan[]>;
+
+  /**
+   * One OrganizationPlan.
+   *
+   * @param name
+   * @returns
+   */
+  getOrganizationPlan(name: string): Promise<OrganizationPlan>;
+
+  /**
+   * Makes an OrganizationPlan.
+   *
+   * @param plan
+   * @returns
+   */
+  createOrganizationPlan(plan: OrganizationPlan): Promise<OrganizationPlan>;
+
+  /**
+   * Replaces an OrganizationPlan's spec, at the resourceVersion it
+   * carries; a 409 when it's since changed.
+   *
+   * @param plan
+   * @returns
+   */
+  replaceOrganizationPlan(plan: OrganizationPlan): Promise<OrganizationPlan>;
+
+  /**
+   * Deletes an OrganizationPlan, if it's there.
+   *
+   * @param name
+   */
+  deleteOrganizationPlan(name: string): Promise<void>;
 
   /**
    * SeaweedFS's Buckets, in one namespace or in all of them. Empty when
