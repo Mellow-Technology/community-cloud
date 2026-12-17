@@ -33,6 +33,7 @@ import { doctor } from "../runners/doctor.ts";
 import { preflight } from "../runners/preflight.ts";
 import { uninstall } from "../runners/uninstall.ts";
 import { clean } from "../runners/clean.ts";
+import { upgradeOs } from "../runners/upgradeOs.ts";
 import { COMMAND_NAME } from "./name.ts";
 
 /**
@@ -53,6 +54,7 @@ import { COMMAND_NAME } from "./name.ts";
  * - add-node -> add a node to a cluster that already exists
  * - uninstall -> take a node out of the cluster, keeping its data
  * - clean -> remove the data an uninstall kept
+ * - upgrade-os -> upgrade and restart nodes, one at a time
  */
 enum CliOperation {
   Configure = "configure",
@@ -60,6 +62,7 @@ enum CliOperation {
   Uninstall = "uninstall",
   Clean = "clean",
   AddNode = "add-node",
+  UpgradeOs = "upgrade-os",
   RunBundle = "run-bundle",
   ListBundles = "list-bundles",
   ListEmbedded = "list-embedded",
@@ -163,6 +166,21 @@ program
   .option("--timeout <seconds>", "How long to give a node to answer when connecting")
   .option("--verbose", "Print each command's output as well as the report")
   .action(clean);
+
+// Upgrade the operating system
+// One node at a time, each checked before the next is touched
+program
+  .command(CliOperation.UpgradeOs)
+  .description("Upgrade the operating system of one node or every node in turn, restarting and checking each before the next")
+  .argument("<node>", 'The node to upgrade, as it is named in the configuration, or "all" for every node, servers last')
+  .argument("<ccFilePath>", "Path to the Community Cloud configuration file")
+  .option("--dry-run", "Work out every step and print it, changing nothing")
+  .option("--skip-drain", "Stop the workloads with the node rather than moving them off first")
+  .option("--drain-timeout <seconds>", "How long to give the eviction API before giving up")
+  .option("--restart-timeout <seconds>", "How long to give a node to come back after restarting, 900 unless given")
+  .option("--timeout <seconds>", "How long to give a node to answer when connecting")
+  .option("--verbose", "Print each command's output as well as the report")
+  .action(upgradeOs);
 
 // Run one bundle
 program

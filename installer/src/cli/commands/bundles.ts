@@ -36,6 +36,13 @@ import { K3sUninstallCommands, NodeRemovedCommands } from "./Uninstall.ts";
 import { CleanCommands, StorageRemoveCommands } from "./Clean.ts";
 import { DnsCommands } from "./Dns.ts";
 import { PlacementCommands } from "./Placement.ts";
+import {
+  OsUpdatesCommands,
+  OsUpgradeCheckCommands,
+  OsUpgradeCommands,
+  OsUpgradeFinishCommands,
+  OsUpgradePrepareCommands,
+} from "./OsUpgrade.ts";
 
 /**
  * A bundle that can be run.
@@ -322,6 +329,38 @@ const builtInBundles: BundleDefinition[] = [
     name: "nebula-network",
     description: "Set up the Nebula network and the roles on it",
     commands: NebulaNetworkCommands,
+  },
+  {
+    name: "os-updates",
+    description: "Have security updates install themselves, and say what's waiting for upgrade-os",
+    commands: OsUpdatesCommands,
+  },
+  // The pieces of "upgrade-os", which runs them in order for one node
+  // at a time. Optional, because their checks are about a node that's
+  // just been upgraded.
+  {
+    name: "os-upgrade-check",
+    description: "Whether a node has anything to upgrade, and can be spared while it does",
+    commands: OsUpgradeCheckCommands,
+    optional: true,
+  },
+  {
+    name: "os-upgrade-prepare",
+    description: "Download a node's updates, then cordon it and put its databases into maintenance",
+    commands: OsUpgradePrepareCommands,
+    optional: true,
+  },
+  {
+    name: "os-upgrade",
+    description: "Install a drained node's updates and restart it",
+    commands: OsUpgradeCommands,
+    optional: true,
+  },
+  {
+    name: "os-upgrade-finish",
+    description: "Put an upgraded node back into service, and check everything on it works",
+    commands: OsUpgradeFinishCommands,
+    optional: true,
   },
   {
     name: "package-records",

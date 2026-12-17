@@ -204,7 +204,7 @@ export const DrainCommands: CommandSpec[] = [
         `echo "Couldn't drain ${readable} within ${seconds}s." >&2`,
         `echo "Pods belonging to no controller are not evicted, because nothing would put them back — delete them yourself if they are disposable." >&2`,
         `echo "A pod that stays put is usually held by a PodDisruptionBudget that can't be satisfied while this node is going away. Check with: kubectl get pdb --all-namespaces" >&2`,
-        `echo "To take the node apart anyway, run the uninstall again with --skip-drain, which stops the workloads rather than moving them." >&2`,
+        `echo "To go ahead anyway, run this again with --skip-drain, which stops the workloads rather than moving them." >&2`,
         "exit 1",
       ];
     },

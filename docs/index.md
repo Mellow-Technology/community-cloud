@@ -29,6 +29,7 @@ How much memory each node needs: [What you need](../installer/README.md#what-you
 | `add-node <node> <config>` | Add an agent to a cluster that already exists. |
 | `uninstall <node> <config>` | Take one node out of the cluster and K3s off it, keeping its data. |
 | `clean <node\|all> <config>` | Remove the configuration and data an uninstall kept. |
+| `upgrade-os <node\|all> <config>` | Upgrade and restart nodes one at a time, checking each before the next. |
 | `run-bundle <bundle> <node\|all> <config>` | Run one bundle against one node or every node. |
 | `run-pipeline <pipeline> <node\|all> <config>` | Run several bundles in order, passing findings along. |
 | `run-template <manifest> <config>` | Render a manifest and apply or delete it with kubectl. |
@@ -96,6 +97,8 @@ cluster in service.
 |---|---|
 | `preflight` | Whether a node could be installed on at all |
 | `base` | The packages every node needs |
+| `os-updates` | Ubuntu's security updates, installing themselves, all but the kernel and drivers |
+| `os-upgrade-check`, `os-upgrade-prepare`, `os-upgrade`, `os-upgrade-finish` | The pieces of `upgrade-os`, which runs them in order. Not for running by hand |
 | `network` | Kernel networking — BBR congestion control, fair queueing |
 | `k3s` | K3s, as a server or an agent depending on the node |
 | `cilium` | The Gateway API resources, then Cilium as the CNI |
