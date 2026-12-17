@@ -45,6 +45,8 @@ import { RECORD_KEY, RECORD_LABEL, RECORD_NAMESPACE, type PackageRecord } from "
 import { parseQuantity } from "../quantity";
 import type { Domain } from "../domains/types";
 import type { ServiceOffering } from "../offerings/types";
+import { TRUSTED_LABEL } from "../namespace/isolation";
+import { ISOLATED, ISOLATION_LABEL } from "../namespace/settings";
 import { ORGANIZATION_LABEL, type Organization, type OrganizationPlan } from "../organizations/types";
 import type { Bucket, S3CredentialsSummary, S3Identity } from "../storage/types";
 import { API_VERSION, GROUP, KIND, PLURAL, type WebApplication } from "../webapp/types";
@@ -648,15 +650,22 @@ function seed(): FixtureStore {
   const namespaces = [
     namespace("cc-office", {
       ...capabilityLabels("gateway", "buckets"),
+      ...ISOLATED,
       "app.kubernetes.io/managed-by": "community-cloud",
     }),
     namespace("team-shop", {
+      ...ISOLATED,
       [ORGANIZATION_LABEL]: "acme",
       ...capabilityLabels("gateway", "forgejo"),
       "placement.community-cloud.technology/region": "sea",
       "placement.community-cloud.technology/affinity": "required",
     }),
     namespace("sandbox"),
+    // Each way of not being closed: never decided, left open by an
+    // admin (and let in to the others), and closed to no effect
+    namespace("legacy-tools"),
+    namespace("backups", { [ISOLATION_LABEL]: "off", [TRUSTED_LABEL]: "true" }),
+    namespace("agency", { ...ISOLATED }),
     // The cluster's own, which lists leave out
     namespace("kube-system"),
     namespace("cert-manager"),
@@ -1162,6 +1171,9 @@ function seed(): FixtureStore {
           fixtureForgeReport("team-shop"),
         ),
         capabilitiesFor("cc-office", {}),
+        capabilitiesFor("legacy-tools", {}),
+        capabilitiesFor("backups", {}),
+        capabilitiesFor("agency", {}),
         {
           metadata: { name: SHARED_ENV, namespace: "team-shop", labels: { [ENV_LABEL]: "namespace" } },
           data: { SMTP_HOST: "smtp.example.org", SMTP_PORT: "587" },
@@ -1453,6 +1465,32 @@ const FIXTURE_HELD: Record<string, NonNullable<Capabilities["domains"]>["held"]>
   ],
 };
 
+// What each namespace's isolation label starts as, where it isn't "on"
+const FIXTURE_ISOLATION: Record<string, "off" | "unlabelled"> = { "legacy-tools": "unlabelled", backups: "off" };
+
+/**
+ * Cirrus's report on whether a namespace is closed, for its label.
+ * agency's never takes, to show what that looks like.
+ *
+ * @param namespace
+ * @param label
+ * @returns
+ */
+function fixtureIsolation(namespace: string, label: string): NonNullable<Capabilities["isolation"]> {
+  if (label === "on") {
+    return namespace === "agency"
+      ? { state: "failed", reason: "Its policy couldn't be written: admission webhook denied the request" }
+      : { state: "closed" };
+  }
+  return {
+    state: "open",
+    reason:
+      label === "off"
+        ? `The namespace is labelled ${ISOLATION_LABEL}="off", so any pod in the cluster can reach it.`
+        : `The namespace isn't labelled ${ISOLATION_LABEL}="on", so any pod in the cluster can reach it.`,
+  };
+}
+
 /**
  * A cirrus-capabilities ConfigMap, as Cirrus writes it, with
  * everything available but the services given, which aren't for the
@@ -1491,6 +1529,7 @@ function capabilitiesFor(
     ],
     ingress: { available: true, reason: "A person gives an application its hostnames, in Meteorologist." },
     egress: { restricted: false },
+    isolation: fixtureIsolation(namespace, FIXTURE_ISOLATION[namespace] ?? "on"),
     domains: { ownership: "enforce", held: FIXTURE_HELD[namespace] ?? [] },
     offerings: [
       { name: "tracker", namespace: "cc-office", title: "Tracker API", protocol: "http", ready: true },
@@ -1639,6 +1678,10 @@ export function limitedToNamespaces(client: KubeClient, allowed: string[]): Kube
     listConfigMaps: async (namespace, labelSelector) => {
       within("configmaps", namespace);
       return client.listConfigMaps(namespace, labelSelector);
+    },
+    listConfigMapsNamed: async (name, namespace) => {
+      within("configmaps", namespace);
+      return client.listConfigMapsNamed(name, namespace);
     },
     getConfigMap: async (namespace, name) => {
       within("configmaps", namespace);
@@ -1807,6 +1850,13 @@ export function fixtureClient(): KubeClient {
     patchNamespaceLabels: async (name, patch) => {
       const ns = requireNamespace(name);
       ns.metadata.labels = merged(ns.metadata.labels, patch);
+      // Nor is it here to close a namespace, or to say it has
+      const reported = store().configMaps.get(key(name, CAPABILITIES_CONFIG_MAP));
+      if (ISOLATION_LABEL in patch && reported?.data?.[CAPABILITIES_KEY] !== undefined) {
+        const parsed = JSON.parse(reported.data[CAPABILITIES_KEY]) as Capabilities;
+        const isolation = fixtureIsolation(name, patch[ISOLATION_LABEL] ?? "unlabelled");
+        reported.data = { [CAPABILITIES_KEY]: JSON.stringify({ ...parsed, isolation }, null, 2) };
+      }
       // Cirrus isn't here, so its part of the Forgejo capability is
       // done straight away: the connection, and the report saying so
       if (hasCapability(ns.metadata.labels, getCapability("forgejo"))) {
@@ -2520,6 +2570,13 @@ export function fixtureClient(): KubeClient {
     listPostgresClusters: async (namespace) => copy(inNamespace(store().postgres, namespace)),
 
     listCertificates: async (namespace) => copy(inNamespace(store().certificates, namespace)),
+
+    listConfigMapsNamed: async (name, namespace) =>
+      copy(
+        [...store().configMaps.values()].filter(
+          ({ metadata }) => metadata.name === name && (namespace === undefined || metadata.namespace === namespace),
+        ),
+      ),
 
     getConfigMap: async (namespace, name) => copy(store().configMaps.get(key(namespace, name))),
 

@@ -21,6 +21,7 @@
  */
 import type { DomainsReport } from "../domains/types";
 import { isForbidden, settle, type KubeClient } from "../kube/client";
+import type { ConfigMap } from "../kube/types";
 import { apiNames } from "../offerings/apis";
 import type { ApplicationChanges } from "./changes";
 
@@ -80,7 +81,8 @@ export interface Capabilities {
   egress: { restricted: boolean; policies?: string[]; clusterPolicies?: string[] };
   // Whether the namespace is closed to the others on the network, and
   // why not when it isn't: not labelled for it, or one of the
-  // cluster's own. "failed" is one meant to be closed that isn't. Missing from a Cirrus before namespaces were closed
+  // cluster's own. "failed" is one meant to be closed that
+  // isn't. Missing from a Cirrus before namespaces were closed
   // (operators/cirrus/src/isolation.rs)
   isolation?: { state: "closed" | "open" | "failed"; reason?: string };
   // The domains the namespace holds, and whether its applications'
@@ -132,6 +134,24 @@ export interface Gpus {
 export const SERVICES = ["postgres", "rabbitmq", "bucket"] as const;
 
 /**
+ * The report in a ConfigMap, or nothing when it doesn't hold one.
+ *
+ * @param configMap
+ * @returns
+ */
+export function parseCapabilities(configMap: ConfigMap | undefined): Capabilities | undefined {
+  const text = configMap?.data?.[CAPABILITIES_KEY];
+  if (text === undefined) return undefined;
+  try {
+    const parsed = JSON.parse(text) as Capabilities;
+    return typeof parsed !== "object" || parsed === null || parsed.services === undefined ? undefined : parsed;
+  } catch {
+    // A report that isn't JSON is no report
+    return undefined;
+  }
+}
+
+/**
  * The namespace's report, or nothing when there isn't one to read.
  *
  * The report's own offerings are replaced with the namespace's as they
@@ -150,20 +170,15 @@ export async function readCapabilities(
   kube: Pick<KubeClient, "getConfigMap" | "listServiceOfferings">,
   namespace: string,
 ): Promise<Capabilities | undefined> {
-  let report: Capabilities;
+  let report: Capabilities | undefined;
   try {
-    const configMap = await kube.getConfigMap(namespace, CAPABILITIES_CONFIG_MAP);
-    const text = configMap?.data?.[CAPABILITIES_KEY];
-    if (text === undefined) return undefined;
-    const parsed = JSON.parse(text) as Capabilities;
-    if (typeof parsed !== "object" || parsed === null || parsed.services === undefined) return undefined;
-    report = parsed;
+    report = parseCapabilities(await kube.getConfigMap(namespace, CAPABILITIES_CONFIG_MAP));
   } catch (error) {
-    // An older Cirrus's roles don't grant reading it, and a report
-    // that isn't JSON is no report
-    if (isForbidden(error) || error instanceof SyntaxError) return undefined;
+    // An older Cirrus's roles don't grant reading it
+    if (isForbidden(error)) return undefined;
     throw error;
   }
+  if (report === undefined) return undefined;
 
   const own = await settle(() => kube.listServiceOfferings(namespace));
   if (!own.ok) return report;

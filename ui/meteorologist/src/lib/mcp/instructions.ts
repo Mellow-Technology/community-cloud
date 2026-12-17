@@ -60,6 +60,7 @@ How connections work:
 - Two applications in this namespace, such as an application and the API built beside it from the same repository, can also reach each other by Service name (http://<application>:<port>) without an offering. Offer one when others should find it by name, or to describe it.
 - An application here can also offer itself, and a Service here that isn't an application can be offered: see below.
 - A connection waits, in Provisioned, until its offering is there and has found its Service.
+- Namespaces are usually closed to each other: an application elsewhere that connects to a Service here without an offering shared with it is refused, and times out rather than getting an error. isolation in get_capabilities says whether this namespace is closed; another namespace's state can't be seen from here. The way through is an offering shared with the namespace that needs it. Only a cluster admin opens a namespace, so don't suggest it as the fix.
 
 How to offer a service:
 - Offer something when applications here should find it by name, with what it is and how to use it written down: an API another application uses, or a service deployed some other way, such as a model server. Two applications that only call each other by Service name don't need one.

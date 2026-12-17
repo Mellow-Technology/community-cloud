@@ -92,9 +92,12 @@ import {
 import { RUNNER_SECRET, hasRunner, runnerProblem, runnerSecretData, verifyUrl } from "./gitlab/runner";
 import { getKube, getViewer } from "./kube";
 import { KubeError, describeError, isForbidden, settle, type KubeClient, type OwnerReference } from "./kube/client";
+import { recentCallers, type Callers } from "./namespace/callers";
+import { USUALLY_TRUSTED, sharedWith, trustedNamespaces } from "./namespace/isolation";
 import {
   CREATED_BY,
   DEFAULT_SERVICE_ACCOUNT,
+  ISOLATION_LABEL,
   PULL_SECRET_TYPE,
   SETTINGS_NAME,
   defaultPullSecrets,
@@ -178,6 +181,53 @@ export async function setNamespaceCapability(
   });
   revalidatePath("/", "layout");
   return result;
+}
+
+/**
+ * Closes a namespace to the others on the network, or leaves it open.
+ * Open is said rather than left unsaid, so it isn't taken for one
+ * nobody has decided about.
+ *
+ * @param namespace
+ * @param closed
+ * @returns
+ */
+export async function setNamespaceIsolation(namespace: string, closed: boolean): Promise<ActionResult> {
+  const result = await run(async () => {
+    await (await getKube()).patchNamespaceLabels(namespace, { [ISOLATION_LABEL]: closed ? "on" : "off" });
+    return undefined;
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * Who has been connecting to a namespace lately from outside it, for
+ * someone about to close it. Hubble answers anyone, so only someone who
+ * may close the namespace is told: it names what runs in others.
+ *
+ * @param namespace
+ * @returns
+ */
+export async function findNamespaceCallers(namespace: string): Promise<ActionResult<Callers>> {
+  return run(async () => {
+    const kube = await getKube();
+    if (!(await kube.canI({ verb: "patch", resource: "namespaces", name: namespace }))) {
+      throw new Error("Only someone who can close this namespace can see what connects to it.");
+    }
+    // A name the API server knows, and so one safe to put in a filter
+    const { metadata } = await kube.getNamespace(namespace);
+    // Without these, a caller that stays let in is listed as one that
+    // won't be: alarming, but nothing is missed
+    const [namespaces, offerings] = await Promise.all([
+      settle(() => kube.listNamespaces()),
+      settle(() => kube.listServiceOfferings(metadata.name)),
+    ]);
+    return recentCallers(metadata.name, {
+      allowed: new Set([...USUALLY_TRUSTED, ...(namespaces.ok ? trustedNamespaces(namespaces.value) : [])]),
+      shared: new Set(offerings.ok ? sharedWith(offerings.value).map((each) => each.namespace) : []),
+    });
+  });
 }
 
 /**

@@ -15,6 +15,7 @@ import Link from "next/link";
 import { Button } from "gui-mellow/Button";
 import { Card } from "gui-mellow/Card";
 import { Grid } from "gui-mellow/Grid";
+import { StatusDot } from "gui-mellow/StatusDot";
 import { Table } from "gui-mellow/Table";
 
 import { CapabilitySwitch } from "@/components/CapabilitySwitch";
@@ -26,8 +27,10 @@ import { hasCapability, offeredCapabilities } from "@/lib/capabilities";
 import { findBuiltinForgejo } from "@/lib/forgejo/builtin";
 
 import { getKube } from "@/lib/kube";
+import { CAPABILITIES_CONFIG_MAP, parseCapabilities } from "@/lib/mcp/capabilities";
 import { settle } from "@/lib/kube/client";
 import { acrossNamespaces, namespacesAllowing } from "@/lib/namespace/access";
+import { isolationOf } from "@/lib/namespace/isolation";
 import { tenantNamespaces } from "@/lib/namespace/system";
 import { getNamespaces } from "@/lib/reach";
 
@@ -45,8 +48,13 @@ export default async function NamespacesPage({ searchParams }: { searchParams: P
   const everything = namespaces.ok ? namespaces.value : [];
   const reached = showSystem ? everything : tenantNamespaces(everything);
   const hidden = everything.length - tenantNamespaces(everything).length;
-  const [apps, changeable, canCreate] = await Promise.all([
+  const [apps, reports, changeable, canCreate] = await Promise.all([
     settle(() => acrossNamespaces(reached, (namespace) => kube.listWebApplications(namespace))),
+    // Cirrus's word on each, for whether it's closed. Unreadable ones
+    // are shown as not reported rather than failing the page.
+    settle(() =>
+      acrossNamespaces(reached, (namespace) => kube.listConfigMapsNamed(CAPABILITIES_CONFIG_MAP, namespace)),
+    ),
     namespacesAllowing(
       kube,
       { verb: "patch", resource: "namespaces" },
@@ -62,6 +70,15 @@ export default async function NamespacesPage({ searchParams }: { searchParams: P
       appCounts.set(namespace, (appCounts.get(namespace) ?? 0) + 1);
     }
   }
+
+  const isolation = new Map(
+    (reports.ok ? reports.value : []).map((report) => [
+      report.metadata.namespace ?? "",
+      parseCapabilities(report)?.isolation,
+    ]),
+  );
+  // The worst first when sorted by it
+  const URGENCY = { danger: 0, warning: 1, neutral: 2, success: 3 };
 
   return (
     <>
@@ -83,6 +100,13 @@ export default async function NamespacesPage({ searchParams }: { searchParams: P
             </p>
           </Card>
         ))}
+        <Card title="Network" level={2}>
+          <p>
+            A closed namespace takes connections only from its own pods, the Gateway, the cluster&apos;s own services
+            and namespaces something is shared with. An open one can be reached by any pod in the cluster, its databases
+            included. New ones are closed; a cluster admin changes it on the namespace&apos;s page.
+          </p>
+        </Card>
       </Grid>
 
       <section className={styles.section}>
@@ -94,6 +118,7 @@ export default async function NamespacesPage({ searchParams }: { searchParams: P
             columns={[
               { label: "Namespace", sortable: true },
               ...capabilities.map((capability) => capability.title),
+              { label: "Network", sortable: true },
               { label: "Applications", numeric: true },
             ]}
             rows={reached
@@ -101,6 +126,7 @@ export default async function NamespacesPage({ searchParams }: { searchParams: P
               .map((ns) => {
                 const name = ns.metadata.name;
                 const count = appCounts.get(name) ?? 0;
+                const network = isolationOf(ns, isolation.get(name));
                 return [
                   {
                     value: name,
@@ -121,6 +147,14 @@ export default async function NamespacesPage({ searchParams }: { searchParams: P
                       />
                     ),
                   })),
+                  {
+                    value: URGENCY[network.tone],
+                    display: (
+                      <StatusDot tone={network.tone} pulse={network.settling} title={network.message}>
+                        {network.label}
+                      </StatusDot>
+                    ),
+                  },
                   {
                     value: count,
                     display:

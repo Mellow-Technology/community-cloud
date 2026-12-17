@@ -322,6 +322,16 @@ export interface KubeClient {
   listConfigMaps(namespace: string, labelSelector: string): Promise<ConfigMap[]>;
 
   /**
+   * The ConfigMaps with a name, in one namespace or in all of them: what
+   * Cirrus reports on each namespace, without a request for each.
+   *
+   * @param name
+   * @param namespace
+   * @returns
+   */
+  listConfigMapsNamed(name: string, namespace?: string): Promise<ConfigMap[]>;
+
+  /**
    * One ConfigMap, or nothing when it isn't there.
    *
    * @param namespace

@@ -1,7 +1,8 @@
 /**
  * @file
- * One namespace, in tabs: General (its capabilities, its Postgres, what
- * it's using and its settings), Environment (values its applications
+ * One namespace, in tabs: General (its capabilities, whether it's
+ * closed to other namespaces, its Postgres, what it's using and its
+ * settings), Environment (values its applications
  * share), DNS (the providers publishing it),
  * Forges (its Forgejo, GitLab and GitHub connections and builds, a tab
  * each),
@@ -10,7 +11,9 @@
  * route of its own: ./applications/page.tsx.
  */
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Disclosure } from "gui-mellow/Accordion";
 import { Card } from "gui-mellow/Card";
 import { Grid } from "gui-mellow/Grid";
 import { Stat } from "gui-mellow/Stat";
@@ -27,6 +30,7 @@ import { GitLabRunner } from "@/components/GitLabRunner";
 import { NamespaceDns } from "@/components/NamespaceDns";
 import { NamespaceDomains } from "@/components/NamespaceDomains";
 import { NamespaceHeader } from "@/components/NamespaceHeader";
+import { NamespaceNetwork } from "@/components/NamespaceNetwork";
 import { SharedEnvironment, type SharedValue } from "@/components/SharedEnvironment";
 import { NamespaceSettingsForm } from "@/components/NamespaceSettingsForm";
 import { NamespaceTabs } from "@/components/NamespaceTabs";
@@ -63,8 +67,10 @@ import {
   toNamespaceForm,
 } from "@/lib/namespace/settings";
 import { namespacesAllowing } from "@/lib/namespace/access";
+import { isolationOf, sharedWith, trustedNamespaces } from "@/lib/namespace/isolation";
 import { forgeTab, namespaceTab, type NamespaceTab } from "@/lib/namespace/tabs";
 import { quotaFigures } from "@/lib/namespace/usage";
+import { getNamespaces } from "@/lib/reach";
 import { POSTGRES_CLUSTER, POSTGRES_STORAGE, postgresDatabase } from "@/lib/postgres";
 import { GROUP, PLURAL } from "@/lib/webapp/types";
 
@@ -144,6 +150,8 @@ export default async function NamespacePage({
     domains,
     held,
     storage,
+    offerings,
+    everyNamespace,
   ] = await Promise.all([
     settle(() => kube.listResourceQuotas(name)),
     settle(() => kube.getLimitRange(name, SETTINGS_NAME)),
@@ -168,6 +176,8 @@ export default async function NamespacePage({
     // setting it up on Forgejo went, and how its GitLab runner is
     settle(() => readCapabilities(kube, name)),
     storageNamespaces(kube, [namespace]),
+    settle(() => kube.listServiceOfferings(name)),
+    getNamespaces(),
   ]);
   const appList = apps.ok ? apps.value : [];
   const sharedValues: SharedValue[] = [
@@ -243,6 +253,20 @@ export default async function NamespacePage({
                     <DetailList items={[{ label: "Region", value: describePlacement(namespace.metadata) }]} />
                   </Card>
 
+                  {held.ok ? (
+                    <NamespaceNetwork
+                      namespace={name}
+                      isolation={isolationOf(namespace, held.value?.isolation)}
+                      shared={offerings.ok ? sharedWith(offerings.value) : undefined}
+                      trusted={everyNamespace.ok ? trustedNamespaces(everyNamespace.value) : []}
+                      canChange={canLabel}
+                    />
+                  ) : (
+                    <Card title="Network" level={2}>
+                      <ErrorNotice error={held.error} title="Couldn't read whether it's closed" />
+                    </Card>
+                  )}
+
                   <Card title="Postgres server" level={2}>
                     {!clusters.ok ? (
                       <ErrorNotice error={clusters.error} title="Couldn't look for it" />
@@ -265,11 +289,9 @@ export default async function NamespacePage({
                           { label: "Host", value: <code>{`${POSTGRES_CLUSTER}-rw.${name}.svc`}</code> },
                           {
                             label: "Databases",
-                            value: usingPostgres.length
-                              ? usingPostgres
-                                  .map((app) => `${postgresDatabase(app.metadata.name)}, for ${app.metadata.name}`)
-                                  .join("; ")
-                              : "None yet",
+                            // How many, not which: the cards beside this one
+                            // grow with it. They're listed under the cards.
+                            value: usingPostgres.length || "None yet",
                           },
                         ]}
                       />
@@ -282,6 +304,27 @@ export default async function NamespacePage({
                     )}
                   </Card>
                 </Grid>
+
+                {postgres !== undefined && usingPostgres.length > 0 && (
+                  <section className={styles.section}>
+                    <Disclosure title={`Databases on ${POSTGRES_CLUSTER}`}>
+                      <Table
+                        columns={["Database", "Application"]}
+                        rows={usingPostgres
+                          .toSorted((a, b) => a.metadata.name.localeCompare(b.metadata.name))
+                          .map((app) => [
+                            <code key="database">{postgresDatabase(app.metadata.name)}</code>,
+                            <Link
+                              key="application"
+                              href={`/apps/${encodeURIComponent(name)}/${encodeURIComponent(app.metadata.name)}`}
+                            >
+                              {app.metadata.name}
+                            </Link>,
+                          ])}
+                      />
+                    </Disclosure>
+                  </section>
+                )}
 
                 {usage.length > 0 && (
                   <section className={styles.section}>

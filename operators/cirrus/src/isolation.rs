@@ -84,6 +84,7 @@
 //! policy of its own for that port, or the label.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use kube::Client;
 use serde::{Deserialize, Serialize};
@@ -107,6 +108,12 @@ pub const PLATFORM_LABEL: &str = "community-cloud.technology/platform";
 
 /// The label on a namespace whose pods are let in to every closed one.
 pub const TRUSTED_LABEL: &str = "network.community-cloud.technology/trusted";
+
+// Cilium answers a policy a moment after it's written, in its status.
+// Waiting that moment says how it went the first time, where reporting
+// straight away would call every namespace just closed a failure.
+const ANSWER_POLLS: usize = 6;
+const ANSWER_INTERVAL: Duration = Duration::from_millis(500);
 
 // How Cilium names a label of a pod's namespace, on the pod
 const NAMESPACE_LABELS: &str = "k8s:io.cilium.k8s.namespace.labels.";
@@ -241,6 +248,23 @@ fn ours(object: &kube::api::DynamicObject) -> bool {
         == Some("cirrus")
 }
 
+/// What Cilium says of a policy just written: whether it has taken it,
+/// or why it won't. Not yet, when it hasn't said within the wait, or
+/// the policy can't be read to find out.
+async fn answer(client: &Client, name: &str, applied: kube::api::DynamicObject) -> Result<bool, String> {
+    let mut taken = enforced(&applied.data["status"]);
+    for _ in 0..ANSWER_POLLS {
+        if taken != Ok(false) {
+            break;
+        }
+        tokio::time::sleep(ANSWER_INTERVAL).await;
+        if let Ok(Some(found)) = resources::get_dynamic(client, &CILIUM_NETWORK_POLICY, name, POLICY).await {
+            taken = enforced(&found.data["status"]);
+        }
+    }
+    taken
+}
+
 /// Close a namespace, or take the policy away from one that's to be
 /// left open, and say which it is.
 ///
@@ -278,7 +302,7 @@ pub async fn ensure(client: &Client, settings: &Settings, name: &str, labels: &B
 
     let object = policy(name, &settings.trusted_namespaces);
     match resources::apply_dynamic(client, &CILIUM_NETWORK_POLICY, object).await {
-        Ok(applied) => match enforced(&applied.data["status"]) {
+        Ok(applied) => match answer(client, name, applied).await {
             Ok(true) => Isolation::new(IsolationState::Closed, None),
             Ok(false) => Isolation::new(
                 IsolationState::Failed,
