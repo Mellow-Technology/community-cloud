@@ -1,0 +1,36 @@
+# The ClickHouse operator, from Altinity.
+#
+# It runs the one ClickHouse in cc-office (apps/office/ClickHouse.yaml)
+# and reports its metrics, as CloudNativePG does for Postgres.
+
+# What everything the chart makes is called, instead of the release's
+# name and the chart's together. The Secret below goes by it too.
+fullnameOverride: clickhouse-operator
+
+# Only the namespace its ClickHouse is in. Left empty it would watch
+# its own and nothing else.
+watchNamespaces: ["cc-office"]
+
+# The user it connects to ClickHouse as. The chart would make this
+# Secret with a password that's the same in every copy of the chart, so
+# the installer makes it first, under the name the operator looks for.
+secret:
+  create: false
+
+operator:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+
+metrics:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+
+# The monitor is in monitoring/Monitoring.monitors.yaml, with the
+# others, so this doesn't need the monitoring package's resource types
+# to be there first
+serviceMonitor:
+  enabled: false

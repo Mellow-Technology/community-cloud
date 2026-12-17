@@ -53,10 +53,11 @@ k8s/
 │   ├── office/        # The cc-office namespace and its shared pieces
 │   ├── picoclaw/      # AI agent
 │   ├── projectsend/   # File sharing
+│   ├── swetrix/       # Web analytics
 │   └── twenty/        # Twenty CRM
 ├── certs/             # cert-manager and the cluster's issuer
 ├── crd/               # Community Cloud's own custom resources
-├── database/Postgres/ # CloudNativePG clusters
+├── database/          # The operators' values: Postgres/ for CloudNativePG, ClickHouse/
 ├── k3s-config/        # Placeholder: the installer generates K3s's configuration
 ├── operators/         # Community Cloud's own operators: Cirrus
 ├── monitoring/        # Prometheus, Alertmanager and Grafana

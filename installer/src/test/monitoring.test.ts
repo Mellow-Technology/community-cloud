@@ -350,7 +350,7 @@ describe("the shared services' metrics", async () => {
 
   it("has a dashboard for each that doesn't ship its own", () => {
     const [dashboards] = render(config, "embed://monitoring/Monitoring.dashboards.yaml");
-    for (const name of ["rabbitmq", "authentik", "mariadb", "redis"]) {
+    for (const name of ["rabbitmq", "authentik", "mariadb", "clickhouse", "redis"]) {
       assert.ok(dashboards.data[`${name}.json`], name);
     }
   });

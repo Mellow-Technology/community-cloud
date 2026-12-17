@@ -76,6 +76,9 @@ domain:
   signing: "sign.example.com"
   # Methods, its API and its MCP endpoint (derived: methods.<main>)
   methods: "methods.example.com"
+  # Swetrix, and where the sites it counts send to (derived:
+  # insights.<main>, since ad blockers look for "analytics" and "stats")
+  analytics: "insights.example.com"
   # Headlamp, signed into through Authentik (derived: headlamp.<main>)
   headlamp: "headlamp.example.com"
   # Grafana, signed into through Authentik (derived: grafana.<main>)

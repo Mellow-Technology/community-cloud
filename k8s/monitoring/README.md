@@ -27,7 +27,7 @@ kubectl -n community-cloud port-forward svc/monitoring-kube-prometheus-alertmana
 | `Monitoring.network.yaml` | The ListenerSet and routes for Grafana. |
 | `Monitoring.monitors.yaml` | What's scraped beyond the chart's own; see below. |
 | `Monitoring.rules.yaml` | Alerts of our own, for certificates and node storage. |
-| `Monitoring.dashboards.yaml` | Dashboards for what doesn't ship its own: certificates, node storage, RabbitMQ, Authentik, MariaDB and Redis. |
+| `Monitoring.dashboards.yaml` | Dashboards for what doesn't ship its own: certificates, node storage, RabbitMQ, Authentik, MariaDB, ClickHouse and Redis. |
 
 ## Alerts
 
@@ -51,6 +51,7 @@ What Prometheus scrapes, and where the monitor for it comes from:
 | Every RabbitMQ the Cluster Operator runs | `Monitoring.monitors.yaml` | RabbitMQ |
 | Authentik's server and worker | `Monitoring.monitors.yaml` | Authentik |
 | cc-mariadb, through the exporter its operator runs | `Monitoring.monitors.yaml` | MariaDB |
+| cc-clickhouse, through the exporter in its operator's pod | `Monitoring.monitors.yaml` | ClickHouse |
 | The Redis in cc-office, through an exporter beside it | `Monitoring.monitors.yaml` | Redis |
 | SeaweedFS's masters, volume servers, filer and S3 gateway | its operator | its operator's chart |
 

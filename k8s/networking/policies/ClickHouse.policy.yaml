@@ -1,0 +1,23 @@
+# Who reaches cc-office's ClickHouse: its own namespace's applications,
+# and community-cloud, where its operator runs and reads its metrics.
+# The node for probes, the API server for port-forward.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cc-clickhouse
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  description: "cc-clickhouse: cc-office and its operator only"
+  endpointSelector:
+    matchLabels:
+      clickhouse.altinity.com/chi: cc-clickhouse
+  ingress:
+    - fromEndpoints:
+        - {}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: community-cloud
+    - fromEntities:
+        - host
+        - kube-apiserver

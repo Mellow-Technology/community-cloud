@@ -1,0 +1,56 @@
+# How an application gets a database in cc-clickhouse.
+#
+# The ClickHouse operator has no resource for a database or a user, so
+# this does what cc-mariadb's Database, User and Grant do. An
+# application runs it in an init container, from ClickHouse's own image,
+# with these in its environment:
+#
+# - CLICKHOUSE_USER and CLICKHOUSE_PASSWORD: the administrator's, from
+#   the cc-clickhouse Secret. Only the init container is given them.
+# - DB_USERNAME and DB_PASSWORD: the application's own, from its Secret.
+#   The database is called the same as the user.
+# - DB_SETTINGS: settings its connections start with, as ClickHouse
+#   writes them ("async_insert = 0"). Only if it needs any.
+#
+# It makes what's missing and sets the password to the Secret's, so it
+# can run every time the application starts. The user can do anything in
+# its own database, and can't see another's.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cc-clickhouse-provision
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+data:
+  provision.sh: |
+    set -eu
+
+    # The name goes into the statements as it is
+    case "$DB_USERNAME" in
+      ""|*[!a-z0-9_]*) echo "\"$DB_USERNAME\" can't be a database's name: lowercase letters, digits and _ only" >&2; exit 1 ;;
+    esac
+
+    # ClickHouse may have been asked for moments ago
+    tries=0
+    until clickhouse-client --host cc-clickhouse --query "SELECT 1" > /dev/null 2> /tmp/error; do
+      tries=$((tries + 1))
+      if [ "$tries" -ge 60 ]; then
+        echo "cc-clickhouse didn't answer:" >&2
+        cat /tmp/error >&2
+        exit 1
+      fi
+      sleep 5
+    done
+
+    # Its hash, so the password itself is in no statement and no log
+    hash=$(printf '%s' "$DB_PASSWORD" | sha256sum | cut -d ' ' -f 1)
+
+    clickhouse-client --host cc-clickhouse --multiquery <<SQL
+    CREATE DATABASE IF NOT EXISTS $DB_USERNAME;
+    CREATE USER IF NOT EXISTS $DB_USERNAME IDENTIFIED WITH sha256_hash BY '$hash';
+    ALTER USER $DB_USERNAME IDENTIFIED WITH sha256_hash BY '$hash' DEFAULT DATABASE $DB_USERNAME SETTINGS ${DB_SETTINGS:-NONE};
+    GRANT ALL ON $DB_USERNAME.* TO $DB_USERNAME;
+    SQL
+
+    echo "$DB_USERNAME has its database in cc-clickhouse"

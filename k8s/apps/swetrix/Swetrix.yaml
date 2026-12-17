@@ -1,0 +1,234 @@
+# Swetrix
+#
+# Two processes from the project's own images: the API, which takes what
+# sites send and answers questions about it, and the web interface. What
+# they keep is in cc-clickhouse, so neither has a volume.
+#
+# The upstream compose file puts nginx in front to send /backend to the
+# API. The cluster Gateway does that here; see Swetrix.network.yaml.
+apiVersion: v1
+kind: Service
+metadata:
+  name: swetrix-api
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  selector:
+    app: swetrix
+    role: api
+  ports:
+    - name: http
+      port: 5005
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: swetrix
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  selector:
+    app: swetrix
+    role: web
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: swetrix-api
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  # One, replaced rather than rolled: it sets up its tables as it
+  # starts, and runs its scheduled work itself
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: swetrix
+      role: api
+  template:
+    metadata:
+      labels:
+        app: swetrix
+        role: api
+        app.kubernetes.io/managed-by: "community-cloud"
+    spec:
+      nodeSelector:
+        node-role.kubernetes.io/worker: worker
+      initContainers:
+        # Its database and user, with ClickHouse's administrator, whose
+        # password only this container has
+        - name: database
+          image: clickhouse/clickhouse-server:26.8.66.20-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "/opt/community-cloud/provision.sh"]
+          env:
+            - name: CLICKHOUSE_USER
+              valueFrom:
+                secretKeyRef:
+                  name: cc-clickhouse
+                  key: username
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cc-clickhouse
+                  key: password
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: swetrix-db
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: swetrix-db
+                  key: password
+            # ClickHouse gathers inserts up before writing them unless
+            # it's told not to, and Swetrix tells it not to wait. It
+            # then can't find the account it has just made, and the
+            # first sign in fails. It asks for the gathering itself for
+            # what sites send, so this is only for the rest.
+            - name: DB_SETTINGS
+              value: "async_insert = 0"
+          volumeMounts:
+            - name: provision
+              mountPath: /opt/community-cloud
+              readOnly: true
+      containers:
+        - name: api
+          image: swetrix/swetrix-api:v5.5.4
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: swetrix
+          env:
+            - name: CLICKHOUSE_USER
+              valueFrom:
+                secretKeyRef:
+                  name: swetrix-db
+                  key: username
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: swetrix-db
+                  key: password
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cc-redis
+                  key: password
+            - name: SECRET_KEY_BASE
+              valueFrom:
+                secretKeyRef:
+                  name: swetrix-secret-key
+                  key: password
+            - name: OIDC_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: swetrix-oidc
+                  key: username
+            - name: OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: swetrix-oidc
+                  key: password
+          ports:
+            - name: http
+              containerPort: 5005
+          # It makes its tables before it starts listening
+          startupProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+      volumes:
+        - name: provision
+          configMap:
+            name: cc-clickhouse-provision
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: swetrix
+  namespace: cc-office
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: swetrix
+      role: web
+  template:
+    metadata:
+      labels:
+        app: swetrix
+        role: web
+        app.kubernetes.io/managed-by: "community-cloud"
+    spec:
+      nodeSelector:
+        node-role.kubernetes.io/worker: worker
+      containers:
+        - name: web
+          image: swetrix/swetrix-fe:v5.5.4
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: BASE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: swetrix
+                  key: BASE_URL
+            - name: API_ORIGIN
+              valueFrom:
+                configMapKeyRef:
+                  name: swetrix
+                  key: API_ORIGIN
+          ports:
+            - name: http
+              containerPort: 3000
+          startupProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 256Mi

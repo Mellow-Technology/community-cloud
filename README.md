@@ -71,6 +71,7 @@ Object storage is provided by [SeaweedFS](https://github.com/seaweedfs/seaweedfs
 | Redis | Opstree Operator | Standalone, 5Gi SSD |
 | RabbitMQ | RabbitMQ Cluster Operator | `rabbitmq`, single node, 5Gi SSD |
 | MariaDB | MariaDB Operator | `cc-mariadb`, single-instance, 10Gi SSD by default, for the applications that only run on MySQL |
+| ClickHouse | Altinity ClickHouse Operator | `cc-clickhouse`, single-instance, 10Gi SSD by default, for the applications that count large numbers of events |
 | PostgreSQL, per namespace | CloudNative-PG | `cirrus-postgres`, made by Cirrus in a namespace the first time one of its WebApplications asks for a database |
 
 ## Project Structure
@@ -202,6 +203,7 @@ Webapp draft.
 | Forgejo | `cc-office` | `forgejo` package — source control, on cc-postgres, a volume and a SeaweedFS bucket, through Authentik |
 | Documenso | `cc-office` | `documenso` package — document signing, through Authentik |
 | ProjectSend | `cc-office` | `projectsend` package — file sharing with clients, through Authentik, on cc-mariadb, Redis and a volume or SeaweedFS bucket |
+| Swetrix | `cc-office` | `swetrix` package — web analytics, on cc-clickhouse and Redis, through Authentik |
 | Mattermost | `cc-office` | `mattermost` package — chat, through its operator, on cc-postgres and a SeaweedFS bucket |
 | Headlamp | `community-cloud` | `headlamp` package — cluster UI, signed into through Authentik, with our plugins |
 | Meteorologist | `community-cloud` | `meteorologist` package — Community Cloud's web interface for applications and namespaces, signed into through Authentik, acting as whoever signed in |
@@ -234,6 +236,6 @@ haven't run on real hardware in their current form yet.
 - **Web interface**: Next.js and React (Meteorologist)
 - **Storage**: TopoLVM, SeaweedFS
 - **Networking**: Cilium (CNI, Gateway API, load balancer IPAM), cert-manager, Nebula, Tailscale
-- **Databases and queues**: CloudNative-PG (PostgreSQL/PostGIS), MariaDB (its operator), Redis (Opstree), RabbitMQ (its Cluster Operator)
+- **Databases and queues**: CloudNative-PG (PostgreSQL/PostGIS), MariaDB (its operator), ClickHouse (Altinity), Redis (Opstree), RabbitMQ (its Cluster Operator)
 - **Monitoring**: Prometheus, Alertmanager and Grafana (kube-prometheus-stack)
 - **AI**: llama-swap and llama.cpp (AMD GPU), the NVIDIA Container Toolkit and device plugin, AMD's device plugin

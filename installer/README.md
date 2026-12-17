@@ -469,7 +469,7 @@ more than in anything else.
 | `disks` | Consider only these, by path. This **narrows** what's considered; it never overrides a safety check. |
 | `diskClasses` | Put a disk in a class other than the one its hardware suggests: `{"/dev/sdb": "hdd"}`. |
 | `minimumSizeGb` | Ignore disks smaller than this. Defaults to 1. |
-| `allocations` | How much each service claims, in whole GiB: `databaseGb` (default 30), `objectStorageGb` (default 50, per SeaweedFS volume server), `mariadbGb` (default 10), `projectsendGb` (default 50) and `forgejoGb` (default 20, for its repositories). Read from the cluster-wide section only. |
+| `allocations` | How much each service claims, in whole GiB: `databaseGb` (default 30), `objectStorageGb` (default 50, per SeaweedFS volume server), `mariadbGb` (default 10), `clickhouseGb` (default 10), `projectsendGb` (default 50) and `forgejoGb` (default 20, for its repositories). Read from the cluster-wide section only. |
 | `objectStorage` | SeaweedFS's shape: `masters` (odd), `volumeServers` (one per `storage-local` node) and `copies` (no more than `volumeServers`), one of each by default; `home`, the region it all runs in (needed with storage nodes in more than one region); and `hdd`, a tier on spinning disks (`volumeServers`, `copies`, `sizeGb`) that becomes where buckets go unless their placement asks for SSD. See [Object storage](../k8s/storage/README.md#object-storage-seaweedfs). |
 
 Disks are sorted by what they are — NVMe to `ssd`, other solid state
@@ -573,10 +573,10 @@ manifests alone. `true` is shorthand for enabled, and
 
 In the catalogue: `cert-manager`, `cloudnative-pg`, `topolvm`,
 `seaweedfs`, `redis-operator`, `rabbitmq-operator`,
-`mariadb-operator-crds`, `mariadb-operator`, `mattermost-operator`,
+`mariadb-operator-crds`, `mariadb-operator`, `clickhouse-operator`, `mattermost-operator`,
 `headlamp`, `monitoring`, `tailscale-operator`, `twenty`, `lago`, `documenso`,
 `mattermost`, `picoclaw`, `methods`, `projectsend`, `forgejo`,
-`cirrus`, `meteorologist`.
+`swetrix`, `cirrus`, `meteorologist`.
 Dependencies
 are worked out and installed first — TopoLVM needs cert-manager, so
 enabling it enables that too. `cloudnative-pg`, `redis-operator` and
@@ -638,6 +638,14 @@ Removing that release removes every MariaDB with it, so nothing should.
 The `mariadb` bundle installs both. There are no backups of
 `cc-mariadb` yet.
 
+`clickhouse-operator` installs Altinity's ClickHouse operator into
+`community-cloud` and, through it, `cc-clickhouse`, the one ClickHouse
+the applications in `cc-office` share when they're built on it, like
+Swetrix. An application makes its own database and user as it starts
+(see `k8s/apps/office/ClickHouse.provision.yaml`), and can't reach
+another's. The `clickhouse` bundle installs it. There are no backups of
+`cc-clickhouse` yet.
+
 `rabbitmq-operator` installs the RabbitMQ team's Cluster Operator and
 Messaging Topology Operator, vendored at pinned versions in
 `k8s/mq/RabbitMQ/` and applied server-side, and through them the one
@@ -684,7 +692,7 @@ the API server trusts once the package is enabled and the
 [ui/meteorologist](../ui/meteorologist/README.md).
 
 `twenty`, `lago`, `documenso`, `mattermost`, `picoclaw`, `methods`,
-`projectsend` and `forgejo` are applications in `cc-office`, each with a ListenerSet of its own on the
+`projectsend`, `forgejo` and `swetrix` are applications in `cc-office`, each with a ListenerSet of its own on the
 cluster Gateway. Any of them can be installed on its own, into a
 cluster that already has the rest:
 
@@ -782,6 +790,23 @@ off, and an account is made the first time someone signs in, so who
 may use it is what's bound to the application in Authentik. Whoever
 makes a workspace owns it and adds the others. Bots don't sign in;
 their owners make them access tokens under Settings → Bots & MCP.
+
+Swetrix is web analytics without cookies, on `values.domain.analytics`.
+What it keeps is in `cc-clickhouse`, accounts included, so it brings
+`clickhouse-operator` with it, and `redis-operator` for its cache and
+queues. People sign in through Authentik only, waiting for it as
+Documenso does. An account is made the first time someone signs in, so
+as with Methods who may use it is what's bound to the application in
+Authentik. There's no administrator: whoever adds a site owns it, and
+shares it with others who have signed in.
+
+Two things to know when choosing the hostname and adding a site:
+
+- Ad blockers look for names such as `analytics`, `stats` and
+  `tracking`, so `insights` or something plainer counts more visits.
+- The snippet Swetrix gives for a site loads its script from
+  `swetrix.org`, and sends what it counts to your hostname. To load
+  nothing from outside, build the `swetrix` npm package into the site.
 
 Forgejo is source control — git repositories, issues, pull requests
 and package registries, container images among them — on
@@ -894,7 +919,7 @@ people, and its blueprint says so:
 | Application | Who Authentik lets in |
 |---|---|
 | Meteorologist | Anyone in a `k8s-` group, which is what a namespace's people are in. What they see there is what RBAC gives them. |
-| Grafana, Headlamp, Forgejo, Methods, Documenso, ProjectSend, and anything behind a gate | The members of the application's own group, `app-<slug>` (`app-grafana`, `app-methods`, `app-picoclaw`), and of `values.clusterAdminGroup`. |
+| Grafana, Headlamp, Forgejo, Methods, Documenso, ProjectSend, Swetrix, and anything behind a gate | The members of the application's own group, `app-<slug>` (`app-grafana`, `app-methods`, `app-picoclaw`), and of `values.clusterAdminGroup`. |
 
 So someone added to a namespace gets Meteorologist and nothing else,
 and each other application is given by adding them to its group. The
@@ -1011,7 +1036,7 @@ node's `sshHost`.
 The manifests currently reference `adminEmail`, `domain.main`,
 `domain.auth`, `domain.agent`, `domain.crm`, `domain.mattermost`,
 `domain.billing`, `domain.billingApi`, `domain.signing`,
-`domain.headlamp`, `domain.storage`, `domain.files`, `domain.git`, `clusterAdminGroup`,
+`domain.headlamp`, `domain.storage`, `domain.files`, `domain.git`, `domain.analytics`, `clusterAdminGroup`,
 `projectsend.storage` and `authentik.secretKey`. `clusterAdminGroup` is the Authentik group whose
 members are cluster admins through Headlamp or kubectl, and Forgejo administrators, `k8s-admins`
 unless it's set; it has to start with `k8s-`, which preflight checks.
@@ -1031,7 +1056,7 @@ would have been worked out:
 | `networkDevices` | The shared interface list. |
 | `storageControllerReplicas` | How many TopoLVM controllers run: one per `storage-local` node, at least 1 and at most 2. They insist on separate nodes, so a replica with no node of its own never schedules and the install waits for it forever. Set it to run more on a larger cluster. |
 | `mail` | [`smtp`](#smtp), for the namespace being rendered. |
-| `databaseVolumeSize`, `objectStorageVolumeSize`, `mariadbVolumeSize`, `projectsendVolumeSize`, `forgejoVolumeSize` | `storage.allocations`: `databaseGb` (30 by default), `objectStorageGb` (50), `mariadbGb` (10), `projectsendGb` (50) and `forgejoGb` (20). |
+| `databaseVolumeSize`, `objectStorageVolumeSize`, `mariadbVolumeSize`, `clickhouseVolumeSize`, `projectsendVolumeSize`, `forgejoVolumeSize` | `storage.allocations`: `databaseGb` (30 by default), `objectStorageGb` (50), `mariadbGb` (10), `clickhouseGb` (10), `projectsendGb` (50) and `forgejoGb` (20). |
 | `projectsend` | `projectsend.storage`, `local` unless it's `s3`, and `projectsend.s3` for the manifests to test. |
 | `objectStorage` | The cluster's S3 gateway: `endpoint`, `host` (`seaweed-s3.seaweedfs.svc:8333`) and `region`. |
 | `clusterAdminGroup` | `k8s-admins`, unless `values.clusterAdminGroup` names another `k8s-` group. |

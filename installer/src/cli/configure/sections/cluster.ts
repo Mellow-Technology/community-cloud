@@ -70,6 +70,8 @@ export const clusterSection: ConfigSection = {
       { key: "billingApi", label: "Lago's API", prefix: "billing-api" },
       { key: "signing", label: "Documenso (document signing)", prefix: "sign" },
       { key: "methods", label: "Methods (projects, for people and bots)", prefix: "methods" },
+      // Not "analytics" or "stats", which ad blockers look for
+      { key: "analytics", label: "Swetrix (web analytics)", prefix: "insights" },
       { key: "files", label: "ProjectSend (file sharing)", prefix: "files" },
       { key: "git", label: "Forgejo (source control)", prefix: "git" },
       { key: "headlamp", label: "Headlamp (cluster interface)", prefix: "headlamp" },
