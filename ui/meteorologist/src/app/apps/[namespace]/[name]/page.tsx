@@ -221,7 +221,9 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
         className={styles.stats}
       />
 
-      <Grid min="320px" gap={5}>
+      {/* Two cards to a row at most: a column is never narrower than
+          half the row, so a third doesn't fit however wide the page */}
+      <Grid min="max(320px, calc((100% - var(--gm-grid-gap)) / 2))" gap={5}>
         <Card title="Running" level={2}>
           <DetailList
             items={[
@@ -265,95 +267,6 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
             ]}
           />
         </Card>
-
-        {(app.spec.source !== undefined || releases.policy === "promote") && (
-          <Card title="Releases" level={2}>
-            {releases.problem !== undefined && (
-              <Alert tone="danger" title="What was promoted can't be run" className={styles.stats}>
-                {releases.problem}
-              </Alert>
-            )}
-            <DetailList
-              items={[
-                {
-                  label: "New images",
-                  value:
-                    releases.policy === "promote" ? "Wait to be promoted" : "Rolled out as soon as Cirrus finds them",
-                },
-                {
-                  label: "Held at",
-                  value:
-                    releases.policy !== "promote" ? undefined : releases.promoted ? (
-                      <>
-                        Commit <code>{releaseName(releases.promoted)}</code>
-                      </>
-                    ) : (
-                      "The image it's running"
-                    ),
-                },
-                {
-                  label: "Newest found",
-                  value:
-                    releases.policy !== "promote" ? undefined : releases.waiting ? (
-                      <>
-                        Commit <code>{releaseName(releases.waiting)}</code>, which hasn&apos;t been promoted
-                      </>
-                    ) : (
-                      "Nothing but what it's held at"
-                    ),
-                },
-              ]}
-            />
-            {canEdit && (
-              <ReleaseControl
-                namespace={appNamespace}
-                name={app.metadata.name}
-                policy={releases.policy}
-                candidates={candidates}
-                waiting={releases.waiting && releaseName(releases.waiting)}
-                migrates={app.spec.migrations !== undefined}
-              />
-            )}
-          </Card>
-        )}
-
-        {environment === undefined && (environments.length > 0 || canCreate) && (
-          <Card title="Environments" level={2}>
-            {environments.length === 0 ? (
-              <p className={styles.detail}>
-                None yet. An environment is a copy of {app.metadata.name}, with its own data, where a change is looked
-                at before {app.metadata.name} gets it.
-              </p>
-            ) : (
-              <DetailList
-                items={environments.map((each) => ({
-                  label: each.spec.environment?.name ?? each.metadata.name,
-                  value: (
-                    <>
-                      <Link href={`/apps/${namespace}/${encodeURIComponent(each.metadata.name)}`}>
-                        {each.metadata.name}
-                      </Link>{" "}
-                      <HealthBadge health={appHealth(each)} />
-                      {signIn(each)?.state === "public" && <span className={styles.detail}>Public</span>}
-                      {each.status?.release && (
-                        <span className={styles.detail}>
-                          Commit <code>{releaseName(each.status.release)}</code>
-                        </span>
-                      )}
-                    </>
-                  ),
-                }))}
-              />
-            )}
-            {canCreate && (
-              <AddEnvironment
-                namespace={appNamespace}
-                name={app.metadata.name}
-                taken={environments.map((each) => each.spec.environment?.name ?? "")}
-              />
-            )}
-          </Card>
-        )}
 
         <Card title="Asks for" level={2}>
           <DetailList
@@ -520,6 +433,95 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
             ]}
           />
         </Card>
+
+        {(app.spec.source !== undefined || releases.policy === "promote") && (
+          <Card title="Releases" level={2}>
+            {releases.problem !== undefined && (
+              <Alert tone="danger" title="What was promoted can't be run" className={styles.stats}>
+                {releases.problem}
+              </Alert>
+            )}
+            <DetailList
+              items={[
+                {
+                  label: "New images",
+                  value:
+                    releases.policy === "promote" ? "Wait to be promoted" : "Rolled out as soon as Cirrus finds them",
+                },
+                {
+                  label: "Held at",
+                  value:
+                    releases.policy !== "promote" ? undefined : releases.promoted ? (
+                      <>
+                        Commit <code>{releaseName(releases.promoted)}</code>
+                      </>
+                    ) : (
+                      "The image it's running"
+                    ),
+                },
+                {
+                  label: "Newest found",
+                  value:
+                    releases.policy !== "promote" ? undefined : releases.waiting ? (
+                      <>
+                        Commit <code>{releaseName(releases.waiting)}</code>, which hasn&apos;t been promoted
+                      </>
+                    ) : (
+                      "Nothing but what it's held at"
+                    ),
+                },
+              ]}
+            />
+            {canEdit && (
+              <ReleaseControl
+                namespace={appNamespace}
+                name={app.metadata.name}
+                policy={releases.policy}
+                candidates={candidates}
+                waiting={releases.waiting && releaseName(releases.waiting)}
+                migrates={app.spec.migrations !== undefined}
+              />
+            )}
+          </Card>
+        )}
+
+        {environment === undefined && (environments.length > 0 || canCreate) && (
+          <Card title="Environments" level={2}>
+            {environments.length === 0 ? (
+              <p className={styles.detail}>
+                None yet. An environment is a copy of {app.metadata.name}, with its own data, where a change is looked
+                at before {app.metadata.name} gets it.
+              </p>
+            ) : (
+              <DetailList
+                items={environments.map((each) => ({
+                  label: each.spec.environment?.name ?? each.metadata.name,
+                  value: (
+                    <>
+                      <Link href={`/apps/${namespace}/${encodeURIComponent(each.metadata.name)}`}>
+                        {each.metadata.name}
+                      </Link>{" "}
+                      <HealthBadge health={appHealth(each)} />
+                      {signIn(each)?.state === "public" && <span className={styles.detail}>Public</span>}
+                      {each.status?.release && (
+                        <span className={styles.detail}>
+                          Commit <code>{releaseName(each.status.release)}</code>
+                        </span>
+                      )}
+                    </>
+                  ),
+                }))}
+              />
+            )}
+            {canCreate && (
+              <AddEnvironment
+                namespace={appNamespace}
+                name={app.metadata.name}
+                taken={environments.map((each) => each.spec.environment?.name ?? "")}
+              />
+            )}
+          </Card>
+        )}
       </Grid>
 
       {gitlab &&
