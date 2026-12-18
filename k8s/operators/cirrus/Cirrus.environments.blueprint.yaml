@@ -1,0 +1,96 @@
+# The client every environment's sign-in uses in Authentik.
+#
+# Not a Kubernetes manifest. This is an Authentik blueprint, applied by
+# the cirrus package after Cirrus.blueprint.yaml, whose role it names:
+# see installer/src/cli/commands/CirrusAuthentik.ts. The client's ID
+# and secret arrive through "!Context", so they're never written here.
+#
+# An environment is a copy of an application that people sign in to
+# see. Cirrus runs a proxy for each namespace that has any
+# (operators/cirrus/src/reconcile/gate.rs), and all of them sign in as
+# this one client: a client each would mean Cirrus making providers and
+# applications in Authentik, which is far more than its account can do
+# and more than it should.
+#
+# What that leaves Cirrus to keep is the addresses Authentik will send
+# people back to, one for each environment's hostname. So it's given
+# this one provider to see and change, and no other. The list isn't in
+# here: a blueprint that named it would empty it on every install.
+#
+# Nobody is kept out here. Who sees a namespace's environments is its
+# proxy's to say, by group, and a rule here would be one for every
+# namespace at once.
+version: 1
+metadata:
+  name: Community Cloud - Environments
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+entries:
+  # oauth2-proxy turns away an address Authentik calls unverified, and
+  # Authentik's own mapping calls every address that. The same mapping
+  # the applications' own blueprints declare; see
+  # k8s/apps/documenso/Documenso.blueprint.yaml for why it's safe only
+  # while administrators make the accounts.
+  - model: authentik_providers_oauth2.scopemapping
+    id: email-verified
+    identifiers:
+      name: "Community Cloud: email, as verified"
+    attrs:
+      scope_name: email
+      description: "Email address"
+      expression: |
+        return {
+            "email": request.user.email,
+            "email_verified": True,
+        }
+
+  # Named as its application is, which is how Cirrus finds it.
+  #
+  # Twice, since Authentik won't make a provider without being told
+  # where it may send people back to, and telling it on every install
+  # would empty the list Cirrus keeps. So it's made once with nowhere,
+  # and what follows changes the rest of one that's there and leaves
+  # the list alone.
+  - model: authentik_providers_oauth2.oauth2provider
+    state: created
+    identifiers:
+      name: "community-cloud-environments"
+    attrs:
+      client_type: confidential
+      client_id: !Context client_id
+      client_secret: !Context client_secret
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      redirect_uris: []
+  - model: authentik_providers_oauth2.oauth2provider
+    id: provider
+    identifiers:
+      name: "community-cloud-environments"
+    attrs:
+      client_type: confidential
+      # A provider is given none unless told, and then signs nobody in
+      grant_types: [authorization_code]
+      client_id: !Context client_id
+      client_secret: !Context client_secret
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      signing_key: !Find [authentik_crypto.certificatekeypair, [name, authentik Self-signed Certificate]]
+      # The profile is where the groups are, which the proxies go by
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !KeyOf email-verified
+    permissions:
+      - permission: authentik_providers_oauth2.view_oauth2provider
+        role: !Find [authentik_rbac.role, [name, community-cloud-cirrus]]
+      - permission: authentik_providers_oauth2.change_oauth2provider
+        role: !Find [authentik_rbac.role, [name, community-cloud-cirrus]]
+
+  - model: authentik_core.application
+    identifiers:
+      slug: "community-cloud-environments"
+    attrs:
+      name: Environments
+      provider: !KeyOf provider
+      # Nowhere to open: it's reached from an environment's own address
+      meta_launch_url: "blank://blank"

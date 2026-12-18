@@ -98,6 +98,22 @@ struct Page<T> {
     results: Vec<T>,
 }
 
+/// An OAuth2 provider, as far as its redirects go.
+#[derive(Deserialize)]
+struct Provider {
+    pk: i64,
+    name: String,
+    #[serde(default)]
+    redirect_uris: Vec<Redirect>,
+}
+
+#[derive(Deserialize)]
+struct Redirect {
+    #[serde(default)]
+    matching_mode: String,
+    url: String,
+}
+
 #[derive(Deserialize)]
 struct Pagination {
     /// The next page's number, and 0 on the last
@@ -257,6 +273,46 @@ impl Authentik {
             )),
             status => Err(refused("/core/users/me/", status, &text)),
         }
+    }
+
+    /// Tell Authentik the addresses the environments' client may send
+    /// people back to, exactly these and no others. Nothing is sent
+    /// when it has them already.
+    ///
+    /// @param name the provider's name
+    /// @param wanted
+    /// @returns
+    pub async fn set_redirects(&self, name: &str, wanted: &std::collections::BTreeSet<String>) -> Result<()> {
+        let path = "/providers/oauth2/";
+        let found: Vec<Provider> = self.list(path, &[("name", name)]).await?;
+        let Some(provider) = found.into_iter().find(|provider| provider.name == name) else {
+            return Err(Error::Authentik(format!(
+                "it has no provider called {name} that Cirrus may see; run the installer's cirrus package again"
+            )));
+        };
+        let has: std::collections::BTreeSet<String> = provider
+            .redirect_uris
+            .iter()
+            .map(|redirect| redirect.url.clone())
+            .collect();
+        let exact = provider
+            .redirect_uris
+            .iter()
+            .all(|redirect| redirect.matching_mode == "strict");
+        if &has == wanted && exact {
+            return Ok(());
+        }
+        let redirects: Vec<Value> = wanted
+            .iter()
+            .map(|url| json!({ "matching_mode": "strict", "url": url }))
+            .collect();
+        self.ask(
+            Method::PATCH,
+            &format!("{path}{}/", provider.pk),
+            Some(json!({ "redirect_uris": redirects })),
+        )
+        .await?;
+        Ok(())
     }
 
     /// One of Cirrus's groups, with who's in it.

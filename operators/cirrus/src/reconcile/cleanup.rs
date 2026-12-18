@@ -37,6 +37,15 @@ pub async fn run(ctx: &Context, app: &WebApplication) -> Result<()> {
         }
     }
 
+    // Its namespace's sign-in, when this was the last environment
+    // behind it, and the address Authentik sent its people back to.
+    // Not worth holding the deletion up for
+    if super::gate::wanted(app)
+        && let Err(error) = super::gate::sync(ctx, &namespace, Some(&name)).await
+    {
+        tracing::warn!(%namespace, %name, %error, "couldn't tidy the namespace's sign-in away; leaving it");
+    }
+
     let hook = app.status.as_ref().and_then(|status| status.webhook.clone());
     if let (Some(hook), Some(source)) = (hook, app.gitlab()) {
         let removed = async {

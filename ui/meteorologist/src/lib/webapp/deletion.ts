@@ -36,13 +36,20 @@ export interface DeletionSummary {
  * What deleting this application removes and what it leaves.
  *
  * @param app
+ * @param environments its environments' names, which go with it
  * @returns
  */
-export function deletionSummary(app: WebApplication): DeletionSummary {
+export function deletionSummary(app: WebApplication, environments: string[] = []): DeletionSummary {
   const { name, namespace } = app.metadata;
   const { spec } = app;
   const removed = ["Its Deployment and Service, so it stops running."];
   const kept: string[] = [];
+
+  if (environments.length > 0) {
+    removed.push(
+      `Its ${environments.length === 1 ? "environment" : "environments"}, ${environments.join(", ")}: each is deleted as an application in turn, keeping what one of its own would keep.`,
+    );
+  }
 
   if (spec.hostnames?.length) {
     const verb = spec.hostnames.length === 1 ? "stops" : "stop";

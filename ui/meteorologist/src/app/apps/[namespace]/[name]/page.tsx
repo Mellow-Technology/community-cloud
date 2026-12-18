@@ -16,6 +16,7 @@ import { stringify } from "yaml";
 
 import { VolumeMoves } from "@/components/VolumeMoves";
 import { ConditionsTable } from "@/components/ConditionsTable";
+import { AddEnvironment } from "@/components/AddEnvironment";
 import { AppActions } from "@/components/AppActions";
 import { AppConnections } from "@/components/AppConnections";
 import { DetailList } from "@/components/DetailList";
@@ -41,6 +42,7 @@ import { allHeld, describeGpu, gpuSharing, gpuSupply } from "@/lib/webapp/gpu";
 import { readCapabilities } from "@/lib/mcp/capabilities";
 import { appHealth, unheldHostnames } from "@/lib/webapp/health";
 import { portLabel, requestedServices, specImage } from "@/lib/webapp/present";
+import { environmentsOf, separation, signIn } from "@/lib/webapp/environments";
 import { promotionCandidates, releaseName, releaseState } from "@/lib/webapp/release";
 import { GROUP, PLURAL, STORAGE_TYPES, type StorageType } from "@/lib/webapp/types";
 import { when } from "@/lib/format";
@@ -87,13 +89,14 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
   const kube = await getKube();
   const allowed = (verb: string) =>
     kube.canI({ verb, resource: PLURAL, group: GROUP, namespace: decodeURIComponent(namespace) }).catch(() => false);
-  const [found, certificates, builds, canEdit, canDelete, capabilities, buckets, identities, siblings] =
+  const [found, certificates, builds, canEdit, canDelete, canCreate, capabilities, buckets, identities, siblings] =
     await Promise.all([
       settle(() => kube.getWebApplication(decodeURIComponent(namespace), decodeURIComponent(name))),
       settle(() => kube.listCertificates(decodeURIComponent(namespace))),
       settle(() => kube.getConfigMap(decodeURIComponent(namespace), BUILDS_CONFIG_MAP)),
       allowed("update"),
       allowed("delete"),
+      allowed("create"),
       // Cirrus's report, for how many GPUs there are and how many are held
       settle(() => readCapabilities(kube, decodeURIComponent(namespace))),
       // The bucket and S3 user Cirrus made for it, to link; refused or
@@ -122,6 +125,10 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
   const forge = forgeStatus(app);
   const releases = releaseState(app);
   const candidates = promotionCandidates(app, siblings.ok ? siblings.value : []);
+  const environments = environmentsOf(app, siblings.ok ? siblings.value : []);
+  const environment = app.spec.environment;
+  const apart = separation(app);
+  const gate = signIn(app);
   const unheld = unheldHostnames(app);
   const certificate = certificates.ok ? certificateStatus(app, findCertificate(app, certificates.value)) : undefined;
   const status = app.status;
@@ -155,7 +162,10 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
             name={app.metadata.name}
             url={status?.url}
             editHref={editHref}
-            summary={deletionSummary(app)}
+            summary={deletionSummary(
+              app,
+              environments.map((each) => each.metadata.name),
+            )}
             deleting={health.state === "deleting"}
             canEdit={canEdit}
             canDelete={canDelete}
@@ -168,6 +178,36 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
       <Alert tone={health.tone} title={<HealthBadge health={health} />} className={styles.stats}>
         {health.message}
       </Alert>
+      {environment !== undefined && (
+        <Alert
+          tone={apart?.apart === false ? "warning" : "primary"}
+          title={
+            <>
+              The {environment.name} environment of{" "}
+              <Link href={`/apps/${namespace}/${encodeURIComponent(environment.of)}`}>{environment.of}</Link>
+            </>
+          }
+          className={styles.stats}
+        >
+          {apart === undefined
+            ? "Cirrus hasn't said yet whether it's kept apart from the rest of the namespace."
+            : apart.apart
+              ? `Kept apart on the network: the namespace's other applications can't connect to it, nor it to them, unless they're in the ${environment.name} environment too. Deleting ${environment.of} deletes it.`
+              : `Not kept apart from the rest of the namespace: ${apart.message}`}
+        </Alert>
+      )}
+      {gate?.state === "closed" && (
+        <Alert tone="danger" title="Not served: it couldn't be put behind a sign-in" className={styles.stats}>
+          {gate.message}. An environment is only opened to people who sign in, unless it&apos;s made public in its
+          settings.
+        </Alert>
+      )}
+      {gate?.state === "public" && (
+        <Alert tone="warning" title="Anyone with its address can open it" className={styles.stats}>
+          This environment was made public, so nobody signs in to see it. Change that under &ldquo;How it&apos;s
+          reached&rdquo; in its settings.
+        </Alert>
+      )}
       {unheld !== undefined && (
         <Alert tone="warning" title="A hostname outside this namespace's domains" className={styles.stats}>
           {unheld}
@@ -186,6 +226,7 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
           <DetailList
             items={[
               { label: "Address", value: status?.url && <a href={status.url}>{status.url}</a> },
+              ...(gate?.state === "signIn" ? [{ label: "Sign-in", value: `Required: ${gate.message}` }] : []),
               {
                 label: "Certificate",
                 value: !app.spec.hostnames?.length ? undefined : !certificates.ok ? (
@@ -271,6 +312,44 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
                 candidates={candidates}
                 waiting={releases.waiting && releaseName(releases.waiting)}
                 migrates={app.spec.migrations !== undefined}
+              />
+            )}
+          </Card>
+        )}
+
+        {environment === undefined && (environments.length > 0 || canCreate) && (
+          <Card title="Environments" level={2}>
+            {environments.length === 0 ? (
+              <p className={styles.detail}>
+                None yet. An environment is a copy of {app.metadata.name}, with its own data, where a change is looked
+                at before {app.metadata.name} gets it.
+              </p>
+            ) : (
+              <DetailList
+                items={environments.map((each) => ({
+                  label: each.spec.environment?.name ?? each.metadata.name,
+                  value: (
+                    <>
+                      <Link href={`/apps/${namespace}/${encodeURIComponent(each.metadata.name)}`}>
+                        {each.metadata.name}
+                      </Link>{" "}
+                      <HealthBadge health={appHealth(each)} />
+                      {signIn(each)?.state === "public" && <span className={styles.detail}>Public</span>}
+                      {each.status?.release && (
+                        <span className={styles.detail}>
+                          Commit <code>{releaseName(each.status.release)}</code>
+                        </span>
+                      )}
+                    </>
+                  ),
+                }))}
+              />
+            )}
+            {canCreate && (
+              <AddEnvironment
+                namespace={appNamespace}
+                name={app.metadata.name}
+                taken={environments.map((each) => each.spec.environment?.name ?? "")}
               />
             )}
           </Card>

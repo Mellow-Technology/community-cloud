@@ -299,7 +299,7 @@ algorithm.
 |---|---|---|
 | `version` | `1.20.1` | The Cilium release. |
 | `cliVersion` | `v0.20.0` | The Cilium CLI. `"stable"` takes whatever is current instead. |
-| `gatewayApiVersion` | `v1.6.1` | The Gateway API release. Pinned deliberately: a mismatched pair fails quietly. |
+| `gatewayApiVersion` | `v1.6.1` | The Gateway API release. Pinned deliberately: a mismatched pair fails quietly. Its resources come from the standard channel, but HTTPRoute, which comes from the experimental one for the `ExternalAuth` filter that puts an [environment behind a sign-in](../operators/cirrus/README.md#who-can-open-an-environment). A cluster given the Gateway API's whole bundle by hand has its `safe-upgrades.gateway.networking.k8s.io` admission policy, which refuses that step; the `cilium` package says so and how to remove it. |
 | `kubeProxyReplacement` | `true` | Whether Cilium takes over from kube-proxy. K3s reads this too. |
 | `valuesFile` | the embedded one | Override the Cilium values. |
 
@@ -897,6 +897,15 @@ groups and invitations it makes itself, and the flow an invitation leads
 to (`k8s/operators/cirrus/Cirrus.blueprint.yaml`). It also makes the
 cluster admin group and every application's, empty, so that account
 can't take one of those names first.
+
+Where Cirrus has that account, the package also makes the one client
+every environment's sign-in uses
+(`k8s/operators/cirrus/Cirrus.environments.blueprint.yaml`, Secret
+`cirrus-environments-oidc`), and gives Cirrus's account that one
+provider to see and change, so it can keep the addresses Authentik
+sends people back to
+([Who can open an environment](../operators/cirrus/README.md#who-can-open-an-environment)).
+Without it an environment that isn't public isn't served.
 
 Someone in an organization lands in Meteorologist when they join, and
 whenever they sign in to Authentik without having come from an

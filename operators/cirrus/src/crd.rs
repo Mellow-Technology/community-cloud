@@ -159,6 +159,13 @@ pub struct WebApplicationSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<ReleaseSpec>,
 
+    /// The application this one is an environment of: a copy of it, in
+    /// the same namespace, where a change is looked at before the other
+    /// gets it. Kept apart from the namespace's other applications on
+    /// the network, and deleted with the application it's of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<EnvironmentSpec>,
+
     /// Whether the image's technology.community-cloud.* labels may fill
     /// in what this spec leaves out: a database, a queue, a bucket, the
     /// migration command, the health check. On unless false.
@@ -189,6 +196,24 @@ impl ImageSpec {
     pub fn reference(&self) -> String {
         format!("{}:{}", self.repository, self.tag)
     }
+}
+
+/// Which environment an application is, and of what.
+#[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvironmentSpec {
+    /// The application it's an environment of, by name. One that isn't
+    /// an environment itself.
+    pub of: String,
+    /// What the environment is called, such as "staging": lowercase
+    /// letters, digits and hyphens. Applications in the namespace whose
+    /// environments share a name can reach each other.
+    pub name: String,
+    /// Whether anyone with its address can open it. Left false, people
+    /// sign in first, and only those the namespace lets see its
+    /// environments get through (reconcile/gate.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub public: bool,
 }
 
 /// How a new image reaches the application.
@@ -1013,6 +1038,23 @@ pub fn labels(name: &str) -> BTreeMap<String, String> {
         ("app.kubernetes.io/name".to_string(), name.to_string()),
         ("app.kubernetes.io/managed-by".to_string(), "cirrus".to_string()),
     ])
+}
+
+/// The labels on an application's pods, its migrations' included,
+/// beyond the ones that say whose they are: the environment it is,
+/// which the policy keeping environments apart selects on
+/// (reconcile/separation.rs).
+pub fn pod_labels(app: &WebApplication) -> BTreeMap<String, String> {
+    app.spec
+        .environment
+        .iter()
+        .map(|environment| {
+            (
+                crate::reconcile::separation::ENVIRONMENT_LABEL.to_string(),
+                environment.name.clone(),
+            )
+        })
+        .collect()
 }
 
 pub fn selector(name: &str) -> BTreeMap<String, String> {

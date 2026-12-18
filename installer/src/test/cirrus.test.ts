@@ -20,7 +20,9 @@ import {
   AUTHENTIK_PREFIX,
   CLUSTER_GROUP_PREFIX,
 } from "../cli/commands/ClusterSignIn.ts";
+import { GATEWAY_API_EXPERIMENTAL } from "../cli/commands/Cilium.ts";
 import { buildPackageCommands } from "../cli/commands/Helm.ts";
+import { OAUTH2_PROXY_IMAGE } from "../cli/commands/OAuth2Proxy.ts";
 import { getPackage, resolveInstallOrder } from "../cli/commands/packages.ts";
 import { DNS_NAMESPACE } from "../util/dns.ts";
 import { checkConfiguration } from "../runners/preflight.ts";
@@ -652,3 +654,32 @@ describe("the ExternalDNS instances Cirrus runs", () => {
     assert.ok(CIRRUS.values!.includes("domain.main"));
   });
 });
+
+describe("the sign-in Cirrus puts in front of environments", () => {
+  const gate = readFileSync(
+    new URL("../../../operators/cirrus/src/reconcile/gate.rs", import.meta.url),
+    "utf8",
+  );
+
+  it("may let a namespace's routes name its proxy", async () => {
+    const role = (await render("embed://operators/cirrus/Cirrus.rbac.yaml")).find(
+      (each) => each.kind === "ClusterRole" && each.metadata.name === "cirrus",
+    );
+    const rule = role.rules.find((each: any) => each.resources.includes("referencegrants"));
+
+    assert.deepEqual(rule.apiGroups, ["gateway.networking.k8s.io"]);
+    assert.ok(rule.verbs.includes("create") && rule.verbs.includes("delete"));
+  });
+
+  it("runs the oauth2-proxy the installer's own gates run", () => {
+    assert.equal(gate.match(/pub const DEFAULT_IMAGE: &str = "([^"]+)"/)?.[1], OAUTH2_PROXY_IMAGE);
+  });
+
+  it("asks through a filter the installed HTTPRoute has", () => {
+    // Cirrus refuses to write the route without it, so an environment
+    // would never be served
+    assert.match(gate, /"type": "ExternalAuth"/);
+    assert.ok(GATEWAY_API_EXPERIMENTAL.includes("httproutes"));
+  });
+});
+

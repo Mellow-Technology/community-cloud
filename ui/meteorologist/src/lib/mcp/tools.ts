@@ -199,6 +199,8 @@ export function describeApplication(app: WebApplication, publicUrl: string): Rec
       ref: spec.source.github.ref,
       tags: spec.source.github.tags,
     },
+    // The application it's a copy of, for looking at changes first
+    environment: spec.environment,
     latestRelease: app.status?.release,
     // Under "promote" it runs promotedRelease, and latestRelease waits
     releasePolicy: releasePolicy(app),

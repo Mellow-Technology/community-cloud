@@ -277,13 +277,28 @@ export function WebApplicationForm({
       title: "Where it lives",
       body: (
         <div className={styles.fields}>
+          {form.environmentOf !== "" && !editing && (
+            <Alert tone="primary" title={`The ${form.environmentName} environment of ${form.environmentOf}`}>
+              It starts from {form.environmentOf}&apos;s settings, with a database, bucket and queue of its own, all
+              empty. Its secrets need values here: {form.environmentOf}&apos;s aren&apos;t copied, so a test key can be
+              given where the live one would charge or email real people. It has no hostname until you give it one.
+              Other applications in {form.namespace} can&apos;t connect to it, nor it to them, unless they&apos;re in
+              the {form.environmentName} environment too.
+            </Alert>
+          )}
           <SelectField
             label="Namespace"
             required
-            disabled={editing}
+            disabled={editing || form.environmentOf !== ""}
             value={form.namespace}
             error={shownErrors.namespace}
-            hint={editing ? "An application can't move between namespaces." : undefined}
+            hint={
+              editing
+                ? "An application can't move between namespaces."
+                : form.environmentOf !== ""
+                  ? `An environment lives beside its application, in ${form.namespace}.`
+                  : undefined
+            }
             onChange={(event) => {
               const chosen = namespaces.find((choice) => choice.name === event.target.value);
               setForm((current) => ({ ...current, namespace: event.target.value, ...soleConnection(chosen) }));
@@ -701,6 +716,21 @@ export function WebApplicationForm({
               : "Point its DNS at the cluster first."}{" "}
             Leave this empty for an application only other workloads talk to.
           </p>
+          {form.environmentOf !== "" && (
+            <Switch
+              label="Anyone with its address can open it"
+              checked={form.environmentPublic}
+              onChange={(event) => set("environmentPublic", event.target.checked)}
+              description={
+                <>
+                  Left off, people sign in with their Community Cloud account before any of its hostnames answer, and
+                  only {form.namespace || "the namespace"}&apos;s people get through. Turn it on for a copy a client
+                  without an account has to see, or one another service calls: a webhook can&apos;t sign in. The
+                  application is told who&apos;s asking in the <code>X-Auth-Request-Email</code> header.
+                </>
+              }
+            />
+          )}
           <ListEditor
             label="Hostnames"
             values={form.hostnames}
@@ -1067,7 +1097,7 @@ export function WebApplicationForm({
         problems={errors}
         attempted={attempted}
         error={saveError}
-        submitLabel={editing ? "Save changes" : "Create application"}
+        submitLabel={editing ? "Save changes" : form.environmentOf !== "" ? "Create environment" : "Create application"}
         saving={saving}
         cancelHref={editing ? `/apps/${encodeURIComponent(form.namespace)}/${encodeURIComponent(form.name)}` : "/apps"}
       >

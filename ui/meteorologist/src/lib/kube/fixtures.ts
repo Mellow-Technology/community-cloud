@@ -943,6 +943,7 @@ function seed(): FixtureStore {
       uid: "fixture-shop-staging",
     },
     spec: {
+      environment: { of: "shop", name: "staging" },
       image: { repository: "registry.gitlab.com/acme/shop", tag: "main" },
       port: 3000,
       hostnames: ["staging.shop.example.org"],
@@ -960,6 +961,8 @@ function seed(): FixtureStore {
     status: {
       observedGeneration: 1,
       conditions: [
+        condition("Separated", true, "Separated"),
+        condition("SignInRequired", true, "Required", "people in k8s-org-acme-owner can open it, once signed in"),
         condition("Provisioned", true, "Provisioned"),
         condition("WebhookRegistered", true, "Registered"),
         condition("ReleaseChecked", true, "Checked"),

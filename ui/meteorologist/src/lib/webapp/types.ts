@@ -233,6 +233,10 @@ export interface WebApplicationSpec {
   rabbitmq?: RabbitMqSpec;
   migrations?: MigrationsSpec;
   source?: SourceSpec;
+  // The application it's an environment of, and what the environment
+  // is called
+  // is called. One that isn't public is behind a sign-in
+  environment?: { of: string; name: string; public?: boolean };
   // How new images reach it; left out, as soon as they're found
   release?: ReleaseSpec;
   // Whether the image's labels may fill in what the spec leaves out;

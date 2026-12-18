@@ -95,6 +95,22 @@ pub struct Settings {
     /// The same Authentik as people reach it, which is where an
     /// invitation's link leads. Without it nobody can be invited.
     pub authentik_public_url: Option<String>,
+    /// Where the proxies in front of environments run, with the client
+    /// they sign in to Authentik as (reconcile/gate.rs): beside Cirrus.
+    /// CIRRUS_GATE_NAMESPACE.
+    pub gate_namespace: String,
+    /// The Secret there holding that client's ID and secret, which the
+    /// installer makes: CIRRUS_GATE_SECRET.
+    pub gate_secret: String,
+    /// The client's application in Authentik, by slug, which is also
+    /// what its provider is called: CIRRUS_GATE_SLUG.
+    pub gate_slug: String,
+    /// The oauth2-proxy image the proxies run: CIRRUS_GATE_IMAGE.
+    pub gate_image: String,
+    /// The group the cluster's admins are in, who are the people let
+    /// in to the environments of a namespace in no organization:
+    /// CIRRUS_ADMIN_GROUP.
+    pub admin_group: String,
     /// The cluster's mailer (mailer/), which emails invitations.
     /// Without one Authentik does, in its own words.
     pub mailer_url: Option<String>,
@@ -209,6 +225,12 @@ impl Default for Settings {
             dns_resolvers: Vec::new(),
             authentik_url: "http://authentik-server.cc-office.svc.cluster.local".to_string(),
             authentik_public_url: None,
+            gate_namespace: "community-cloud".to_string(),
+            gate_secret: "cirrus-environments-oidc".to_string(),
+            gate_slug: "community-cloud-environments".to_string(),
+            gate_image: crate::reconcile::gate::DEFAULT_IMAGE.to_string(),
+            // The installer's default for the cluster's admins
+            admin_group: "k8s-admins".to_string(),
             mailer_url: None,
             outbound_allow: crate::outbound::Policy::default(),
         }
@@ -325,6 +347,11 @@ impl Settings {
                 .ok()
                 .map(|v| v.trim().trim_end_matches('/').to_string())
                 .filter(|v| !v.is_empty()),
+            gate_namespace: read("CIRRUS_GATE_NAMESPACE", defaults.gate_namespace),
+            gate_secret: read("CIRRUS_GATE_SECRET", defaults.gate_secret),
+            gate_slug: read("CIRRUS_GATE_SLUG", defaults.gate_slug),
+            gate_image: read("CIRRUS_GATE_IMAGE", defaults.gate_image),
+            admin_group: read("CIRRUS_ADMIN_GROUP", defaults.admin_group),
             mailer_url: env::var("CIRRUS_MAILER_URL")
                 .ok()
                 .map(|v| v.trim().trim_end_matches('/').to_string())

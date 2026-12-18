@@ -1027,6 +1027,145 @@ The `Promoted` condition says where it stands, and isn't part of
 | `Starting` | nothing has been promoted and nothing has run, so it starts from the newest |
 | `WrongRepository` | `promoted` is from another repository, so it stays on the image it has |
 
+### Environments
+
+An environment is a copy of an application where a change is looked at
+before the application gets it: a WebApplication of its own, in the
+same namespace, that names the one it's an environment of.
+
+```yaml
+apiVersion: community-cloud.technology/v1alpha1
+kind: WebApplication
+metadata:
+  name: shop-staging
+  namespace: team-a
+spec:
+  environment:
+    of: shop
+    name: staging
+  image:
+    repository: registry.gitlab.com/acme/shop
+  # ...and the rest, as for any application
+```
+
+It rolls out, migrates and is watched like any other, and has a
+database, bucket and queue of its own, since those are named after the
+application. Set `shop` to wait for promotion (above) and what
+`shop-staging` has been running is what's promoted to it. Being an
+environment adds four things:
+
+- **Its pods are labelled** `community-cloud.technology/environment:
+  staging`, its migrations' too.
+- **The network keeps it apart.** A CiliumNetworkPolicy,
+  `cirrus-environment-shop-staging`, refuses connections into the
+  environment from every other pod in the namespace and from other
+  namespaces (but the ones Cirrus trusts everywhere), and out of it to
+  the namespace's other applications. So `shop-staging` can't call
+  `shop`, nor the other way round.
+- **`shop` owns it**, so deleting `shop` deletes its environments and
+  what was made for them.
+- **People sign in to see it**, at every hostname it has; see
+  [who can open one](#who-can-open-an-environment).
+
+Applications whose environments share a name are in the same
+environment and reach each other: `shop-staging` calls `api-staging`,
+and not `api`.
+
+What isn't kept apart: the namespace's Postgres server and RabbitMQ
+broker are shared, and an environment is told from production there by
+its credentials alone. It reaches the internet as before, and so
+anything public, production's own address included. The Gateway isn't
+a pod, so the policy does nothing about who reaches an environment's
+hostnames; the sign-in below does.
+
+The policy is made of deny rules only, so it takes nothing away from
+what the namespace's own policy or an offering's allows the pods
+otherwise, and wins where they'd allow what it refuses.
+
+`spec.environment.of` has to name an application in the namespace that
+isn't an environment itself, and `name` is lowercase letters, digits
+and hyphens. One that doesn't is held back, with `Provisioned` saying
+why. The `Separated` condition says whether it's kept apart, and isn't
+part of `Ready`:
+
+| Reason | When |
+|---|---|
+| `Separated` | Cilium has taken the policy |
+| `Pending` | the policy is written and Cilium hasn't answered yet |
+| `Refused` | Cilium won't take the policy; the message says why |
+| `NoCilium` | the cluster has no Cilium, so nothing keeps it apart |
+| `NotWritten` | the policy couldn't be written |
+| `NotAnEnvironment` | `spec.environment` can't be acted on |
+
+#### Who can open an environment
+
+An environment's hostnames answer only to people who've signed in to
+Authentik and are let in. Its route asks first: Cilium's Envoy sends
+each request's cookie to an oauth2-proxy (Gateway API's `ExternalAuth`
+filter), and only a request the proxy answers 200 to reaches the
+environment. Everyone else is sent to Authentik to sign in and comes
+back to the address they asked for. `/oauth2` on each hostname is the
+proxy's own. The application is told who's asking in
+`X-Auth-Request-Email`, `X-Auth-Request-User` and
+`X-Auth-Request-Groups`, and whatever a browser sends under those
+names is replaced.
+
+There's one proxy for each namespace that has environments,
+`environments-<namespace>`, and it runs beside Cirrus, not in the
+namespace: the proxies all sign in as one Authentik client, whose
+secret a tenant shouldn't hold, and a tenant can't then edit their own
+proxy. A ReferenceGrant beside it lets that namespace's routes, and no
+other's, name it. Each has a session key of its own, so a session at
+one namespace's environments is none at another's, and since the
+cookie belongs to the hostname, each hostname is signed in to
+separately. It goes when the namespace's last environment behind it
+does.
+
+Who's let in, by group:
+
+- the groups in the namespace's
+  `community-cloud.technology/environment-groups` annotation, with
+  commas between, when a cluster admin has set it;
+- otherwise the namespace's organization's people, in any role;
+- otherwise the cluster's admins (`CIRRUS_ADMIN_GROUP`). Never
+  everyone with an account.
+
+Authentik only sends people back to addresses it's been given. Cirrus
+keeps that list on the client's provider as each environment's
+`https://<hostname>/oauth2/callback`, exactly, and takes one away with
+its environment.
+
+```yaml
+spec:
+  environment:
+    of: shop
+    name: demo
+    public: true   # anyone with the address; no sign-in
+```
+
+`public: true` leaves the sign-in off, for a copy someone without an
+account has to see or another service calls: a webhook can't sign in.
+
+It fails closed. An environment that's meant to be behind the sign-in
+and can't be gets no route at all, and the `SignInRequired` condition,
+which isn't part of `Ready`, says why:
+
+| Status | Reason | When |
+|---|---|---|
+| True | `Required` | its route asks the namespace's proxy; the message names the groups |
+| False | `Public` | `public: true` |
+| False | `NoHostnames` | it has no hostname, so there's nothing to open |
+| False | `NotSetUp` | the cluster has no client for it: the Secret `cirrus-environments-oidc` isn't beside Cirrus. Not served |
+| False | `Failed` | the proxy couldn't be made, or Authentik told. Not served |
+
+What it needs of the cluster, all of which the installer does: the
+client and its Secret (the `cirrus` package, once Authentik is
+installed and Cirrus has its account there), and an HTTPRoute
+definition with the `ExternalAuth` filter, which Gateway API 1.6 has
+only in its experimental channel (the `cilium` package). On a cluster
+without the field the route is refused, not written without it, and
+`Provisioned` says so. A proxy that's down has the Gateway answer 403.
+
 ### Where Cirrus will connect
 
 An application names its own forge (`source.gitlab.url` and the like)
@@ -1662,6 +1801,11 @@ names the installer uses.
 | `CIRRUS_HOSTNAME_OWNERSHIP` | `report`: a hostname outside its namespace's domains is served and said to be. `enforce` refuses it; `off` checks nothing. See [Whose hostname it is](#whose-hostname-it-is) |
 | `CIRRUS_AUTHENTIK_URL` | `http://authentik-server.cc-office.svc.cluster.local`, where Cirrus reaches Authentik, for [organizations'](#organizations) people |
 | `CIRRUS_AUTHENTIK_PUBLIC_URL` | unset: nobody can be invited. Where people reach it, for an invitation's link. The installer sets `https://{values.domain.auth}` |
+| `CIRRUS_ADMIN_GROUP` | `k8s-admins`: the group let in to the [environments](#who-can-open-an-environment) of a namespace in no organization. The installer sets `values.clusterAdminGroup` |
+| `CIRRUS_GATE_NAMESPACE` | `community-cloud`: where the proxies in front of environments run, and where the client's Secret is |
+| `CIRRUS_GATE_SECRET` | `cirrus-environments-oidc`: the Secret holding the client's ID (`username`) and secret (`password`) |
+| `CIRRUS_GATE_SLUG` | `community-cloud-environments`: the client's application and provider in Authentik |
+| `CIRRUS_GATE_IMAGE` | `quay.io/oauth2-proxy/oauth2-proxy:v7.15.5`: what the proxies run |
 | `CIRRUS_MAILER_URL` | unset: Authentik emails invitations. Where the [mailer](#the-mailer) is. The installer sets it when the `community-cloud` namespace has a mail server |
 | `CIRRUS_OUTBOUND_ALLOW` | nothing. The private addresses an application's forge or registry may be at: names, `*.` names and networks, with commas between. See [Where Cirrus will connect](#where-cirrus-will-connect) |
 | `CIRRUS_DNS_RESOLVERS` | the pod's own resolvers. Others to ask for a Domain's TXT record, by address, with commas between: `9.9.9.9, 10.0.0.2:5353` |

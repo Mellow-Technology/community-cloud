@@ -26,6 +26,21 @@ know about:
   (`src/lib/webapp/release.ts`), so only an image Cirrus found for
   that repository is ever run. See Cirrus's README, "Waiting to be
   promoted".
+- **Environments**: an application's page lists its environments
+  (`spec.environment`), copies of it where a change is looked at
+  first, each with its health and the commit it runs, and **Add an
+  environment** opens the new application form filled in from the
+  application (`src/lib/webapp/environments.ts`). The copy takes the
+  application's settings but not its hostnames, its offering or the
+  values of its secrets, which are asked for again so a test key can
+  go where the live one would reach real people. An environment's own
+  page says which application it's of and whether Cirrus has it kept
+  apart on the network, and deleting an application says its
+  environments go with it. An environment is behind a sign-in unless
+  its form's **Anyone with its address can open it** is on
+  (`spec.environment.public`); its page says who's let in, warns
+  when it's public, and says when it isn't served because the sign-in
+  couldn't be made. See Cirrus's README, "Environments".
 - **Namespaces**: which Community Cloud capabilities each namespace has,
   with a switch to turn each one on or off, or a label saying which it
   is for someone who can't change it. A capability is a label

@@ -101,7 +101,12 @@ pub fn build(app: &WebApplication, image: &str, env_from: &[String], env: &[EnvV
             active_deadline_seconds: Some(migrations.timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS)),
             template: PodTemplateSpec {
                 metadata: Some(ObjectMeta {
-                    labels: Some(job_labels(&name)),
+                    labels: Some(
+                        job_labels(&name)
+                            .into_iter()
+                            .chain(crate::crd::pod_labels(app))
+                            .collect(),
+                    ),
                     ..Default::default()
                 }),
                 spec: Some(PodSpec {

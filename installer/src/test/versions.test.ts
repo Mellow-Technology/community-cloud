@@ -81,6 +81,19 @@ describe("with nothing configured", () => {
 
     assert.deepEqual([...releases], ["gateway-api/v1.6.1/"]);
   });
+
+  it("takes HTTPRoute from the experimental channel, and nothing else", async () => {
+    // For the filter that puts an environment behind a sign-in
+    const text = await build("install-gateway-api", config);
+    const experimental = text.match(/crd\/experimental\/gateway\.networking\.k8s\.io_[a-z]+/g) ?? [];
+
+    // Each is named twice: where it's fetched from, and in what's
+    // said when it can't be
+    assert.deepEqual([...new Set(experimental)], ["crd/experimental/gateway.networking.k8s.io_httproutes"]);
+    assert.ok((text.match(/crd\/standard\//g) ?? []).length >= 7);
+    // And says what's in the way on a cluster that guards against it
+    assert.match(text, /safe-upgrades\.gateway\.networking\.k8s\.io/);
+  });
 });
 
 describe("with versions configured", () => {
