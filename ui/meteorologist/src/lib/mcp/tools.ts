@@ -26,7 +26,13 @@ import { dockerfileLabels, needsOf } from "../webapp/labels";
 import { sharedName } from "../webapp/names";
 import { givenVariables } from "../webapp/variables";
 import { appHref, requestedServices, specImage } from "../webapp/present";
-import { releasePolicy } from "../webapp/release";
+import {
+  DEFAULT_ENVIRONMENT,
+  environmentAppName,
+  environmentForm,
+  environmentNameProblem,
+} from "../webapp/environments";
+import { releasePolicy, withReleasePolicy } from "../webapp/release";
 import { KNOWN_APIS, speaksAll } from "../offerings/apis";
 import { PROTOCOLS, type ServiceOffering } from "../offerings/types";
 import type { WebApplication } from "../webapp/types";
@@ -233,6 +239,12 @@ const CHANGES_PROPERTIES: Record<string, unknown> = {
     required: ["repository"],
   },
   replicas: { type: "integer", minimum: 0 },
+  releasePolicy: {
+    type: "string",
+    enum: ["promote"],
+    description:
+      "Leave it out unless asked. \"promote\" has new images wait: Cirrus keeps running the one it has until a person promotes another in Meteorologist, usually what the application's staging environment has been running. Promoting, and going back to automatic, can't be done from here.",
+  },
   region: {
     type: ["string", "null"],
     description:
@@ -482,6 +494,19 @@ function changesFrom(args: Record<string, unknown>): ApplicationChanges | string
     return `${unknown.join(", ")} can't be set from here.${unknown.includes("hostnames") ? " A person gives an application its hostnames in Meteorologist." : ""}`;
   }
   return changes as ApplicationChanges;
+}
+
+/**
+ * The application, set to wait for promotion where the changes ask.
+ * Release settings aren't in the form, so this goes over what the form
+ * wrote. Only ever towards waiting: see ./changes.ts.
+ *
+ * @param app
+ * @param changes
+ * @returns
+ */
+function held(app: WebApplication, changes: ApplicationChanges): WebApplication {
+  return changes.releasePolicy === "promote" ? withReleasePolicy(app, "promote") : app;
 }
 
 // Arguments about waiting, which create and update take beside the
@@ -746,7 +771,7 @@ export const TOOLS: Tool[] = [
     name: "get_application",
     title: "Get an application",
     description:
-      'One web application: its settings, health, Cirrus\'s conditions, the latest release, and the Dockerfile LABEL for what it needs. With releasePolicy "promote" it runs promotedRelease and the latest release waits for a person to promote it.',
+      "One web application: its settings, health, Cirrus's conditions, the latest release, and the Dockerfile LABEL for what it needs. With releasePolicy \"promote\" it runs promotedRelease and the latest release waits for a person to promote it. An environment says which application it's of, and its SignInRequired condition who can open it.",
     inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: async (context, args) => {
@@ -792,6 +817,63 @@ export const TOOLS: Tool[] = [
         ...invalid,
       ];
       if (problems.length > 0) return refusal(`Nothing was made:\n- ${problems.join("\n- ")}`);
+      const created = await context.kube.createWebApplication(held(fromForm(form), changes));
+      if (args.wait !== true) {
+        return answer({ created: true, ...describeApplication(created, context.publicUrl) });
+      }
+      const outcome = await waitFor(context, name, waitSeconds(args), created.metadata.generation);
+      return answer({
+        created: true,
+        rollout: rolloutSummary(outcome),
+        ...describeApplication(outcome.app, context.publicUrl),
+      });
+    },
+  },
+  {
+    name: "create_environment",
+    title: "Create an environment of an application",
+    description:
+      "Makes a copy of an application to look at a change in before the application gets it, such as staging. It's an application of its own, called <of>-<environment>, started from the application's settings, with a database, bucket and queue of its own, all empty, and one copy running. Its secrets are asked for again and have no values: a person sets them in Meteorologist, so a test key can go where the live one would reach real people, and Cirrus holds the rollout until they have. Cirrus keeps it apart from the namespace's other applications on the network, and deletes it with its application. It has no hostname; once a person gives it one, people sign in to open it, and making it public is a person's to do too. Change it afterwards with update_application.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        of: { type: "string", description: "The application it's a copy of, which can't be an environment itself." },
+        environment: {
+          type: "string",
+          description: `What the environment is called: lower-case letters, digits and hyphens. ${DEFAULT_ENVIRONMENT} unless said. Applications whose environments share a name can reach each other.`,
+        },
+        ...WAIT_PROPERTIES,
+      },
+      required: ["of"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    run: async (context, args) => {
+      const of = typeof args.of === "string" ? args.of.trim() : "";
+      if (of === "") return refusal("Say which application it's an environment of.");
+      const unknown = Object.keys(args).filter(
+        (field) => !["of", "environment", ...Object.keys(WAIT_PROPERTIES)].includes(field),
+      );
+      if (unknown.length > 0) {
+        return refusal(
+          `${unknown.join(", ")} can't be set here. An environment starts as a copy; change it afterwards with update_application.`,
+        );
+      }
+      const environment = typeof args.environment === "string" ? args.environment.trim() : DEFAULT_ENVIRONMENT;
+      const badName = environmentNameProblem(environment);
+      if (badName !== undefined) return refusal(badName);
+      const source = await find(context, of);
+      if (source === undefined) return refusal(`There's no application called ${of} in ${context.namespace}.`);
+      if (source.spec.environment !== undefined) {
+        return refusal(
+          `${of} is itself the ${source.spec.environment.name} environment of ${source.spec.environment.of}. Make the environment of ${source.spec.environment.of}.`,
+        );
+      }
+      const name = environmentAppName(of, environment);
+      if ((await find(context, name)) !== undefined) {
+        return refusal(`There's already an application called ${name} in ${context.namespace}.`);
+      }
+      const { form, problems } = applyChanges(environmentForm(source, environment), {});
+      if (problems.length > 0) return refusal(`Nothing was made:\n- ${problems.join("\n- ")}`);
       const created = await context.kube.createWebApplication(fromForm(form));
       if (args.wait !== true) {
         return answer({ created: true, ...describeApplication(created, context.publicUrl) });
@@ -830,7 +912,7 @@ export const TOOLS: Tool[] = [
         try {
           // Over the resource as it was read, so its resourceVersion
           // makes the write fail if anyone changed it since
-          const saved = await context.kube.replaceWebApplication(fromForm(form, current));
+          const saved = await context.kube.replaceWebApplication(held(fromForm(form, current), changes));
           if (args.wait !== true) {
             return answer({ updated: true, ...describeApplication(saved, context.publicUrl) });
           }

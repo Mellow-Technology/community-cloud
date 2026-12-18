@@ -702,8 +702,8 @@ secret ones by name, and use them through `shared`.
 
 `/mcp` is an [MCP](https://modelcontextprotocol.io) server that lets
 an AI agent, such as Claude Code working in a project's repository,
-manage one namespace's applications. It has nine tools (in
-`src/lib/mcp/tools.ts`), six for applications and three for
+manage one namespace's applications. It has ten tools (in
+`src/lib/mcp/tools.ts`), seven for applications and three for
 offerings:
 
 - `get_capabilities`, what Cirrus can give applications in this
@@ -729,8 +729,13 @@ offerings:
 - `create_application`, which works out nothing itself: the agent
   reads the project's files for what it needs, guided by the server's
   instructions (`src/lib/mcp/instructions.ts`)
+- `create_environment`, which makes a copy of an application, such
+  as staging, as **Add an environment** does: the application's
+  settings, no hostname, and its secrets asked for again without
+  values. Making one open without signing in is left to a person
 - `update_application`, which changes the fields it's given and only
-  those
+  those. `releasePolicy: "promote"` has new images wait for a person;
+  promoting one, and going back to automatic, aren't done from here
 - `wait_for_rollout`, which waits until Cirrus has rolled out the
   latest change and it's healthy, or it fails, or the time runs out
   (five minutes unless asked, ten at most), saying what Cirrus is

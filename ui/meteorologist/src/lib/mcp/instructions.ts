@@ -92,4 +92,8 @@ How volumes work:
 
 To see a change through, pass wait: true to create_application or update_application, or call wait_for_rollout: it answers once the application is healthy or has failed, saying what Cirrus is doing as it goes. If the time runs out, it's still going; call wait_for_rollout again. A failure's message says why, such as a migration that exited with an error.
 
-What's left to a person in Meteorologist: hostnames (an application made here is only reachable inside the cluster until it has one), deleting, turning a service off, changing a volume, setting secrets' values, and sharing an offering with other namespaces, giving it a Secret, or taking it away. Say so, with the application's page link, when one of those is needed.`;
+Environments and releases:
+- create_environment makes a copy of an application, such as staging, to try a change in first. It's an application called <of>-<environment> with its own empty database, bucket and queue, kept apart from the rest of the namespace on the network. Its secrets have no values until a person sets them. Deploy to it as to any application.
+- releasePolicy "promote" on an application has new images wait until a person promotes one in Meteorologist, usually what its staging environment has been running. Use it when asked for releases to be held or approved; you can't promote one or go back to automatic.
+
+What's left to a person in Meteorologist: hostnames (an application made here is only reachable inside the cluster until it has one), promoting a release, going back to automatic releases, making an environment open without signing in, deleting, turning a service off, changing a volume, setting secrets' values, and sharing an offering with other namespaces, giving it a Secret, or taking it away. Say so, with the application's page link, when one of those is needed.`;
