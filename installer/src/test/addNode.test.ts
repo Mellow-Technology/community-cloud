@@ -20,6 +20,7 @@ import { ADD_NODE_PIPELINE, addNode } from "../runners/addNode.ts";
 import { CommandTarget } from "../cli/commands/Command.ts";
 import { INSTALL_PIPELINE } from "../runners/install.ts";
 import { buildPlan } from "../pipeline/plan.ts";
+import { BuildNodeCommands } from "../cli/commands/BuildNode.ts";
 import { getBundleNames } from "../cli/commands/bundles.ts";
 import { paperFleet } from "../pipeline/fleet.ts";
 import { FIXTURE_CONFIG, configFrom, withoutConsole } from "./helpers.ts";
@@ -55,6 +56,22 @@ describe("the bundles adding a node runs", () => {
     const dropped = perNode.filter((name) => !ADD_NODE_PIPELINE.includes(name));
 
     assert.deepEqual(dropped, []);
+  });
+
+  it("gives a build node its profile once it's been kept for builds", () => {
+    // The taint comes with nodeLabels. Without the profile after it,
+    // Cirrus would move builds there and run them with AppArmor off
+    for (const pipeline of [ADD_NODE_PIPELINE, INSTALL_PIPELINE]) {
+      assert.ok(pipeline.includes("build-node"));
+      assert.ok(pipeline.indexOf("build-node") > pipeline.indexOf("nodeLabels"));
+    }
+  });
+
+  it("leaves a node without the build role alone", () => {
+    for (const command of BuildNodeCommands) {
+      assert.equal(command.skipWhen!({} as any, { node: { roles: ["worker"] } }), true, command.name);
+      assert.equal(command.skipWhen!({} as any, { node: { roles: ["build"] } }), false, command.name);
+    }
   });
 
   it("checks the cluster is up first, and that the node joined last", () => {

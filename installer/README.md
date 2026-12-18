@@ -1768,9 +1768,14 @@ one machine a member:
 
 ```
 cluster-online → preflight → base → network → nebula → gpu
-              → registries → lvm → k3s → nodeLabels
+              → registries → lvm → k3s → nodeLabels → build-node
               → gateway-addresses → nvidia → amd → node-joined
 ```
+
+`build-node` does nothing unless the node has the `build` role, and
+then gives it the AppArmor profile builds run under, straight after
+`nodeLabels` has kept everything else off it
+([Builds](../docs/builds.md)).
 
 `gateway-addresses` is the one exception, because a gateway node
 usually comes with an address of its own and nothing reaches the

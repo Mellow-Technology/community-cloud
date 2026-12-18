@@ -106,7 +106,7 @@ cluster in service.
 | `gateway-addresses` | The address pool and the cluster Gateway brought up to date, run by add-node |
 | `lvm` | Volume groups for TopoLVM to carve volumes from |
 | `gpu` | What video hardware a node has, and whether its tooling is installed |
-| `build-node` | On nodes with the `build` role: the `cc-buildkit` AppArmor profile, loaded, and a label telling Cirrus it's there. See [Builds](builds.md) |
+| `build-node` | On nodes with the `build` role: the `cc-buildkit` AppArmor profile, loaded, and a label telling Cirrus it's there. Part of `install` and `add-node`, and does nothing on other nodes. See [Builds](builds.md) |
 | `nvidia` | The NVIDIA runtime on nodes with NVIDIA hardware, and the device plugin that lets pods ask for a card |
 | `amd` | AMD's device plugin, on nodes whose amdgpu driver works, so pods can ask for a card |
 | `nodeLabels` | Roles, labels, region and zone, and what was detected |
@@ -537,7 +537,7 @@ Enabled under `packages` in the configuration: `cert-manager`,
 
 `community-cloud install` runs all of it, as one pipeline: `preflight`,
 `base`, `network`, `gpu`, `registries`, `lvm`, `k3s`, `nodeLabels`,
-`placement`, `cilium`, `gateway`, `helm`, `nvidia`, `amd`,
+`build-node`, `placement`, `cilium`, `gateway`, `helm`, `nvidia`, `amd`,
 `helm-charts`, `dns`, `cluster`.
 In stages:
 

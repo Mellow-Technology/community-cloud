@@ -48,15 +48,19 @@ import { loadPlugins } from "../plugins/registry.ts";
  *  9. lvm            — volume groups, before anything wants storage
  * 10. k3s            — the agent joins, on its mesh address if it has one
  * 11. nodeLabels     — the node described to the cluster
- * 12. gateway-addresses — the pool and the cluster Gateway brought up
+ * 12. build-node     — on a node with the build role, the AppArmor
+ *                      profile builds run under. After nodeLabels has
+ *                      tainted it, and with it, so a build node is
+ *                      never left running builds with AppArmor off
+ * 13. gateway-addresses — the pool and the cluster Gateway brought up
  *                     to date, for a gateway node with an address of
  *                     its own. The one cluster-wide step, and only
  *                     the part of "gateway" that is about addresses.
- * 13. nvidia         — the runtime and the device plugin, which restarts
+ * 14. nvidia         — the runtime and the device plugin, which restarts
  *                      K3s on a node with NVIDIA hardware
- * 14. amd            — the device plugin, on a node whose amdgpu driver
+ * 15. amd            — the device plugin, on a node whose amdgpu driver
  *                      works
- * 15. node-joined    — the cluster's own word that it worked
+ * 16. node-joined    — the cluster's own word that it worked
  *
  * nebula-network isn't here: the mesh's roles belong to the cluster,
  * and were made when it was installed. Enrolling looks them up.
@@ -73,6 +77,7 @@ export const ADD_NODE_PIPELINE = [
   "lvm",
   "k3s",
   "nodeLabels",
+  "build-node",
   "gateway-addresses",
   "nvidia",
   "amd",
