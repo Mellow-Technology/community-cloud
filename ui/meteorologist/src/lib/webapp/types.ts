@@ -233,6 +233,8 @@ export interface WebApplicationSpec {
   rabbitmq?: RabbitMqSpec;
   migrations?: MigrationsSpec;
   source?: SourceSpec;
+  // How new images reach it; left out, as soon as they're found
+  release?: ReleaseSpec;
   // Whether the image's labels may fill in what the spec leaves out;
   // on unless false
   detect?: boolean;
@@ -243,6 +245,12 @@ export interface Release {
   tag: string;
   digest?: string;
   repository: string;
+}
+
+export interface ReleaseSpec {
+  policy?: "automatic" | "promote";
+  // The release it runs while it waits to be promoted
+  promoted?: Release;
 }
 
 export interface WebhookStatus {

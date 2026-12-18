@@ -84,7 +84,8 @@ server's pruning would.
 `kubectl get webapp` shows the deployed image, readiness and address.
 `kubectl describe webapp shop` shows the conditions — `Provisioned`,
 `RolledOut`, `Healthy`, `WebhookRegistered`, `ReleaseChecked` and
-`Ready` — and what each is waiting on.
+`Ready` — and what each is waiting on. One that waits for its releases
+to be promoted has `Promoted` too (see "Waiting to be promoted").
 
 `Ready` means Cirrus has done its part: everything is provisioned and
 the newest image rolled out. `Healthy` is how the pods are doing
@@ -977,6 +978,54 @@ GitLab has no webhook for an image being pushed, so Cirrus listens for
    image. The old version keeps serving while the Job runs.
 4. Once the Job completes, the Deployment gets the new image, by
    digest.
+
+### Waiting to be promoted
+
+An application takes each new image as soon as Cirrus finds it, unless
+it's told to wait:
+
+```yaml
+spec:
+  release:
+    policy: promote
+    promoted:
+      repository: registry.gitlab.com/acme/shop
+      commit: 4f2a9c1e
+      tag: 4f2a9c1e
+      digest: sha256:9b1c…
+```
+
+With `policy: promote`, new images are still found and recorded in
+`status.release`, and nothing is rolled out for them. The application
+runs the release in `promoted`, and promoting is changing it: to the
+application's own `status.release`, or to the one another application
+built from the same repository has been running, such as a copy that
+follows the same branch and is looked at first. Meteorologist's
+**Promote** does either. Migrations run for a promoted image as for
+any other.
+
+- **Turning it on moves nothing.** With no `promoted`, the application
+  stays on the image it's running. Only one that has run nothing yet
+  starts from the newest.
+- **`promoted` has to be an image from `spec.image.repository`.** One
+  from elsewhere is left alone, and the `Promoted` condition says so
+  (`WrongRepository`).
+- **Going back is promoting an older release.** Its migrations run
+  again, and whatever a newer one's did to the database isn't undone.
+- **Anyone who can change the WebApplication can promote**, since it's
+  a change to its spec.
+- Back on `automatic`, or with `release` left out, `promoted` is
+  ignored and the newest image rolls out.
+
+The `Promoted` condition says where it stands, and isn't part of
+`Ready`:
+
+| Reason | When |
+|---|---|
+| `Promoted` | it runs what was promoted; the message names the newest image found, when that's another |
+| `Held` | nothing has been promoted, so it stays on the image it has |
+| `Starting` | nothing has been promoted and nothing has run, so it starts from the newest |
+| `WrongRepository` | `promoted` is from another repository, so it stays on the image it has |
 
 ### Where Cirrus will connect
 

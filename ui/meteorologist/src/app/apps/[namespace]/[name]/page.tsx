@@ -25,6 +25,7 @@ import { HealthBadge } from "@/components/HealthBadge";
 import { LiveRefresh } from "@/components/LiveRefresh";
 import { PageHeader } from "@/components/PageHeader";
 import { ProjectBuild } from "@/components/ProjectBuild";
+import { ReleaseControl } from "@/components/ReleaseControl";
 import { ForgejoBuild } from "@/components/ForgejoBuild";
 import { GitHubBuild } from "@/components/GitHubBuild";
 import styles from "@/components/page.module.scss";
@@ -40,6 +41,7 @@ import { allHeld, describeGpu, gpuSharing, gpuSupply } from "@/lib/webapp/gpu";
 import { readCapabilities } from "@/lib/mcp/capabilities";
 import { appHealth, unheldHostnames } from "@/lib/webapp/health";
 import { portLabel, requestedServices, specImage } from "@/lib/webapp/present";
+import { promotionCandidates, releaseName, releaseState } from "@/lib/webapp/release";
 import { GROUP, PLURAL, STORAGE_TYPES, type StorageType } from "@/lib/webapp/types";
 import { when } from "@/lib/format";
 import { bucketHref, bucketName } from "@/lib/storage/present";
@@ -85,19 +87,23 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
   const kube = await getKube();
   const allowed = (verb: string) =>
     kube.canI({ verb, resource: PLURAL, group: GROUP, namespace: decodeURIComponent(namespace) }).catch(() => false);
-  const [found, certificates, builds, canEdit, canDelete, capabilities, buckets, identities] = await Promise.all([
-    settle(() => kube.getWebApplication(decodeURIComponent(namespace), decodeURIComponent(name))),
-    settle(() => kube.listCertificates(decodeURIComponent(namespace))),
-    settle(() => kube.getConfigMap(decodeURIComponent(namespace), BUILDS_CONFIG_MAP)),
-    allowed("update"),
-    allowed("delete"),
-    // Cirrus's report, for how many GPUs there are and how many are held
-    settle(() => readCapabilities(kube, decodeURIComponent(namespace))),
-    // The bucket and S3 user Cirrus made for it, to link; refused or
-    // missing, they're just not linked
-    settle(() => kube.listBuckets(decodeURIComponent(namespace))),
-    settle(() => kube.listS3Identities(decodeURIComponent(namespace))),
-  ]);
+  const [found, certificates, builds, canEdit, canDelete, capabilities, buckets, identities, siblings] =
+    await Promise.all([
+      settle(() => kube.getWebApplication(decodeURIComponent(namespace), decodeURIComponent(name))),
+      settle(() => kube.listCertificates(decodeURIComponent(namespace))),
+      settle(() => kube.getConfigMap(decodeURIComponent(namespace), BUILDS_CONFIG_MAP)),
+      allowed("update"),
+      allowed("delete"),
+      // Cirrus's report, for how many GPUs there are and how many are held
+      settle(() => readCapabilities(kube, decodeURIComponent(namespace))),
+      // The bucket and S3 user Cirrus made for it, to link; refused or
+      // missing, they're just not linked
+      settle(() => kube.listBuckets(decodeURIComponent(namespace))),
+      settle(() => kube.listS3Identities(decodeURIComponent(namespace))),
+      // The namespace's other applications, for a release one of them
+      // runs that could be promoted to this one
+      settle(() => kube.listWebApplications(decodeURIComponent(namespace))),
+    ]);
 
   if (!found.ok) {
     if (isNotFound(found.error)) {
@@ -114,6 +120,8 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
   const app = found.value;
   const health = appHealth(app);
   const forge = forgeStatus(app);
+  const releases = releaseState(app);
+  const candidates = promotionCandidates(app, siblings.ok ? siblings.value : []);
   const unheld = unheldHostnames(app);
   const certificate = certificates.ok ? certificateStatus(app, findCertificate(app, certificates.value)) : undefined;
   const status = app.status;
@@ -216,6 +224,57 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
             ]}
           />
         </Card>
+
+        {(app.spec.source !== undefined || releases.policy === "promote") && (
+          <Card title="Releases" level={2}>
+            {releases.problem !== undefined && (
+              <Alert tone="danger" title="What was promoted can't be run" className={styles.stats}>
+                {releases.problem}
+              </Alert>
+            )}
+            <DetailList
+              items={[
+                {
+                  label: "New images",
+                  value:
+                    releases.policy === "promote" ? "Wait to be promoted" : "Rolled out as soon as Cirrus finds them",
+                },
+                {
+                  label: "Held at",
+                  value:
+                    releases.policy !== "promote" ? undefined : releases.promoted ? (
+                      <>
+                        Commit <code>{releaseName(releases.promoted)}</code>
+                      </>
+                    ) : (
+                      "The image it's running"
+                    ),
+                },
+                {
+                  label: "Newest found",
+                  value:
+                    releases.policy !== "promote" ? undefined : releases.waiting ? (
+                      <>
+                        Commit <code>{releaseName(releases.waiting)}</code>, which hasn&apos;t been promoted
+                      </>
+                    ) : (
+                      "Nothing but what it's held at"
+                    ),
+                },
+              ]}
+            />
+            {canEdit && (
+              <ReleaseControl
+                namespace={appNamespace}
+                name={app.metadata.name}
+                policy={releases.policy}
+                candidates={candidates}
+                waiting={releases.waiting && releaseName(releases.waiting)}
+                migrates={app.spec.migrations !== undefined}
+              />
+            )}
+          </Card>
+        )}
 
         <Card title="Asks for" level={2}>
           <DetailList

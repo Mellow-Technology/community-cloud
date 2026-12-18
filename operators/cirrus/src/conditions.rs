@@ -30,6 +30,12 @@ pub const VOLUMES_PLACED: &str = "VolumesPlaced";
 /// True with a reason other than "Accepted" when one is served but not
 /// held, which a cluster enforcing that would refuse.
 pub const HOSTNAMES: &str = "HostnamesAccepted";
+/// Where an application that waits for promotion stands
+/// (`spec.release`): True with what's waiting in the message, False
+/// when what was promoted can't be run. Not part of Ready, since it
+/// goes on running what it had. Not set for one that takes new images
+/// as they come.
+pub const PROMOTED: &str = "Promoted";
 /// A ServiceOffering's: whether its CiliumNetworkPolicy is in force,
 /// so `shareWith` is kept by the network and not only by who's given
 /// the address (offerings/policy.rs). Not part of Ready: an offering

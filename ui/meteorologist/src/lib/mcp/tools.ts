@@ -26,6 +26,7 @@ import { dockerfileLabels, needsOf } from "../webapp/labels";
 import { sharedName } from "../webapp/names";
 import { givenVariables } from "../webapp/variables";
 import { appHref, requestedServices, specImage } from "../webapp/present";
+import { releasePolicy } from "../webapp/release";
 import { KNOWN_APIS, speaksAll } from "../offerings/apis";
 import { PROTOCOLS, type ServiceOffering } from "../offerings/types";
 import type { WebApplication } from "../webapp/types";
@@ -199,6 +200,9 @@ export function describeApplication(app: WebApplication, publicUrl: string): Rec
       tags: spec.source.github.tags,
     },
     latestRelease: app.status?.release,
+    // Under "promote" it runs promotedRelease, and latestRelease waits
+    releasePolicy: releasePolicy(app),
+    promotedRelease: app.spec.release?.promoted,
     conditions: (app.status?.conditions ?? []).map(({ type, status, reason, message }) => ({
       type,
       status,
@@ -740,7 +744,7 @@ export const TOOLS: Tool[] = [
     name: "get_application",
     title: "Get an application",
     description:
-      "One web application: its settings, health, Cirrus's conditions, the latest release, and the Dockerfile LABEL for what it needs.",
+      'One web application: its settings, health, Cirrus\'s conditions, the latest release, and the Dockerfile LABEL for what it needs. With releasePolicy "promote" it runs promotedRelease and the latest release waits for a person to promote it.',
     inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: async (context, args) => {

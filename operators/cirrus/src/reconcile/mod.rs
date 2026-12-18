@@ -73,7 +73,8 @@ use kube::{Client, Resource, ResourceExt};
 use serde_json::json;
 
 use crate::conditions::{
-    self, HEALTHY, HOSTNAMES, LABELS_READ, PROVISIONED, READY, RELEASE_CHECKED, ROLLED_OUT, VOLUMES_PLACED, WEBHOOK,
+    self, HEALTHY, HOSTNAMES, LABELS_READ, PROMOTED, PROVISIONED, READY, RELEASE_CHECKED, ROLLED_OUT, VOLUMES_PLACED,
+    WEBHOOK,
 };
 use crate::crd::{DetectedStatus, WebApplication};
 use crate::domains::Domain;
@@ -301,6 +302,10 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
     let mut current = original.clone();
     current.status.get_or_insert_with(Default::default).release = release;
     let desired = current.desired_image();
+    match current.promotion() {
+        Some((ok, reason, message)) => conditions::set(&mut conditions, PROMOTED, ok, reason, message, generation),
+        None => conditions::remove(&mut conditions, PROMOTED),
+    }
 
     let mut detected = previous.detected.clone();
     let effective = if labels::enabled(original) {

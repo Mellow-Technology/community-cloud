@@ -15,6 +15,17 @@ know about:
   (see [Live status](#live-status)). For cluster admins it
   also shows the network map, without its tables, and choosing a site
   opens it on the map's own page.
+- **Releases**: an application's page says whether new images roll out
+  as Cirrus finds them or wait to be promoted (`spec.release`), and
+  someone who may edit it can switch between the two. One that waits
+  shows the commit it's held at and the newest found, with a
+  **Promote** button for each release it could be given: its own
+  newest, and what another application in the namespace built from the
+  same repository has finished rolling out, such as a staging copy.
+  What can be promoted is worked out again when the button is pressed
+  (`src/lib/webapp/release.ts`), so only an image Cirrus found for
+  that repository is ever run. See Cirrus's README, "Waiting to be
+  promoted".
 - **Namespaces**: which Community Cloud capabilities each namespace has,
   with a switch to turn each one on or off, or a label saying which it
   is for someone who can't change it. A capability is a label

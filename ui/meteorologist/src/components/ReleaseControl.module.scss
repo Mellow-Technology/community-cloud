@@ -1,0 +1,19 @@
+// The card is narrow and a release's button is long, so each button
+// takes a row of its own once two don't fit side by side
+.wrapper {
+  display: grid;
+  gap: var(--gm-space-2);
+  margin-top: var(--gm-space-4);
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gm-space-2);
+}
+
+.error {
+  margin: 0;
+  font-size: var(--gm-text-sm);
+  color: var(--gm-color-danger);
+}

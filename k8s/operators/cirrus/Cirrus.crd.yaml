@@ -373,6 +373,47 @@ spec:
                   leaves its pods waiting.
                 nullable: true
                 type: string
+              release:
+                description: |-
+                  How a new image reaches the application: as soon as it's found,
+                  or when someone promotes it. Left out, as soon as it's found.
+                nullable: true
+                properties:
+                  policy:
+                    default: automatic
+                    description: |-
+                      "automatic" rolls out the newest image as soon as it's found.
+                      "promote" keeps the application on the release in `promoted`
+                      until that changes, and still records the newest in the status.
+                    enum:
+                    - automatic
+                    - promote
+                    type: string
+                  promoted:
+                    description: |-
+                      The release to run under "promote". Its repository has to be the
+                      one `image` names. Left out, the application stays on the image
+                      it's running, so changing the policy alone moves nothing.
+                    nullable: true
+                    properties:
+                      commit:
+                        type: string
+                      digest:
+                        nullable: true
+                        type: string
+                      repository:
+                        description: |-
+                          The repository it was published to, so a release for an image
+                          the spec no longer names is ignored.
+                        type: string
+                      tag:
+                        type: string
+                    required:
+                    - commit
+                    - repository
+                    - tag
+                    type: object
+                type: object
               replicas:
                 default: 1
                 description: How many copies of the application to run.
