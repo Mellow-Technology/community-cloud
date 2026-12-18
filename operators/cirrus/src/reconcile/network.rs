@@ -60,9 +60,13 @@ async fn remove(ctx: &Context, namespace: &str, name: &str) -> Result<()> {
 /// Make the listeners and routes for the hostnames the application is
 /// given, or remove them when that's none. `port` is the Service's,
 /// which the route points at.
-pub async fn ensure(ctx: &Context, app: &WebApplication, port: i32) -> Result<Reached> {
+///
+/// `serve` false takes them all away, for an application that's meant
+/// to be behind a sign-in it can't be given. `gated` has its route ask
+/// the namespace's proxy first (gate.rs).
+pub async fn ensure(ctx: &Context, app: &WebApplication, port: i32, serve: bool, gated: bool) -> Result<Reached> {
     let (namespace, name) = super::identity(app);
-    if app.spec.hostnames.is_empty() {
+    if app.spec.hostnames.is_empty() || !serve {
         remove(ctx, &namespace, &name).await?;
         return Ok(Reached::default());
     }
@@ -98,8 +102,23 @@ pub async fn ensure(ctx: &Context, app: &WebApplication, port: i32) -> Result<Re
         return Ok(Reached { url: None, hostnames });
     }
 
-    for (kind, object) in build(app, &ctx.settings, port, &hostnames.served) {
-        resources::apply_dynamic(&ctx.client, kind, object).await?;
+    for (kind, object) in build(app, &ctx.settings, port, &hostnames.served, gated) {
+        if gated {
+            // A filter the API server doesn't know would be dropped,
+            // and the environment served to anyone. Refused, whatever
+            // route it had goes too: it may be one from when it was
+            // public
+            if let Err(error) = resources::apply_dynamic_strictly(&ctx.client, kind, object).await {
+                remove(ctx, &namespace, &name).await?;
+                return Err(Error::NotPermitted(format!(
+                    "it's to be behind a sign-in, and its route couldn't be written with one, so its hostnames \
+                     aren't served. The cluster's Gateway API may be without HTTPRoute's ExternalAuth filter, \
+                     which is in its experimental channel: {error}"
+                )));
+            }
+        } else {
+            resources::apply_dynamic(&ctx.client, kind, object).await?;
+        }
     }
     Ok(Reached {
         url: Some(format!("https://{}", hostnames.served[0])),
@@ -114,8 +133,14 @@ pub fn build(
     settings: &Settings,
     port: i32,
     hostnames: &[String],
+    gated: bool,
 ) -> Vec<(&'static resources::Kind, Value)> {
     let (namespace, name) = super::identity(app);
+    let rules = if gated {
+        super::gate::rules(&name, port, &namespace, settings)
+    } else {
+        json!([{ "backendRefs": [{ "name": name, "port": port }] }])
+    };
     let metadata = |object_name: String, annotations: Value| {
         json!({
             "name": object_name,
@@ -178,7 +203,7 @@ pub fn build(
                 "spec": {
                     "parentRefs": parents("https"),
                     "hostnames": hostnames,
-                    "rules": [{ "backendRefs": [{ "name": name, "port": port }] }],
+                    "rules": rules,
                 },
             }),
         ),
@@ -209,7 +234,7 @@ mod tests {
     fn a_listener_pair_per_hostname() {
         let mut app = app();
         app.spec.hostnames = vec!["shop.example.com".into(), "www.shop.example.com".into()];
-        let built = build(&app, &Settings::default(), 8080, &app.spec.hostnames);
+        let built = build(&app, &Settings::default(), 8080, &app.spec.hostnames, false);
         let listeners = built[0].1["spec"]["listeners"].as_array().unwrap();
         assert_eq!(listeners.len(), 4);
         assert_eq!(
@@ -225,7 +250,13 @@ mod tests {
     fn only_the_hostnames_it_was_given_are_listened_on() {
         let mut app = app();
         app.spec.hostnames = vec!["shop.example.com".into(), "bank.example".into()];
-        let built = build(&app, &Settings::default(), 8080, &["shop.example.com".to_string()]);
+        let built = build(
+            &app,
+            &Settings::default(),
+            8080,
+            &["shop.example.com".to_string()],
+            false,
+        );
         let listeners = built[0].1["spec"]["listeners"].as_array().unwrap();
         assert_eq!(listeners.len(), 2);
         // Nothing made names the one it wasn't given, so no certificate

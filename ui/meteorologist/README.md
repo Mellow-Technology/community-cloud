@@ -15,6 +15,32 @@ know about:
   (see [Live status](#live-status)). For cluster admins it
   also shows the network map, without its tables, and choosing a site
   opens it on the map's own page.
+- **Releases**: an application's page says whether new images roll out
+  as Cirrus finds them or wait to be promoted (`spec.release`), and
+  someone who may edit it can switch between the two. One that waits
+  shows the commit it's held at and the newest found, with a
+  **Promote** button for each release it could be given: its own
+  newest, and what another application in the namespace built from the
+  same repository has finished rolling out, such as a staging copy.
+  What can be promoted is worked out again when the button is pressed
+  (`src/lib/webapp/release.ts`), so only an image Cirrus found for
+  that repository is ever run. See Cirrus's README, "Waiting to be
+  promoted".
+- **Environments**: an application's page lists its environments
+  (`spec.environment`), copies of it where a change is looked at
+  first, each with its health and the commit it runs, and **Add an
+  environment** opens the new application form filled in from the
+  application (`src/lib/webapp/environments.ts`). The copy takes the
+  application's settings but not its hostnames, its offering or the
+  values of its secrets, which are asked for again so a test key can
+  go where the live one would reach real people. An environment's own
+  page says which application it's of and whether Cirrus has it kept
+  apart on the network, and deleting an application says its
+  environments go with it. An environment is behind a sign-in unless
+  its form's **Anyone with its address can open it** is on
+  (`spec.environment.public`); its page says who's let in, warns
+  when it's public, and says when it isn't served because the sign-in
+  couldn't be made. See Cirrus's README, "Environments".
 - **Namespaces**: which Community Cloud capabilities each namespace has,
   with a switch to turn each one on or off, or a label saying which it
   is for someone who can't change it. A capability is a label
@@ -676,8 +702,8 @@ secret ones by name, and use them through `shared`.
 
 `/mcp` is an [MCP](https://modelcontextprotocol.io) server that lets
 an AI agent, such as Claude Code working in a project's repository,
-manage one namespace's applications. It has nine tools (in
-`src/lib/mcp/tools.ts`), six for applications and three for
+manage one namespace's applications. It has ten tools (in
+`src/lib/mcp/tools.ts`), seven for applications and three for
 offerings:
 
 - `get_capabilities`, what Cirrus can give applications in this
@@ -703,8 +729,13 @@ offerings:
 - `create_application`, which works out nothing itself: the agent
   reads the project's files for what it needs, guided by the server's
   instructions (`src/lib/mcp/instructions.ts`)
+- `create_environment`, which makes a copy of an application, such
+  as staging, as **Add an environment** does: the application's
+  settings, no hostname, and its secrets asked for again without
+  values. Making one open without signing in is left to a person
 - `update_application`, which changes the fields it's given and only
-  those
+  those. `releasePolicy: "promote"` has new images wait for a person;
+  promoting one, and going back to automatic, aren't done from here
 - `wait_for_rollout`, which waits until Cirrus has rolled out the
   latest change and it's healthy, or it fails, or the time runs out
   (five minutes unless asked, ten at most), saying what Cirrus is

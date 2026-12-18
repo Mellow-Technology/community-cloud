@@ -52,6 +52,9 @@ import {
 } from "./Authentik.ts";
 import {
   buildCirrusAccountCommand,
+  buildEnvironmentsClientCommand,
+  buildEnvironmentsSecretCommand,
+  buildVerifyEnvironmentsClientCommand,
   buildCirrusTokenCommand,
   buildVerifyCirrusAccountCommand,
   CIRRUS_PACKAGE,
@@ -925,6 +928,11 @@ export function buildPackageCommands(
     commands.push(buildCirrusTokenCommand(definition.namespace));
     commands.push(buildCirrusAccountCommand(definition.namespace));
     commands.push(ifInstalled(buildVerifyCirrusAccountCommand(definition.namespace)));
+    // And the client its proxies in front of environments sign in as,
+    // which only an account can keep
+    commands.push(buildEnvironmentsSecretCommand(definition.namespace));
+    commands.push(buildEnvironmentsClientCommand(definition.namespace));
+    commands.push(ifInstalled(buildVerifyEnvironmentsClientCommand(definition.namespace)));
   }
 
   // Authentik's own name and look, once it's running

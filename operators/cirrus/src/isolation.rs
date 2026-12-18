@@ -251,14 +251,25 @@ fn ours(object: &kube::api::DynamicObject) -> bool {
 /// What Cilium says of a policy just written: whether it has taken it,
 /// or why it won't. Not yet, when it hasn't said within the wait, or
 /// the policy can't be read to find out.
-async fn answer(client: &Client, name: &str, applied: kube::api::DynamicObject) -> Result<bool, String> {
+///
+/// @param client
+/// @param namespace
+/// @param policy the policy's name
+/// @param applied the policy as it came back from being written
+/// @returns
+pub async fn answer(
+    client: &Client,
+    namespace: &str,
+    policy: &str,
+    applied: kube::api::DynamicObject,
+) -> Result<bool, String> {
     let mut taken = enforced(&applied.data["status"]);
     for _ in 0..ANSWER_POLLS {
         if taken != Ok(false) {
             break;
         }
         tokio::time::sleep(ANSWER_INTERVAL).await;
-        if let Ok(Some(found)) = resources::get_dynamic(client, &CILIUM_NETWORK_POLICY, name, POLICY).await {
+        if let Ok(Some(found)) = resources::get_dynamic(client, &CILIUM_NETWORK_POLICY, namespace, policy).await {
             taken = enforced(&found.data["status"]);
         }
     }
@@ -302,7 +313,7 @@ pub async fn ensure(client: &Client, settings: &Settings, name: &str, labels: &B
 
     let object = policy(name, &settings.trusted_namespaces);
     match resources::apply_dynamic(client, &CILIUM_NETWORK_POLICY, object).await {
-        Ok(applied) => match answer(client, name, applied).await {
+        Ok(applied) => match answer(client, name, POLICY, applied).await {
             Ok(true) => Isolation::new(IsolationState::Closed, None),
             Ok(false) => Isolation::new(
                 IsolationState::Failed,

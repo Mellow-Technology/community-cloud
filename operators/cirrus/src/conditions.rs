@@ -30,6 +30,24 @@ pub const VOLUMES_PLACED: &str = "VolumesPlaced";
 /// True with a reason other than "Accepted" when one is served but not
 /// held, which a cluster enforcing that would refuse.
 pub const HOSTNAMES: &str = "HostnamesAccepted";
+/// Where an application that waits for promotion stands
+/// (`spec.release`): True with what's waiting in the message, False
+/// when what was promoted can't be run. Not part of Ready, since it
+/// goes on running what it had. Not set for one that takes new images
+/// as they come.
+pub const PROMOTED: &str = "Promoted";
+/// Whether an application that's an environment is kept apart from
+/// the rest of its namespace on the network
+/// (reconcile/separation.rs). Not part of Ready: it runs either way,
+/// as every application did before there were environments. Only set
+/// for one that is an environment.
+pub const SEPARATED: &str = "Separated";
+/// Whether people sign in before an environment's hostnames answer
+/// (reconcile/gate.rs). False, with the reason, for one made public,
+/// and for one that's meant to be behind the sign-in and can't be,
+/// which then has no route at all. Not part of Ready. Only set for an
+/// environment.
+pub const SIGN_IN: &str = "SignInRequired";
 /// A ServiceOffering's: whether its CiliumNetworkPolicy is in force,
 /// so `shareWith` is kept by the network and not only by who's given
 /// the address (offerings/policy.rs). Not part of Ready: an offering

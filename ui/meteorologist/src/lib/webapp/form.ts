@@ -88,6 +88,14 @@ export interface WebApplicationForm {
   namespace: string;
   name: string;
 
+  // The application it's an environment of and the environment's
+  // name, both blank for one that isn't. Set when it's made and not
+  // changed after.
+  environmentOf: string;
+  environmentName: string;
+  // Whether an environment opens without signing in
+  environmentPublic: boolean;
+
   // Whether the image is one of a GitLab project's, or a Forgejo or
   // GitHub repository's, chosen through a connection, or typed in.
   // Only the first three can update themselves.
@@ -200,6 +208,9 @@ export function emptyForm(namespace = ""): WebApplicationForm {
   return {
     namespace,
     name: "",
+    environmentOf: "",
+    environmentName: "",
+    environmentPublic: false,
     imageSource: "gitlab",
     repository: "",
     tag: DEFAULT_TAG,
@@ -380,6 +391,9 @@ export function toForm(app: WebApplication, storedSecrets?: string[]): WebApplic
   return {
     namespace: app.metadata.namespace ?? "",
     name: app.metadata.name,
+    environmentOf: spec.environment?.of ?? "",
+    environmentName: spec.environment?.name ?? "",
+    environmentPublic: spec.environment?.public ?? false,
     imageSource:
       gitlab !== undefined ? "gitlab" : forgejo !== undefined ? "forgejo" : github !== undefined ? "github" : "other",
     repository: spec.image.repository,
@@ -569,6 +583,20 @@ export function fromForm(form: WebApplicationForm, base?: WebApplication): WebAp
         spec: { image: { repository: "" } },
       };
   const spec: WebApplicationSpec = app.spec;
+
+  // Only when it's made: what an application is an environment of
+  // isn't the form's to change afterwards
+  if (base === undefined && form.environmentOf !== "") {
+    spec.environment = { of: form.environmentOf, name: form.environmentName };
+  }
+  // Who can open it is, for as long as it's an environment
+  if (spec.environment !== undefined) {
+    if (form.environmentPublic) {
+      spec.environment.public = true;
+    } else {
+      delete spec.environment.public;
+    }
+  }
 
   spec.image = { ...spec.image, repository: form.repository.trim(), tag: nonEmpty(form.tag) ?? DEFAULT_TAG };
   spec.replicas = toInteger(form.replicas) ?? DEFAULT_REPLICAS;

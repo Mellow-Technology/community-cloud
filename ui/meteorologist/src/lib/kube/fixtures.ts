@@ -930,6 +930,58 @@ function seed(): FixtureStore {
     },
   ];
 
+  // A copy of the shop that takes each new image first, a commit ahead
+  // of it, so there's something to promote
+  webapps.push({
+    apiVersion: API_VERSION,
+    kind: KIND,
+    metadata: {
+      name: "shop-staging",
+      namespace: "team-shop",
+      generation: 1,
+      creationTimestamp: CREATED,
+      uid: "fixture-shop-staging",
+    },
+    spec: {
+      environment: { of: "shop", name: "staging" },
+      image: { repository: "registry.gitlab.com/acme/shop", tag: "main" },
+      port: 3000,
+      hostnames: ["staging.shop.example.org"],
+      postgres: {},
+      source: {
+        gitlab: {
+          url: "https://gitlab.com",
+          project: "acme/shop",
+          ref: "main",
+          tokenSecret: { name: "shop-gitlab-token", key: "token" },
+          imageTag: "{commit_sha}",
+        },
+      },
+    },
+    status: {
+      observedGeneration: 1,
+      conditions: [
+        condition("Separated", true, "Separated"),
+        condition("SignInRequired", true, "Required", "people in k8s-org-acme-owner can open it, once signed in"),
+        condition("Provisioned", true, "Provisioned"),
+        condition("WebhookRegistered", true, "Registered"),
+        condition("ReleaseChecked", true, "Checked"),
+        condition("RolledOut", true, "RolledOut"),
+        condition("Healthy", true, "PodsReady"),
+        condition("Ready", true, "Ready"),
+      ],
+      release: {
+        commit: "b71d03c95e",
+        tag: "b71d03c95e",
+        digest: "sha256:7c09f3ab21",
+        repository: "registry.gitlab.com/acme/shop",
+      },
+      deployedImage: "registry.gitlab.com/acme/shop@sha256:7c09f3ab21",
+      url: "https://staging.shop.example.org",
+      lastChecked: "2026-10-27T08:55:00Z",
+    },
+  });
+
   return {
     agents: new Map([["team-shop/deploy-bot", { name: "deploy-bot", createdAt: CREATED, createdBy: "fixtures" }]]),
     namespaces: new Map(namespaces.map((ns) => [ns.metadata.name, ns])),

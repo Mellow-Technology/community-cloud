@@ -301,6 +301,8 @@ entries:
       name: ${quote(`${gate.title} (gate)`)}
     attrs:
       client_type: confidential
+      # A provider is given none unless told, and then signs nobody in
+      grant_types: [authorization_code]
       client_id: !Context client_id
       client_secret: !Context client_secret
       authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]

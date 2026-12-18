@@ -125,6 +125,33 @@ const GATEWAY_API_CRDS = [
 // The channel the resources above are published in
 const GATEWAY_API_CHANNEL = "standard";
 
+// The ones taken from the experimental channel instead, for a field
+// the standard one hasn't got yet. HTTPRoute's is the ExternalAuth
+// filter, which is how an environment is put behind a sign-in
+// (operators/cirrus/src/reconcile/gate.rs): Cilium's Envoy asks the
+// namespace's oauth2-proxy about each request. The experimental schema
+// is the standard one with fields added, so the routes there already
+// are read as they were. To go back to "standard" once the filter
+// graduates, take the name out.
+export const GATEWAY_API_EXPERIMENTAL: readonly string[] = ["httproutes"];
+
+// The Gateway API's own guard against exactly that step, which its
+// release bundle carries and the installer has never applied. A
+// cluster that was given the whole bundle by hand has it.
+const GATEWAY_API_UPGRADE_GUARD = "safe-upgrades.gateway.networking.k8s.io";
+
+/**
+ * Where a Gateway API resource's definition is published.
+ *
+ * @param version
+ * @param name
+ * @returns
+ */
+export function gatewayApiCrdUrl(version: string, name: string): string {
+  const channel = GATEWAY_API_EXPERIMENTAL.includes(name) ? "experimental" : GATEWAY_API_CHANNEL;
+  return `${GATEWAY_API_URL}/${version}/config/crd/${channel}/gateway.networking.k8s.io_${name}.yaml`;
+}
+
 // Where the rendered values are put on the node. Only the installer
 // reads it, and it holds nothing secret.
 const REMOTE_VALUES_PATH = "/tmp/cc-cilium-values.yaml";
@@ -357,8 +384,13 @@ export const CiliumCommands: CommandSpec[] = [
         // annotation a client-side apply leaves behind runs into the
         // API server's limit on one.
         ...GATEWAY_API_CRDS.map((name) => {
-          const url = `${GATEWAY_API_URL}/${version}/config/crd/${GATEWAY_API_CHANNEL}/gateway.networking.k8s.io_${name}.yaml`;
-          return `kubectl apply --server-side -f ${quoteForShell(url)} || { echo "Couldn't install the ${name} resource from ${url}" >&2; exit 1; }`;
+          const url = gatewayApiCrdUrl(version, name);
+          // Said rather than removed: the guard is somebody's choice,
+          // and taking it away lets every resource move channel
+          const guarded = GATEWAY_API_EXPERIMENTAL.includes(name)
+            ? ` if kubectl get validatingadmissionpolicy ${GATEWAY_API_UPGRADE_GUARD} > /dev/null 2>&1; then echo "This cluster has the Gateway API's ${GATEWAY_API_UPGRADE_GUARD} policy, which refuses an experimental definition over a standard one. ${name} comes from the experimental channel, for the sign-in in front of environments. To allow it: kubectl delete validatingadmissionpolicy,validatingadmissionpolicybinding ${GATEWAY_API_UPGRADE_GUARD}" >&2; fi;`
+            : "";
+          return `kubectl apply --server-side -f ${quoteForShell(url)} || { echo "Couldn't install the ${name} resource from ${url}" >&2;${guarded} exit 1; }`;
         }),
 
         // The Gateway that ships with Community Cloud names the

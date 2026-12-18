@@ -27,6 +27,13 @@
  * - Secrets are asked for by name and description, never given a
  *   value: a person sets that in Meteorologist, and Cirrus holds the
  *   rollout until they have. Shared values are only added, too.
+ * - New images can be made to wait for a person to promote them
+ *   (releasePolicy "promote"), which only ever holds a release back.
+ *   Promoting one, and going back to automatic, which releases the
+ *   newest, are a person's: that's what the waiting is for.
+ * - An environment can be made (create_environment in ./tools.ts),
+ *   since it starts with no hostname and behind a sign-in. Making it
+ *   public is a person's, as hostnames are.
  * - A variable read from a Secret or ConfigMap can't be set or
  *   removed: the application's own secrets, the namespace's shared
  *   values, or anything else. The agent never sees what's in them, and
@@ -90,6 +97,9 @@ export interface ApplicationChanges {
   gitlab?: { project: string; connection: string; url?: string; ref?: string };
   forgejo?: { repository: string; connection?: string; url?: string; ref?: string; tags?: string };
   github?: { repository: string; connection: string; url?: string; ref?: string; tags?: string };
+  // Only "promote": new images then wait for a person. It isn't in
+  // the form, so ./tools.ts lays it over what the form writes
+  releasePolicy?: string;
 }
 
 // The form's fields, as an agent knows them: its own names for them
@@ -139,6 +149,11 @@ export function applyChanges(
   if (changes.image !== undefined) {
     form.repository = changes.image.repository;
     if (changes.image.tag !== undefined) form.tag = changes.image.tag;
+  }
+  if (changes.releasePolicy !== undefined && changes.releasePolicy !== "promote") {
+    problems.push(
+      'releasePolicy can only be set to "promote" from here. Going back to automatic releases the newest image, which is a person\'s to do in Meteorologist, as promoting one is.',
+    );
   }
   if (changes.replicas !== undefined) form.replicas = String(changes.replicas);
   if (changes.region !== undefined) form.region = changes.region ?? "";

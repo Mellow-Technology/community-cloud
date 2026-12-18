@@ -37,6 +37,7 @@ pub mod cleanup;
 pub mod config_hash;
 pub mod connections;
 pub mod environment;
+pub mod gate;
 pub mod gpu;
 pub mod labels;
 pub mod migrations;
@@ -47,6 +48,7 @@ pub mod port;
 pub mod postgres;
 pub mod rabbitmq;
 pub mod region;
+pub mod separation;
 pub mod shared;
 pub mod source;
 pub mod user;
@@ -73,7 +75,8 @@ use kube::{Client, Resource, ResourceExt};
 use serde_json::json;
 
 use crate::conditions::{
-    self, HEALTHY, HOSTNAMES, LABELS_READ, PROVISIONED, READY, RELEASE_CHECKED, ROLLED_OUT, VOLUMES_PLACED, WEBHOOK,
+    self, HEALTHY, HOSTNAMES, LABELS_READ, PROMOTED, PROVISIONED, READY, RELEASE_CHECKED, ROLLED_OUT, SEPARATED,
+    SIGN_IN, VOLUMES_PLACED, WEBHOOK,
 };
 use crate::crd::{DetectedStatus, WebApplication};
 use crate::domains::Domain;
@@ -301,6 +304,10 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
     let mut current = original.clone();
     current.status.get_or_insert_with(Default::default).release = release;
     let desired = current.desired_image();
+    match current.promotion() {
+        Some((ok, reason, message)) => conditions::set(&mut conditions, PROMOTED, ok, reason, message, generation),
+        None => conditions::remove(&mut conditions, PROMOTED),
+    }
 
     let mut detected = previous.detected.clone();
     let effective = if labels::enabled(original) {
@@ -417,6 +424,25 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
     let mut origins = Vec::new();
     let mut problems = Vec::new();
     let mut pending = Vec::new();
+    // The environment it is, kept apart from the rest of the namespace
+    let was_separate = conditions.iter().any(|condition| condition.type_ == SEPARATED);
+    match separation::ensure(ctx, original, was_separate).await? {
+        separation::Standing::None => conditions::remove(&mut conditions, SEPARATED),
+        separation::Standing::Problem(problem) => {
+            conditions::set(
+                &mut conditions,
+                SEPARATED,
+                false,
+                "NotAnEnvironment",
+                problem.clone(),
+                generation,
+            );
+            problems.push(problem);
+        }
+        separation::Standing::Separated(ok, reason, message) => {
+            conditions::set(&mut conditions, SEPARATED, ok, reason, message, generation)
+        }
+    }
     // Its volumes asked to be on different nodes
     if let Err(problem) = volumes::asked_node(app) {
         problems.push(problem);
@@ -574,6 +600,27 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
     let mut image_users = previous.image_users.clone();
     let desired_user = user::resolve(ctx, app, &desired, &mut image_users).await?;
 
+    // An environment's sign-in, before its route: one that's meant to
+    // be behind it and can't be is given no route
+    let had_sign_in = conditions.iter().any(|condition| condition.type_ == SIGN_IN);
+    let (serve, gated) = match gate::ensure(ctx, original, had_sign_in).await? {
+        Some(standing) => {
+            conditions::set(
+                &mut conditions,
+                SIGN_IN,
+                standing.required,
+                standing.reason,
+                standing.message,
+                generation,
+            );
+            (standing.serve, standing.gated)
+        }
+        None => {
+            conditions::remove(&mut conditions, SIGN_IN);
+            (true, false)
+        }
+    };
+
     // 4. How it's reached, on the hostnames it's given. One refused
     // doesn't hold the rollout up: the application runs, and is served
     // on the rest.
@@ -581,7 +628,7 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
         .iter()
         .any(|condition| condition.type_ == HOSTNAMES && condition.status == "False");
     let url = match service_port {
-        Some(port) => match network::ensure(ctx, app, port).await {
+        Some(port) => match network::ensure(ctx, app, port, serve, gated).await {
             Ok(reached) => {
                 let hostnames = &reached.hostnames;
                 hostnames_refused = !hostnames.refused.is_empty();

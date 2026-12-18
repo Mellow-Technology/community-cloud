@@ -133,6 +133,7 @@ import {
 } from "./storage/userForm";
 import { confirmsDeletion } from "./webapp/deletion";
 import { fromForm, validateForm, type WebApplicationForm } from "./webapp/form";
+import { promotionCandidates, withPromoted, withReleasePolicy, type ReleasePolicy } from "./webapp/release";
 import { REGISTRY_ANNOTATION, normaliseRegistry } from "./webapp/registry";
 import { API_VERSION, KIND, MOVE_ATTEMPT_ANNOTATION, type WebApplication } from "./webapp/types";
 
@@ -323,6 +324,59 @@ export async function deleteWebApplication(namespace: string, name: string, type
     return undefined;
   });
   revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * Has an application wait for its releases to be promoted, or take new
+ * images as they're found. As the person, so only someone who may edit
+ * the application can.
+ *
+ * @param namespace
+ * @param name
+ * @param policy
+ * @returns
+ */
+export async function setReleasePolicy(namespace: string, name: string, policy: ReleasePolicy): Promise<ActionResult> {
+  const result = await run(async () => {
+    const kube = await getKube();
+    await kube.replaceWebApplication(withReleasePolicy(await kube.getWebApplication(namespace, name), policy));
+    return undefined;
+  });
+  revalidatePath(`/apps/${namespace}/${name}`);
+  return result;
+}
+
+/**
+ * Promotes a release to an application.
+ *
+ * The image is looked for again among what can be promoted, rather
+ * than taken as given, so this runs nothing but an image Cirrus found
+ * for the application's own repository, and nothing a copy has stopped
+ * running since the page was drawn.
+ *
+ * @param namespace
+ * @param name
+ * @param reference the image, as the page listed it
+ * @returns
+ */
+export async function promoteRelease(namespace: string, name: string, reference: string): Promise<ActionResult> {
+  const result = await run(async () => {
+    const kube = await getKube();
+    const app = await kube.getWebApplication(namespace, name);
+    // Someone who can't list the namespace can still promote the
+    // application's own newest
+    const others = await settle(() => kube.listWebApplications(namespace));
+    const candidate = promotionCandidates(app, others.ok ? others.value : []).find(
+      (each) => each.reference === reference,
+    );
+    if (candidate === undefined) {
+      throw new Error("That release can't be promoted any more. Reload the page to see what can.");
+    }
+    await kube.replaceWebApplication(withPromoted(app, candidate.release));
+    return undefined;
+  });
+  revalidatePath(`/apps/${namespace}/${name}`);
   return result;
 }
 

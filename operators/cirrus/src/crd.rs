@@ -154,6 +154,18 @@ pub struct WebApplicationSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<SourceSpec>,
 
+    /// How a new image reaches the application: as soon as it's found,
+    /// or when someone promotes it. Left out, as soon as it's found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<ReleaseSpec>,
+
+    /// The application this one is an environment of: a copy of it, in
+    /// the same namespace, where a change is looked at before the other
+    /// gets it. Kept apart from the namespace's other applications on
+    /// the network, and deleted with the application it's of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<EnvironmentSpec>,
+
     /// Whether the image's technology.community-cloud.* labels may fill
     /// in what this spec leaves out: a database, a queue, a bucket, the
     /// migration command, the health check. On unless false.
@@ -184,6 +196,48 @@ impl ImageSpec {
     pub fn reference(&self) -> String {
         format!("{}:{}", self.repository, self.tag)
     }
+}
+
+/// Which environment an application is, and of what.
+#[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvironmentSpec {
+    /// The application it's an environment of, by name. One that isn't
+    /// an environment itself.
+    pub of: String,
+    /// What the environment is called, such as "staging": lowercase
+    /// letters, digits and hyphens. Applications in the namespace whose
+    /// environments share a name can reach each other.
+    pub name: String,
+    /// Whether anyone with its address can open it. Left false, people
+    /// sign in first, and only those the namespace lets see its
+    /// environments get through (reconcile/gate.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub public: bool,
+}
+
+/// How a new image reaches the application.
+#[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseSpec {
+    /// "automatic" rolls out the newest image as soon as it's found.
+    /// "promote" keeps the application on the release in `promoted`
+    /// until that changes, and still records the newest in the status.
+    #[serde(default)]
+    pub policy: ReleasePolicy,
+    /// The release to run under "promote". Its repository has to be the
+    /// one `image` names. Left out, the application stays on the image
+    /// it's running, so changing the policy alone moves nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub promoted: Option<Release>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Default, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ReleasePolicy {
+    #[default]
+    Automatic,
+    Promote,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema)]
@@ -827,12 +881,95 @@ pub struct WebhookStatus {
 impl WebApplication {
     /// The image the application should be running: the newest
     /// release for the repository the spec names, or the spec's own.
+    ///
+    /// One that waits to be promoted runs the release promoted to it.
+    /// With none, or one for another repository, it stays on the image
+    /// it has, so that turning promotion on never moves it. Only one
+    /// that has run nothing yet starts from the newest.
     pub fn desired_image(&self) -> String {
-        let release = self.status.as_ref().and_then(|status| status.release.as_ref());
-        match release {
-            Some(release) if release.repository == self.spec.image.repository => release.reference(),
+        let repository = &self.spec.image.repository;
+        let status = self.status.as_ref();
+        if self.waits_for_promotion() {
+            if let Some(promoted) = self.promoted() {
+                return promoted.reference();
+            }
+            let deployed = status.and_then(|status| status.deployed_image.as_ref());
+            if let Some(deployed) = deployed.filter(|image| image_of(image, repository)) {
+                return deployed.clone();
+            }
+        }
+        match status.and_then(|status| status.release.as_ref()) {
+            Some(release) if &release.repository == repository => release.reference(),
             _ => self.spec.image.reference(),
         }
+    }
+
+    /// Whether new images wait for someone to promote them.
+    pub fn waits_for_promotion(&self) -> bool {
+        self.spec
+            .release
+            .as_ref()
+            .is_some_and(|release| release.policy == ReleasePolicy::Promote)
+    }
+
+    /// The release promoted to it, when it's for the repository the
+    /// spec names.
+    pub fn promoted(&self) -> Option<&Release> {
+        self.spec
+            .release
+            .as_ref()
+            .and_then(|release| release.promoted.as_ref())
+            .filter(|promoted| promoted.repository == self.spec.image.repository)
+    }
+
+    /// Where it stands with promotion, for the Promoted condition:
+    /// whether what was asked for can be acted on, a reason, and the
+    /// rest in words. None for one that takes new images as they come.
+    pub fn promotion(&self) -> Option<(bool, &'static str, String)> {
+        if !self.waits_for_promotion() {
+            return None;
+        }
+        let repository = &self.spec.image.repository;
+        let asked = self.spec.release.as_ref().and_then(|release| release.promoted.as_ref());
+        let status = self.status.as_ref();
+        let newest = status
+            .and_then(|status| status.release.as_ref())
+            .filter(|release| &release.repository == repository);
+        let waiting = |running: &str| match newest {
+            Some(newest) if newest.reference() != running => {
+                format!(
+                    "the newest image found is {}, which hasn't been promoted",
+                    newest.reference()
+                )
+            }
+            _ => String::new(),
+        };
+        Some(match (asked, self.promoted()) {
+            (Some(_), Some(promoted)) => (true, "Promoted", waiting(&promoted.reference())),
+            (Some(asked), None) => (
+                false,
+                "WrongRepository",
+                format!(
+                    "spec.release.promoted is an image from {}, and this application runs {repository}; it stays on \
+                     the image it has",
+                    asked.repository
+                ),
+            ),
+            (None, _) => {
+                let deployed = status
+                    .and_then(|status| status.deployed_image.as_deref())
+                    .filter(|image| image_of(image, repository));
+                match deployed {
+                    Some(deployed) => (true, "Held", waiting(deployed)),
+                    None => (
+                        true,
+                        "Starting",
+                        "nothing has been promoted and nothing is running, so it starts from the newest image"
+                            .to_string(),
+                    ),
+                }
+            }
+        })
     }
 
     pub fn gitlab(&self) -> Option<&GitLabSource> {
@@ -867,6 +1004,14 @@ impl WebApplication {
     }
 }
 
+/// Whether an image reference, by tag or by digest, is of a
+/// repository.
+fn image_of(image: &str, repository: &str) -> bool {
+    image
+        .strip_prefix(repository)
+        .is_some_and(|rest| rest.starts_with('@') || rest.starts_with(':'))
+}
+
 /// Cirrus's CRDs as YAML, as one file the installer applies, with a
 /// note saying where they came from.
 pub fn crd_yaml() -> String {
@@ -893,6 +1038,23 @@ pub fn labels(name: &str) -> BTreeMap<String, String> {
         ("app.kubernetes.io/name".to_string(), name.to_string()),
         ("app.kubernetes.io/managed-by".to_string(), "cirrus".to_string()),
     ])
+}
+
+/// The labels on an application's pods, its migrations' included,
+/// beyond the ones that say whose they are: the environment it is,
+/// which the policy keeping environments apart selects on
+/// (reconcile/separation.rs).
+pub fn pod_labels(app: &WebApplication) -> BTreeMap<String, String> {
+    app.spec
+        .environment
+        .iter()
+        .map(|environment| {
+            (
+                crate::reconcile::separation::ENVIRONMENT_LABEL.to_string(),
+                environment.name.clone(),
+            )
+        })
+        .collect()
 }
 
 pub fn selector(name: &str) -> BTreeMap<String, String> {
@@ -949,6 +1111,105 @@ mod tests {
             repository: "registry.gitlab.com/acme/old".into(),
         };
         assert_eq!(app(Some(release)).desired_image(), "registry.gitlab.com/acme/shop:main");
+    }
+
+    fn release(commit: &str, digest: &str) -> Release {
+        Release {
+            commit: commit.into(),
+            tag: commit.into(),
+            digest: Some(digest.into()),
+            repository: "registry.gitlab.com/acme/shop".into(),
+        }
+    }
+
+    /// One that waits for promotion, with what it's running, the newest
+    /// found and what was promoted.
+    fn held(deployed: Option<&str>, newest: Option<Release>, promoted: Option<Release>) -> WebApplication {
+        let mut app = app(newest);
+        app.spec.release = Some(ReleaseSpec {
+            policy: ReleasePolicy::Promote,
+            promoted,
+        });
+        app.status.as_mut().unwrap().deployed_image = deployed.map(str::to_string);
+        app
+    }
+
+    #[test]
+    fn a_newer_release_waits_to_be_promoted() {
+        let app = held(
+            Some("registry.gitlab.com/acme/shop@sha256:old"),
+            Some(release("new", "sha256:new")),
+            None,
+        );
+        assert_eq!(app.desired_image(), "registry.gitlab.com/acme/shop@sha256:old");
+        let (ok, reason, message) = app.promotion().unwrap();
+        assert!(ok);
+        assert_eq!(reason, "Held");
+        assert!(message.contains("sha256:new"), "{message}");
+    }
+
+    #[test]
+    fn the_promoted_release_runs_whatever_is_newest() {
+        let app = held(
+            Some("registry.gitlab.com/acme/shop@sha256:old"),
+            Some(release("new", "sha256:new")),
+            Some(release("mid", "sha256:mid")),
+        );
+        assert_eq!(app.desired_image(), "registry.gitlab.com/acme/shop@sha256:mid");
+        let (ok, reason, message) = app.promotion().unwrap();
+        assert!(ok);
+        assert_eq!(reason, "Promoted");
+        assert!(message.contains("sha256:new"), "{message}");
+
+        let caught_up = held(
+            None,
+            Some(release("new", "sha256:new")),
+            Some(release("new", "sha256:new")),
+        );
+        assert_eq!(
+            caught_up.promotion().unwrap().2,
+            "",
+            "nothing waits once the newest is promoted"
+        );
+    }
+
+    #[test]
+    fn a_promoted_release_for_another_repository_moves_nothing() {
+        let mut other = release("mid", "sha256:mid");
+        other.repository = "registry.gitlab.com/acme/other".into();
+        let app = held(Some("registry.gitlab.com/acme/shop:v1"), None, Some(other));
+        assert_eq!(app.desired_image(), "registry.gitlab.com/acme/shop:v1");
+        let (ok, reason, _) = app.promotion().unwrap();
+        assert!(!ok);
+        assert_eq!(reason, "WrongRepository");
+    }
+
+    #[test]
+    fn one_that_has_run_nothing_starts_from_the_newest() {
+        let app = held(None, Some(release("new", "sha256:new")), None);
+        assert_eq!(app.desired_image(), "registry.gitlab.com/acme/shop@sha256:new");
+        assert_eq!(app.promotion().unwrap().1, "Starting");
+
+        // What it ran under another repository doesn't hold it either
+        let moved = held(Some("registry.gitlab.com/acme/shop-old@sha256:1"), None, None);
+        assert_eq!(moved.desired_image(), "registry.gitlab.com/acme/shop:main");
+    }
+
+    #[test]
+    fn automatic_says_nothing_of_promotion() {
+        let mut app = app(Some(release("new", "sha256:new")));
+        assert_eq!(app.promotion(), None);
+        // A release left behind in the spec is ignored once it's automatic again
+        app.spec.release = Some(ReleaseSpec {
+            policy: ReleasePolicy::Automatic,
+            promoted: Some(release("mid", "sha256:mid")),
+        });
+        assert_eq!(app.desired_image(), "registry.gitlab.com/acme/shop@sha256:new");
+        let spec: WebApplicationSpec = serde_json::from_value(serde_json::json!({
+            "image": {"repository": "r"}, "release": {"policy": "promote"}
+        }))
+        .unwrap();
+        assert_eq!(spec.release.unwrap().policy, ReleasePolicy::Promote);
     }
 
     #[test]

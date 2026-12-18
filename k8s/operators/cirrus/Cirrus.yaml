@@ -80,6 +80,11 @@ spec:
             - name: CIRRUS_AUTHENTIK_PUBLIC_URL
               value: "https://{{ .Values.domain.auth }}"
 {{ end }}
+            # Who sees the environments of a namespace in no organization:
+            # the cluster's admins. A namespace in one is seen by its
+            # people (operators/cirrus/src/reconcile/gate.rs)
+            - name: CIRRUS_ADMIN_GROUP
+              value: {{ .Values.clusterAdminGroup | quote }}
 {{ if .Values.mail.enabled }}
             # What emails invitations (Mailer.yaml). Without it Authentik
             # does, in its own words

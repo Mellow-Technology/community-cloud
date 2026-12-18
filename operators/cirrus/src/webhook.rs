@@ -169,6 +169,12 @@ async fn gitlab(
         return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     tracing::info!(%namespace, %name, image = %release.reference(), "new release");
+    if app.waits_for_promotion() {
+        return (
+            StatusCode::OK,
+            format!("recorded {}, which waits to be promoted", release.reference()),
+        );
+    }
     (StatusCode::OK, format!("rolling out {}", release.reference()))
 }
 
@@ -323,6 +329,7 @@ async fn forgejo(
     if rolled.is_empty() {
         (StatusCode::OK, "nothing to roll out".to_string())
     } else {
+        // Or recording it, for one that waits to be promoted
         (StatusCode::OK, format!("rolling out {}", rolled.join(", ")))
     }
 }

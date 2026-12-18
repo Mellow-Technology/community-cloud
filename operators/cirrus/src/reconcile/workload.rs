@@ -21,7 +21,7 @@ use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
 use kube::api::ObjectMeta;
 
 use super::owner_reference;
-use crate::crd::{WebApplication, labels, selector};
+use crate::crd::{WebApplication, labels, pod_labels, selector};
 
 // What the first draft of this resource promised an application that
 // didn't say, and enough for most small web servers
@@ -179,7 +179,7 @@ pub fn deployment(
             },
             template: PodTemplateSpec {
                 metadata: Some(ObjectMeta {
-                    labels: Some(labels(&name)),
+                    labels: Some(labels(&name).into_iter().chain(pod_labels(app)).collect()),
                     ..Default::default()
                 }),
                 spec: Some(PodSpec {

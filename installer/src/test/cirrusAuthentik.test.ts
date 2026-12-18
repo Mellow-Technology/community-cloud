@@ -19,8 +19,12 @@ import {
   applicationGroups,
   buildCirrusAccountCommand,
   buildCirrusTokenCommand,
+  buildEnvironmentsClientCommand,
+  buildEnvironmentsSecretCommand,
   CIRRUS_AUTHENTIK_SECRET,
+  CIRRUS_ENVIRONMENTS_SECRET,
   renderCirrusBlueprint,
+  renderEnvironmentsBlueprint,
 } from "../cli/commands/CirrusAuthentik.ts";
 import { buildPackageCommands } from "../cli/commands/Helm.ts";
 import { getPackage, packageCatalogue, resolveInstallOrder } from "../cli/commands/packages.ts";
@@ -223,5 +227,82 @@ describe("where an organization's people land", () => {
     assert.ok(joined.identifiers.order > login.identifiers.order);
     // Authentik's own flow signs in at 100
     assert.ok(signedIn.identifiers.order > 100);
+  });
+});
+
+/** The environments' blueprint's entries, tags left as what they name. */
+async function environmentEntries(): Promise<any[]> {
+  const rendered = renderEnvironmentsBlueprint(await loadFixtureConfig());
+  return parse(rendered.replace(/!(Context|Find|KeyOf)/g, "")).entries;
+}
+
+describe("The client environments sign in through", () => {
+  it("is where Cirrus's proxies look for it, by the name Cirrus finds it by", async () => {
+    const settings = source("settings.rs");
+    assert.match(settings, new RegExp(`gate_secret: "${CIRRUS_ENVIRONMENTS_SECRET.name}"`));
+    assert.match(settings, new RegExp(`gate_slug: "${CIRRUS_ENVIRONMENTS_SECRET.username}"`));
+    assert.match(settings, new RegExp(`gate_namespace: "${CIRRUS.namespace}"`));
+
+    const entries = await environmentEntries();
+    const providers = entries.filter((entry) => entry.model === "authentik_providers_oauth2.oauth2provider");
+    const [application] = entries.filter((entry) => entry.model === "authentik_core.application");
+    for (const provider of providers) {
+      assert.equal(provider.identifiers.name, CIRRUS_ENVIRONMENTS_SECRET.username);
+    }
+    assert.equal(application.identifiers.slug, CIRRUS_ENVIRONMENTS_SECRET.username);
+  });
+
+  it("is made once with nowhere to send people, and never told where again", async () => {
+    // Authentik won't make a provider without the list, and Cirrus
+    // keeps it: an install that named it would empty it
+    const [made, kept, ...others] = (await environmentEntries()).filter(
+      (entry) => entry.model === "authentik_providers_oauth2.oauth2provider",
+    );
+    assert.equal(others.length, 0);
+    assert.equal(made.state, "created");
+    assert.deepEqual(made.attrs.redirect_uris, []);
+    assert.equal(kept.state, undefined);
+    assert.ok(!("redirect_uris" in kept.attrs));
+    // Without one a provider signs nobody in
+    assert.deepEqual(kept.attrs.grant_types, ["authorization_code"]);
+  });
+
+  it("is Cirrus's to see and change, and the only provider that is", async () => {
+    const entries = await environmentEntries();
+    const granted = entries.flatMap((entry) => (entry.permissions ?? []).map((each: any) => each.permission));
+    assert.deepEqual(granted.toSorted(), [
+      "authentik_providers_oauth2.change_oauth2provider",
+      "authentik_providers_oauth2.view_oauth2provider",
+    ]);
+    // And nothing about providers anywhere, in its own blueprint
+    const [role] = await ofModel("authentik_rbac.role");
+    assert.ok(!role.attrs.permissions.some((permission: string) => permission.includes("provider")));
+  });
+
+  it("keeps nobody out itself, which is each namespace's proxy's to do", async () => {
+    const entries = await environmentEntries();
+    assert.ok(!entries.some((entry) => entry.model.startsWith("authentik_policies")));
+  });
+
+  it("is made after Cirrus's account, and only where there is one", () => {
+    const names = buildPackageCommands(CIRRUS).map((command) => command.name);
+    const account = names.indexOf(buildCirrusAccountCommand(CIRRUS.namespace).name);
+    const secret = names.indexOf(buildEnvironmentsSecretCommand(CIRRUS.namespace).name);
+    const client = names.indexOf(buildEnvironmentsClientCommand(CIRRUS.namespace).name);
+    assert.ok(account >= 0 && account < secret && secret < client);
+    assert.ok(names.includes("verify-cirrus-authentik-environments"));
+
+    const { command } = buildEnvironmentsSecretCommand(CIRRUS.namespace) as any;
+    const text: string = command.join("\n");
+    assert.ok(text.indexOf(`get secret ${CIRRUS_AUTHENTIK_SECRET.name}`) < text.indexOf("kubectl create -f -"));
+  });
+
+  it("tells Cirrus which group the cluster's admins are in", async () => {
+    const config = await loadFixtureConfig();
+    const manifest = renderInstallerFile(config, "embed://operators/cirrus/Cirrus.yaml", {
+      templateNamespace: CIRRUS.namespace,
+    });
+    assert.match(manifest, /name: CIRRUS_ADMIN_GROUP\n\s+value: "k8s-admins"/);
+    assert.match(source("settings.rs"), /admin_group: "k8s-admins"/);
   });
 });

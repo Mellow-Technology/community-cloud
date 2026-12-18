@@ -176,6 +176,12 @@ rules:
   - apiGroups: ["gateway.networking.k8s.io"]
     resources: ["listenersets", "httproutes"]
     verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+  # Beside each namespace's proxy in front of its environments: what
+  # lets that namespace's routes, and no other's, name it
+  # (operators/cirrus/src/reconcile/gate.rs)
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["referencegrants"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
   - apiGroups: ["", "events.k8s.io"]
     resources: ["events"]
     verbs: ["create", "patch"]
@@ -216,7 +222,9 @@ rules:
   # read only, the rest, for what a namespace's capabilities say about
   # egress. Cirrus only ever writes and deletes its own:
   # cirrus-offering-<name>, owned by their offerings; cirrus-namespace,
-  # which closes a namespace to the others (src/isolation.rs); and the
+  # which closes a namespace to the others (src/isolation.rs);
+  # cirrus-environment-<application>, which keeps an environment apart
+  # from the rest of its namespace (src/reconcile/separation.rs); and the
   # ones on a namespace's builders, in the namespace it makes for them
   # (src/forge/builder.rs).
   - apiGroups: ["cilium.io"]

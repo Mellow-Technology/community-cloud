@@ -65,6 +65,7 @@ describe("the protocol", () => {
       "list_applications",
       "get_application",
       "create_application",
+      "create_environment",
       "update_application",
       "wait_for_rollout",
       "get_offering",
@@ -141,6 +142,42 @@ describe("the tools", () => {
     expect(app.spec.rabbitmq).toEqual({});
     expect(app.spec.hostnames).toEqual(["shop.example.org"]);
     expect(app.spec.source?.gitlab?.imageTag).toBe("{commit_sha}");
+  });
+
+  test("make an environment of an application, with nothing that would reach real people", async () => {
+    const result = await call("create_environment", { of: "shop", environment: "preview" });
+    expect(result.isError).toBeFalsy();
+    const made = await fixtureClient().getWebApplication("team-shop", "shop-preview");
+    expect(made.spec.environment).toEqual({ of: "shop", name: "preview" });
+    expect(made.spec.hostnames ?? []).toEqual([]);
+    expect(made.spec.replicas).toBe(1);
+    const shop = await fixtureClient().getWebApplication("team-shop", "shop");
+    expect(made.spec.image.repository).toBe(shop.spec.image.repository);
+    await fixtureClient().deleteWebApplication("team-shop", "shop-preview");
+  });
+
+  test("refuse an environment of an environment, one that's there, and a public one", async () => {
+    expect((await call("create_environment", { of: "shop-staging" })).isError).toBe(true);
+    // staging unless said, which shop has
+    expect((await call("create_environment", { of: "shop" })).isError).toBe(true);
+    expect((await call("create_environment", { of: "shop", environment: "Demo" })).isError).toBe(true);
+    const open = await call("create_environment", { of: "shop", environment: "demo", public: true });
+    expect(open.isError).toBe(true);
+    await expect(fixtureClient().getWebApplication("team-shop", "shop-demo")).rejects.toThrow();
+  });
+
+  test("hold releases for a person, and never let them go", async () => {
+    const held = await call("update_application", { name: "shop", releasePolicy: "promote" });
+    expect(held.isError).toBeFalsy();
+    const app = await fixtureClient().getWebApplication("team-shop", "shop");
+    expect(app.spec.release?.policy).toBe("promote");
+
+    const freed = await call("update_application", { name: "shop", releasePolicy: "automatic" });
+    expect(freed.isError).toBe(true);
+    // And another change leaves it held
+    await call("update_application", { name: "shop", replicas: 2 });
+    expect((await fixtureClient().getWebApplication("team-shop", "shop")).spec.release?.policy).toBe("promote");
+    expect((await call("update_application", { name: "shop", promoted: { commit: "abc" } })).isError).toBe(true);
   });
 
   test("say so when the application isn't there", async () => {

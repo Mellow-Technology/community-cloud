@@ -158,6 +158,21 @@ pub async fn apply_dynamic(client: &Client, kind: &Kind, object: Value) -> Resul
     .map_err(|error| missing_kind(kind, error))
 }
 
+/// Apply a dynamic object, refusing any field the API server doesn't
+/// know. For where a field dropped in silence would be worse than the
+/// object not being written: a route's sign-in filter, say, on a
+/// cluster whose Gateway API hasn't got it.
+pub async fn apply_dynamic_strictly(client: &Client, kind: &Kind, object: Value) -> Result<DynamicObject> {
+    let name = object["metadata"]["name"].as_str().unwrap_or_default().to_string();
+    let namespace = object["metadata"]["namespace"].as_str().unwrap_or_default().to_string();
+    let mut params = PatchParams::apply(FIELD_MANAGER).force();
+    params.field_validation = Some(kube::api::ValidationDirective::Strict);
+    kind.api(client, &namespace)
+        .patch(&name, &params, &Patch::Apply(&object))
+        .await
+        .map_err(|error| missing_kind(kind, error))
+}
+
 /// Create a dynamic object unless one by its name is already there,
 /// and return whichever is. For what Cirrus starts off and a person
 /// then looks after, where applying over their changes would undo

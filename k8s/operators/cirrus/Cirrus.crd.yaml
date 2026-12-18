@@ -194,6 +194,35 @@ spec:
                   - name
                   type: object
                 type: array
+              environment:
+                description: |-
+                  The application this one is an environment of: a copy of it, in
+                  the same namespace, where a change is looked at before the other
+                  gets it. Kept apart from the namespace's other applications on
+                  the network, and deleted with the application it's of.
+                nullable: true
+                properties:
+                  name:
+                    description: |-
+                      What the environment is called, such as "staging": lowercase
+                      letters, digits and hyphens. Applications in the namespace whose
+                      environments share a name can reach each other.
+                    type: string
+                  of:
+                    description: |-
+                      The application it's an environment of, by name. One that isn't
+                      an environment itself.
+                    type: string
+                  public:
+                    description: |-
+                      Whether anyone with its address can open it. Left false, people
+                      sign in first, and only those the namespace lets see its
+                      environments get through (reconcile/gate.rs).
+                    type: boolean
+                required:
+                - name
+                - of
+                type: object
               gpu:
                 description: |-
                   A GPU for each copy, from the nodes that have one. Each copy
@@ -373,6 +402,47 @@ spec:
                   leaves its pods waiting.
                 nullable: true
                 type: string
+              release:
+                description: |-
+                  How a new image reaches the application: as soon as it's found,
+                  or when someone promotes it. Left out, as soon as it's found.
+                nullable: true
+                properties:
+                  policy:
+                    default: automatic
+                    description: |-
+                      "automatic" rolls out the newest image as soon as it's found.
+                      "promote" keeps the application on the release in `promoted`
+                      until that changes, and still records the newest in the status.
+                    enum:
+                    - automatic
+                    - promote
+                    type: string
+                  promoted:
+                    description: |-
+                      The release to run under "promote". Its repository has to be the
+                      one `image` names. Left out, the application stays on the image
+                      it's running, so changing the policy alone moves nothing.
+                    nullable: true
+                    properties:
+                      commit:
+                        type: string
+                      digest:
+                        nullable: true
+                        type: string
+                      repository:
+                        description: |-
+                          The repository it was published to, so a release for an image
+                          the spec no longer names is ignored.
+                        type: string
+                      tag:
+                        type: string
+                    required:
+                    - commit
+                    - repository
+                    - tag
+                    type: object
+                type: object
               replicas:
                 default: 1
                 description: How many copies of the application to run.
