@@ -20,15 +20,16 @@
  *  9. lvm            — volume groups, before anything wants storage
  * 10. k3s            — servers, then agents; the cluster starts existing
  * 11. nodeLabels     — every node described, including what lvm and gpu found
- * 12. placement      — namespaces put in their regions, before anything runs in them
- * 13. cilium         — the network the pods actually use
- * 14. gateway        — a way in from outside
- * 15. helm           — Helm itself, on the control plane
- * 16. nvidia         — NVIDIA's runtime and device plugin, where there's a card
- * 17. amd            — AMD's device plugin, where there's a card
- * 18. helm-charts    — storage classes, databases, applications
- * 19. dns            — publish the applications' names, now they're routed
- * 20. cluster        — record what this cluster was built from
+ * 12. build-node     — build nodes given the profile builds run under
+ * 13. placement      — namespaces put in their regions, before anything runs in them
+ * 14. cilium         — the network the pods actually use
+ * 15. gateway        — a way in from outside
+ * 16. helm           — Helm itself, on the control plane
+ * 17. nvidia         — NVIDIA's runtime and device plugin, where there's a card
+ * 18. amd            — AMD's device plugin, where there's a card
+ * 19. helm-charts    — storage classes, databases, applications
+ * 20. dns            — publish the applications' names, now they're routed
+ * 21. cluster        — record what this cluster was built from
  *
  * The two Nebula bundles do nothing unless the configuration names a
  * Defined Networking network. When it does, every node is enrolled
@@ -58,6 +59,7 @@ export const INSTALL_PIPELINE = [
   "lvm",
   "k3s",
   "nodeLabels",
+  "build-node",
   "placement",
   "cilium",
   "gateway",

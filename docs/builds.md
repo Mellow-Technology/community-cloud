@@ -116,7 +116,15 @@ Give a node the `build` role in the installer's configuration, among its `nodes`
 }
 ```
 
-Then run `nodeLabels` and `build-node` for it:
+A new machine is then added as any other, and `add-node` does the rest
+(as `install` does, for a cluster being built):
+
+```bash
+community-cloud add-node builder-1 cc.config.json
+```
+
+For a node that's already in the cluster and is being given the role,
+run the two bundles that act on it:
 
 ```bash
 community-cloud run-bundle nodeLabels builder-1 cc.config.json
