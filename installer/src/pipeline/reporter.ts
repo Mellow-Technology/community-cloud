@@ -16,7 +16,13 @@
 import chalk from "chalk";
 
 import { FAILURE, SUCCESS, padMark } from "../util/chalk.ts";
-import { layOut } from "../util/prose.ts";
+import { cutMiddle, layOut } from "../util/prose.ts";
+
+// How much of what a failed step said goes in the summary: enough of
+// the start to see what the tool complained of, and more of the end,
+// which is where a check says what to do about it
+const FAILURE_HEAD_LINES = 3;
+const FAILURE_TAIL_LINES = 9;
 
 /**
  * What the runner tells whoever is watching.
@@ -309,11 +315,17 @@ export class ConsoleReporter implements Reporter {
 
       // A sentence a line under the label, kept inside the terminal;
       // see layOut. Cut short, since a command that failed loudly can
-      // say a great deal and the first few lines are the useful ones.
+      // say a great deal, and from the middle: see cutMiddle.
       const indent = `  ${" ".repeat(this.width + 2)}`;
       const columns = Math.min(this.stream.columns ?? 100, 120);
+      const shown = cutMiddle(
+        layOut(failure.why, indent, columns),
+        FAILURE_HEAD_LINES,
+        FAILURE_TAIL_LINES,
+        (left) => `${indent}… ${left} more line${left === 1 ? "" : "s"}, in the step's own output above …`,
+      );
 
-      for (const line of layOut(failure.why, indent, columns).slice(0, 10)) {
+      for (const line of shown) {
         this.write(`${chalk.dim(line)}\n`);
       }
     }

@@ -5,7 +5,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { layOut, splitIntoPoints } from "../util/prose.ts";
+import { cutMiddle, layOut, splitIntoPoints } from "../util/prose.ts";
+import { ConsoleReporter } from "../pipeline/reporter.ts";
 
 describe("splitting a message into points", () => {
   it("breaks after sentences and clauses", () => {
@@ -67,5 +68,44 @@ describe("laying a message out", () => {
     const long = "x".repeat(50);
 
     assert.deepEqual(layOut(`see ${long} here`, "", 30), ["see", long, "here"]);
+  });
+});
+
+describe("cutting a long failure down", () => {
+  const lines = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`);
+  const marker = (left: number) => `(${left} more)`;
+
+  it("keeps the start and the end, and says how much went", () => {
+    assert.deepEqual(cutMiddle(lines, 2, 3, marker), ["line 1", "line 2", "(15 more)", "line 18", "line 19", "line 20"]);
+  });
+
+  it("leaves alone what a marker wouldn't shorten", () => {
+    assert.deepEqual(cutMiddle(lines.slice(0, 6), 2, 3, marker), lines.slice(0, 6));
+    assert.equal(cutMiddle(lines.slice(0, 7), 2, 3, marker).length, 6);
+  });
+});
+
+describe("the summary of a failed run", () => {
+  // A tool that refuses at length, and then the check's own advice,
+  // which is how nearly every check is written. The advice once fell
+  // off the end of the summary.
+  const refusal = Array.from({ length: 30 }, (_, index) => `Error from server: resource ${index} is forbidden.`).join("\n");
+  const advice = "To allow it: kubectl delete thing the-guard";
+
+  it("still has the advice a check ends with", () => {
+    let written = "";
+    const stream = { write: (text: string) => ((written += text), true), columns: 100 } as any;
+    const reporter = new ConsoleReporter(stream, false);
+
+    reporter.finished({
+      completed: 3,
+      total: 9,
+      failures: [{ step: "install-thing", node: "node-a", why: `${refusal}\n${advice}` }],
+    } as any);
+
+    assert.match(written, /resource 0 is forbidden/, "what the tool said first");
+    assert.match(written, /To allow it: kubectl delete thing the-guard/);
+    assert.match(written, /more lines, in the step's own output above/);
+    assert.doesNotMatch(written, /resource 15 is forbidden/);
   });
 });
