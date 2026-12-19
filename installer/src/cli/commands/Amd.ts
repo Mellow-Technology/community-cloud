@@ -303,7 +303,7 @@ const verifyAllocatable: CommandSpec = {
     return [
       waitUntil(`[ "$(${read})" -gt 0 ] 2>/dev/null`, getWaitSeconds(context, PLUGIN_TIMEOUT_SECONDS)),
       `gpus=$(${read})`,
-      `[ "\${gpus:-0}" -gt 0 ] 2>/dev/null || { echo "${name}'s amdgpu driver works, but it offers no amd.com/gpu. Check the device plugin's pod on it in ${DEVICE_PLUGIN.namespace}, and that the node has the ${DRIVER_LABEL} label, and run the amd bundle again." >&2; exit 1; }`,
+      `[ "\${gpus:-0}" -gt 0 ] 2>/dev/null || { echo "${name}'s amdgpu driver works, but it offers no amd.com/gpu. If this is the cluster's first working AMD card, the device plugin isn't installed yet: run the amd bundle. Otherwise check the plugin's pod on it in ${DEVICE_PLUGIN.namespace}, and that the node has the ${DRIVER_LABEL} label." >&2; exit 1; }`,
       `echo "${name} offers $gpus amd.com/gpu"`,
     ];
   },
@@ -318,3 +318,9 @@ export const AmdDevicePluginCommands: CommandSpec[] = [
   ...[checkHelmAvailableCommand, ...buildPackageCommands(DEVICE_PLUGIN)].map(whenDriverNodes),
   verifyAllocatable,
 ];
+
+// What a node being added gets: its label and the checks about it,
+// without the chart. The chart is the cluster's, and installing it
+// again would wait on every other node's plugin; its DaemonSet reaches
+// a new node by the label. See NvidiaNodeCommands.
+export const AmdNodeCommands: CommandSpec[] = [...AmdCommands, verifyAllocatable];

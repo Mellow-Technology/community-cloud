@@ -55,15 +55,16 @@ function text(name: string, context: any = AMD): string {
 }
 
 describe("where the amd bundle goes", () => {
-  for (const [name, pipeline] of [
-    ["install", INSTALL_PIPELINE],
-    ["add-node", ADD_NODE_PIPELINE],
+  for (const [name, pipeline, bundle] of [
+    ["install", INSTALL_PIPELINE, "amd"],
+    // Only the half about the node: the chart is the cluster's
+    ["add-node", ADD_NODE_PIPELINE, "amd-node"],
   ] as const) {
     it(`comes after detection and labelling in ${name}`, () => {
-      assert.ok(pipeline.includes("amd"));
-      assert.ok(pipeline.indexOf("gpu") < pipeline.indexOf("amd"));
-      assert.ok(pipeline.indexOf("k3s") < pipeline.indexOf("amd"));
-      assert.ok(pipeline.indexOf("nodeLabels") < pipeline.indexOf("amd"));
+      assert.ok(pipeline.includes(bundle));
+      assert.ok(pipeline.indexOf("gpu") < pipeline.indexOf(bundle));
+      assert.ok(pipeline.indexOf("k3s") < pipeline.indexOf(bundle));
+      assert.ok(pipeline.indexOf("nodeLabels") < pipeline.indexOf(bundle));
     });
   }
 
@@ -74,8 +75,9 @@ describe("where the amd bundle goes", () => {
   });
 
   it("is checked before add-node says the node has joined", () => {
+    assert.ok(ADD_NODE_PIPELINE.includes("amd-node"));
     assert.ok(
-      ADD_NODE_PIPELINE.indexOf("amd") <
+      ADD_NODE_PIPELINE.indexOf("amd-node") <
         ADD_NODE_PIPELINE.indexOf("node-joined"),
     );
   });

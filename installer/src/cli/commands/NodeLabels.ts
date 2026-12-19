@@ -114,7 +114,20 @@ function getConfiguredLabels(context: any): Record<string, string> {
 function getAutomaticRoles(context: any): string[] {
   const roles: string[] = [];
 
-  if (getComputeGpus(context).length > 0) {
+  // A build node is kept for builds and tainted against everything
+  // else, so a card on it isn't one a workload can be given. Calling
+  // it a GPU worker would be saying otherwise. What the card is still
+  // goes in the gpu labels, which describe and promise nothing.
+  const kept = getConfiguredRoles(context).includes(NodeRole.Build);
+
+  // Nor is an Intel card, on any node, for now. There's no bundle that
+  // installs Intel's device plugin, as nvidia and amd do theirs, so no
+  // pod can ask for one, and most are integrated graphics good for
+  // little but transcoding video. It's still described in the gpu
+  // labels, in case a use turns up.
+  const offered = getComputeGpus(context).filter((gpu) => gpu.vendor !== GpuVendor.Intel);
+
+  if (offered.length > 0 && !kept) {
     roles.push(NodeRole.WorkerGPU);
   }
 

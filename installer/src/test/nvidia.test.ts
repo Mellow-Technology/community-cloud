@@ -45,18 +45,19 @@ function text(name: string, context: any = NVIDIA): string {
 }
 
 describe("where the runtime goes", () => {
-  for (const [name, pipeline] of [
-    ["install", INSTALL_PIPELINE],
-    ["add-node", ADD_NODE_PIPELINE],
+  for (const [name, pipeline, bundle] of [
+    ["install", INSTALL_PIPELINE, "nvidia"],
+    // Only the half about the node: the chart is the cluster's
+    ["add-node", ADD_NODE_PIPELINE, "nvidia-node"],
   ] as const) {
     it(`comes after detection in ${name}, which says who needs it`, () => {
-      assert.ok(pipeline.includes("nvidia"));
-      assert.ok(pipeline.indexOf("gpu") < pipeline.indexOf("nvidia"));
+      assert.ok(pipeline.includes(bundle));
+      assert.ok(pipeline.indexOf("gpu") < pipeline.indexOf(bundle));
     });
 
-    it(`comes after K3s in ${name}, for the chart to have a cluster`, () => {
-      assert.ok(pipeline.indexOf("k3s") < pipeline.indexOf("nvidia"));
-      assert.ok(pipeline.indexOf("nodeLabels") < pipeline.indexOf("nvidia"));
+    it(`comes after K3s in ${name}, to have a cluster`, () => {
+      assert.ok(pipeline.indexOf("k3s") < pipeline.indexOf(bundle));
+      assert.ok(pipeline.indexOf("nodeLabels") < pipeline.indexOf(bundle));
     });
   }
 
@@ -66,7 +67,8 @@ describe("where the runtime goes", () => {
   });
 
   it("has add-node check the node after K3s has been restarted", () => {
-    assert.ok(ADD_NODE_PIPELINE.indexOf("nvidia") < ADD_NODE_PIPELINE.indexOf("node-joined"));
+    assert.ok(ADD_NODE_PIPELINE.includes("nvidia-node"));
+    assert.ok(ADD_NODE_PIPELINE.indexOf("nvidia-node") < ADD_NODE_PIPELINE.indexOf("node-joined"));
   });
 
   it("is a bundle", () => {

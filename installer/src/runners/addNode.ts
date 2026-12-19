@@ -56,11 +56,18 @@ import { loadPlugins } from "../plugins/registry.ts";
  *                     to date, for a gateway node with an address of
  *                     its own. The one cluster-wide step, and only
  *                     the part of "gateway" that is about addresses.
- * 14. nvidia         — the runtime and the device plugin, which restarts
- *                      K3s on a node with NVIDIA hardware
- * 15. amd            — the device plugin, on a node whose amdgpu driver
+ * 14. nvidia-node    — the runtime, which restarts K3s on a node with
+ *                      NVIDIA hardware, and the label the cluster's
+ *                      device plugin goes by
+ * 15. amd-node       — the same label, on a node whose amdgpu driver
  *                      works
  * 16. node-joined    — the cluster's own word that it worked
+ *
+ * The device plugins' charts are the cluster's, so "nvidia" and "amd"
+ * themselves aren't here. Installing a chart again waits for every
+ * node's plugin, and a driver that had stopped loading on another node
+ * once held up adding one with no such card. What changes the cluster
+ * beyond the node being added is in SHARED below, and nowhere else.
  *
  * nebula-network isn't here: the mesh's roles belong to the cluster,
  * and were made when it was installed. Enrolling looks them up.
@@ -79,10 +86,16 @@ export const ADD_NODE_PIPELINE = [
   "nodeLabels",
   "build-node",
   "gateway-addresses",
-  "nvidia",
-  "amd",
+  "nvidia-node",
+  "amd-node",
   "node-joined",
 ];
+
+// The bundles here that change something shared by the cluster rather
+// than the node being added. gateway-addresses has to: a gateway
+// node's address is no use until the pool and the Gateway have it. A
+// test holds the pipeline to this list.
+export const SHARED = ["gateway-addresses"];
 
 /**
  * Options for adding a node.

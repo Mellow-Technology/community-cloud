@@ -13,8 +13,8 @@ import CloudConfig from "../../util/CloudConfig.ts";
 import { ClusterSignInCommands, K3sCommands } from "./K3s.ts";
 import { ClusterOnlineCommands, NodeJoinedCommands } from "./AddNode.ts";
 import { BasePackageCommands } from "./BasePackages.ts";
-import { DevicePluginCommands, NvidiaCommands } from "./Nvidia.ts";
-import { AmdCommands, AmdDevicePluginCommands } from "./Amd.ts";
+import { DevicePluginCommands, NvidiaCommands, NvidiaNodeCommands } from "./Nvidia.ts";
+import { AmdCommands, AmdDevicePluginCommands, AmdNodeCommands } from "./Amd.ts";
 import { NodeLabelCommands } from "./NodeLabels.ts";
 import { BuildNodeCommands } from "./BuildNode.ts";
 import { LvmCommands } from "./LVM.ts";
@@ -37,6 +37,7 @@ import { CleanCommands, StorageRemoveCommands } from "./Clean.ts";
 import { DnsCommands } from "./Dns.ts";
 import { PlacementCommands } from "./Placement.ts";
 import {
+  ContainerSignalsCommands,
   OsUpdatesCommands,
   OsUpgradeCheckCommands,
   OsUpgradeCommands,
@@ -266,7 +267,8 @@ const builtInBundles: BundleDefinition[] = [
   {
     name: "k3s",
     description: "Install K3s, as a server or an agent depending on the node",
-    commands: K3sCommands,
+    // The check comes after K3s, which is what it's a check of
+    commands: [...K3sCommands, ...ContainerSignalsCommands],
   },
   {
     name: "k3s-uninstall",
@@ -435,6 +437,12 @@ const builtInBundles: BundleDefinition[] = [
     teardown: true,
   },
   {
+    name: "amd-node",
+    description: "Label a node whose amdgpu driver works and check it offers its cards, leaving the cluster's device plugin as it is",
+    commands: [...unlessKnown(GpuInfoCommands, "videoDevices"), ...AmdNodeCommands],
+    checkedBy: "amd",
+  },
+  {
     name: "build-node",
     description: "Keep build nodes for builds: the cc-buildkit AppArmor profile, and a label saying it's there",
     commands: BuildNodeCommands,
@@ -443,6 +451,12 @@ const builtInBundles: BundleDefinition[] = [
     name: "nvidia",
     description: "Install the NVIDIA runtime on nodes with NVIDIA hardware, and the device plugin that lets pods ask for a card",
     commands: [...unlessKnown(GpuInfoCommands, "videoDevices"), ...NvidiaCommands, ...DevicePluginCommands],
+  },
+  {
+    name: "nvidia-node",
+    description: "Install the NVIDIA runtime on a node with NVIDIA hardware and check it offers its cards, leaving the cluster's device plugin as it is",
+    commands: [...unlessKnown(GpuInfoCommands, "videoDevices"), ...NvidiaNodeCommands],
+    checkedBy: "nvidia",
   },
   {
     name: "nodeLabels",

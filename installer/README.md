@@ -155,8 +155,12 @@ The only required section. Each entry is one machine.
 | `storage` | Per-node storage settings, overriding the cluster-wide `storage` section. |
 | `nebula` | Per-node mesh settings: `role`, `listenPort`, `staticAddresses`, `isLighthouse`, `isRelay`, and `preferredRanges` (the LANs to prefer peers on; found on the node when left out). |
 
-Some roles are worked out rather than written down: a node with a GPU
-gets `worker-gpu`, and one with `"gateway": true` gets `gateway`.
+Some roles are worked out rather than written down: a node with an
+NVIDIA or AMD GPU gets `worker-gpu`, unless it has the `build` role and
+so is kept for builds, and one with `"gateway": true` gets `gateway`.
+An Intel card is described in the `gpu.community-cloud.technology`
+labels and earns no role, since nothing here installs a device plugin
+for it.
 
 ### `k3s`
 
@@ -1466,9 +1470,19 @@ server and restart K3s.
 ### NVIDIA GPUs
 
 The `nvidia` bundle is everything NVIDIA hardware needs, and it's part
-of `install` and `add-node`. Nodes the `gpu` bundle found no NVIDIA
-hardware on are left alone, and a cluster with no working card gets
-nothing at all. To bring an existing cluster or node up to date:
+of `install`. Nodes the `gpu` bundle found no NVIDIA hardware on are
+left alone, and a cluster with no working card gets nothing at all.
+
+`add-node` runs `nvidia-node` instead: the runtime, the label and a
+check that the node offers its cards, without the device plugin's
+chart. The chart belongs to the cluster, and its DaemonSet reaches a
+new node by the label. Installing it again waits for the plugin on
+every node, so a driver that has stopped loading somewhere else would
+hold up a node that has nothing to do with it. When the node being
+added has the cluster's first working NVIDIA card, there's no plugin
+yet, the check says so, and running `nvidia` once installs it.
+
+To bring an existing cluster or node up to date:
 
 ```sh
 community-cloud run-bundle nvidia <node> cc.config.json
@@ -1517,10 +1531,11 @@ than one.
 ### AMD GPUs
 
 The `amd` bundle does the same for AMD hardware, and it's part of
-`install` and `add-node` too, after `nvidia`. Nodes the `gpu` bundle
-found no AMD hardware on are left alone, and a cluster with no working
-card gets nothing at all. To bring an existing cluster or node up to
-date:
+`install` too, after `nvidia`. Nodes the `gpu` bundle found no AMD
+hardware on are left alone, and a cluster with no working card gets
+nothing at all. `add-node` runs `amd-node`, which leaves the chart
+alone for the same reason `nvidia-node` does. To bring an existing
+cluster or node up to date:
 
 ```sh
 community-cloud run-bundle amd <node> cc.config.json
@@ -1892,7 +1907,13 @@ Postgres hangs: its pod says Running and it answers "too many clients".
 `upgrade-os` won't move a node onto one until that's dealt with, and
 `doctor` says when a node is on one already.
 
-Upgrade K3s first. A node with a corrected profile of its own at
+Upgrade K3s first: set `k3s.version` to `v1.36.8+k3s1`, `v1.37.4+k3s1`
+or later (or leave it out, for the stable channel) and run the `k3s`
+bundle on the servers, then the agents. The check is the last step of
+that bundle, so `install` and `add-node` get as far as upgrading K3s on
+a node that has the problem, and stop there if it still does.
+
+A node with a corrected profile of its own at
 `/etc/apparmor.d/cri-containerd.apparmor.d` is let through, and should
 have that file removed once its K3s is upgraded, or it goes on being used
 in place of containerd's.
