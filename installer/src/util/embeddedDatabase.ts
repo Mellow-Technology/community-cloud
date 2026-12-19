@@ -31,9 +31,33 @@ import { join, relative } from "node:path";
 // Where the manifests are, from the repository's root
 export const SOURCE_DIRECTORY = "k8s";
 
-// The manifests and values files. The READMEs under k8s/ are for
-// people reading the repository, and nothing at runtime opens them.
-const EMBED_EXTENSIONS = [".yaml", ".yml"];
+// The manifests and values files, wherever they are. The READMEs under
+// k8s/ are for people reading the repository, and nothing at runtime
+// opens them.
+export const EMBED_EXTENSIONS = [".yaml", ".yml"];
+
+// Directories under k8s/ carried whole. What's in them is written onto
+// a node as it is, under the name the program reading it expects, so
+// it has no extension to go by: an AppArmor profile is the first. A
+// README there is still only for people.
+export const EMBED_DIRECTORIES = ["nodes"];
+const NEVER_EMBEDDED = ["README.md"];
+
+/**
+ * Whether a file under k8s/ is carried.
+ *
+ * @param path from k8s/, with forward slashes
+ * @returns
+ */
+export function isCarried(path: string): boolean {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+
+  if (EMBED_EXTENSIONS.some((extension) => name.endsWith(extension))) {
+    return true;
+  }
+
+  return !NEVER_EMBEDDED.includes(name) && EMBED_DIRECTORIES.some((directory) => path.startsWith(`${directory}/`));
+}
 
 // Where the Headlamp plugins are, and where they're stored. The two
 // files are the whole of a built plugin as far as Headlamp is
@@ -80,7 +104,7 @@ function findFiles(root: string, directory: string): string[] {
 
     if (entry.isDirectory()) {
       found.push(...findFiles(root, path));
-    } else if (EMBED_EXTENSIONS.some((extension) => entry.name.endsWith(extension))) {
+    } else if (isCarried(relative(SOURCE_DIRECTORY, path).split("\\").join("/"))) {
       found.push(path);
     }
   }

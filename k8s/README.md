@@ -24,9 +24,14 @@ community-cloud list-embedded            # everything the installer carries
 Leave out `--dry-run` and `run-template` applies the file, with
 whatever kubeconfig this machine has.
 
-The whole directory is compiled into the installer binary, so a
-released executable can apply any of it on a machine that has never
-seen this repository.
+The directory is compiled into the installer binary, so a released
+executable can apply any of it on a machine that has never seen this
+repository. What's carried is every `.yaml` and `.yml` file, and
+everything under `nodes/`, whose files are written onto a node under
+whatever name the program reading them expects. A file of another kind
+anywhere else isn't carried: put it under `nodes/`, or add its
+directory to `EMBED_DIRECTORIES` in
+`installer/src/util/embeddedDatabase.ts`.
 
 ## Naming
 
@@ -59,6 +64,7 @@ k8s/
 ├── crd/               # Community Cloud's own custom resources
 ├── database/          # The operators' values: Postgres/ for CloudNativePG, ClickHouse/
 ├── k3s-config/        # Placeholder: the installer generates K3s's configuration
+├── nodes/             # Files written onto nodes as they are: apparmor/ for build nodes
 ├── operators/         # Community Cloud's own operators: Cirrus
 ├── monitoring/        # Prometheus, Alertmanager and Grafana
 ├── mq/                # Message queues: the RabbitMQ operators, and a placeholder for NATS

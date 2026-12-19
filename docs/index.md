@@ -109,6 +109,7 @@ cluster in service.
 | `build-node` | On nodes with the `build` role: the `cc-buildkit` AppArmor profile, loaded, and a label telling Cirrus it's there. Part of `install` and `add-node`, and does nothing on other nodes. See [Builds](builds.md) |
 | `nvidia` | The NVIDIA runtime on nodes with NVIDIA hardware, and the device plugin that lets pods ask for a card |
 | `amd` | AMD's device plugin, on nodes whose amdgpu driver works, so pods can ask for a card |
+| `nvidia-node`, `amd-node` | The parts of `nvidia` and `amd` that are about one node, without the device plugins' charts. What `add-node` runs, so adding a node changes nothing the rest of the cluster shares |
 | `nodeLabels` | Roles, labels, region and zone, and what was detected |
 | `placement` | Each namespace in `placement` kept to its region |
 | `local-ai` | Language models on a node's AMD or NVIDIA GPU, chosen for its memory and served by llama-swap in `cc-ai`; run by name, not by an install |

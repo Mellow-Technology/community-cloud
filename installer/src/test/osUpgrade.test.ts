@@ -17,6 +17,7 @@ import { join } from "node:path";
 
 import { CommandSpec, TerminalCommandSpec, joinCommand } from "../cli/commands/Command.ts";
 import {
+  ContainerSignalsCommands,
   OsUpdatesCommands,
   OsUpgradeCheckCommands,
   OsUpgradeFinishCommands,
@@ -25,8 +26,10 @@ import {
   describeOsState,
   parseOsState,
 } from "../cli/commands/OsUpgrade.ts";
-import { getCheckableBundleNames } from "../cli/commands/bundles.ts";
+import { getBundle, getBundleCommands, getCheckableBundleNames } from "../cli/commands/bundles.ts";
 import { buildPlan } from "../pipeline/plan.ts";
+import { ADD_NODE_PIPELINE } from "../runners/addNode.ts";
+import { INSTALL_PIPELINE } from "../runners/install.ts";
 import { paperFleet } from "../pipeline/fleet.ts";
 import {
   UPGRADE_CHECK_PIPELINE,
@@ -180,7 +183,7 @@ describe("what installs itself", () => {
 });
 
 describe("a kernel that stops containers signalling", () => {
-  const verify = shellOf(find(OsUpdatesCommands, "verify-container-signals"))
+  const verify = shellOf(find(ContainerSignalsCommands, "verify-container-signals"))
     // Stand-ins for what's read off the node itself
     .replace("$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_unconfined 2>/dev/null)", "1")
     .replace("/etc/apparmor.d/cri-containerd.apparmor.d", "/nonexistent");
@@ -200,6 +203,23 @@ describe("a kernel that stops containers signalling", () => {
     assert.equal(on("7.0.0-48-generic", "2.3.8"), 0);
     assert.equal(on("7.0.0-48-generic", "2.3.10"), 0);
     assert.equal(on("7.0.0-48-generic", "2.4.3"), 0);
+  });
+
+  it("is checked once K3s has been installed, so the upgrade that fixes it is reached", () => {
+    // install and add-node run os-updates first. A node failing it
+    // there would stop before the k3s bundle could put it right
+    const names = (bundle: string) => getBundleCommands(getBundle(bundle)!, CONFIG).map((command) => command.name);
+
+    assert.ok(!names("os-updates").includes("verify-container-signals"));
+    assert.equal(names("k3s").at(-1), "verify-container-signals");
+    for (const pipeline of [INSTALL_PIPELINE, ADD_NODE_PIPELINE]) {
+      assert.ok(pipeline.indexOf("os-updates") < pipeline.indexOf("k3s"));
+    }
+  });
+
+  it("says where the release comes from", () => {
+    assert.match(verify, /k3s\.version/);
+    assert.match(verify, /v1\.36\.8\+k3s1/);
   });
 });
 

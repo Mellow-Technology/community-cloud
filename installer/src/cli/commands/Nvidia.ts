@@ -56,7 +56,7 @@ import type { PackageDefinition } from "./packages.ts";
 import CloudConfig from "../../util/CloudConfig.ts";
 import { buildKubeEnv } from "../../util/kube.ts";
 import { GpuVendor } from "../../util/types.ts";
-import { quoteForShell, waitUntil } from "../../util/shell.ts";
+import { getWaitSeconds, quoteForShell, waitUntil } from "../../util/shell.ts";
 
 // Pinned, like everything else that decides how a cluster behaves. Its
 // four packages are released together and have to match, which is why
@@ -91,6 +91,10 @@ const SERVICES = ["k3s", "k3s-agent"];
 
 // How long to wait for K3s to come back after a restart
 const RESTART_TIMEOUT_SECONDS = 120;
+
+// How long the plugin gets to tell the kubelet about a node's cards,
+// once the node has its label
+const PLUGIN_TIMEOUT_SECONDS = 60;
 
 // On a node whose driver answered. The device plugin's values select
 // on this, so it's what decides which nodes get the plugin.
@@ -316,3 +320,41 @@ export const DevicePluginCommands: CommandSpec[] = [
   findDriverNodes,
   ...[checkHelmAvailableCommand, ...buildPackageCommands(DEVICE_PLUGIN)].map(whenDriverNodes),
 ];
+
+/**
+ * Check the node offers its cards.
+ *
+ * For adding a node, which leaves the chart alone: it's the cluster's,
+ * it was installed with the cluster, and its DaemonSet reaches a new
+ * node by the label. Installing it again from there would wait on
+ * every other node's plugin, and a driver broken on one of them once
+ * held up a node with no NVIDIA hardware at all. So this only looks,
+ * and where the cluster has no plugin yet, because this is its first
+ * working card, says how to get one.
+ */
+const verifyAllocatable: CommandSpec = {
+  name: "verify-nvidia-gpus-allocatable",
+  purpose: CommandPurpose.Verify,
+  description: "Verify a node with a working NVIDIA driver offers its cards as nvidia.com/gpu",
+  runOn: CommandTarget.ControlPlane,
+  scope: CommandScope.EachNode,
+  env: buildKubeEnv,
+  skipWhen: (config: CloudConfig, context: any) =>
+    noNvidiaHardware(config, context) || context.nvidiaDriverWorking !== true,
+  command: (_config: CloudConfig, context: any) => {
+    const name = getClusterNodeName(context);
+    const read = `kubectl get node ${quoteForShell(name)} -o jsonpath='{.status.allocatable.nvidia\\.com/gpu}' 2>/dev/null`;
+
+    return [
+      waitUntil(`[ "$(${read})" -gt 0 ] 2>/dev/null`, getWaitSeconds(context, PLUGIN_TIMEOUT_SECONDS)),
+      `gpus=$(${read})`,
+      `[ "\${gpus:-0}" -gt 0 ] 2>/dev/null || { echo "${name}'s NVIDIA driver works, but it offers no nvidia.com/gpu. If this is the cluster's first working NVIDIA card, the device plugin isn't installed yet: run the nvidia bundle. Otherwise check the plugin's pod on it in ${DEVICE_PLUGIN.namespace}." >&2; exit 1; }`,
+      `echo "${name} offers $gpus nvidia.com/gpu"`,
+    ];
+  },
+  output: OutputType.Raw,
+};
+
+// What a node being added gets: everything about the node, and none of
+// what belongs to the cluster
+export const NvidiaNodeCommands: CommandSpec[] = [...NvidiaCommands, verifyAllocatable];

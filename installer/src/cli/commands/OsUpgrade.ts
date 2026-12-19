@@ -147,6 +147,11 @@ const FIND_UNFIXED = [
 // What to do about it, for a message
 const SIGNALS_ADVICE = "Upgrade K3s first, to 1.36.8, 1.37.4 or later.";
 
+// And on a node that has the problem already, where the release K3s is
+// installed at comes from
+const SIGNALS_REMEDY =
+  'Set "k3s.version" in the configuration to v1.36.8+k3s1, v1.37.4+k3s1 or later, or take it out to follow the stable channel, and run the k3s bundle on the servers and then the agents.';
+
 // Prints an OsState, a "key value" to a line. Asks apt what it would
 // do without doing it, and for new packages too, since that's how a
 // new kernel arrives.
@@ -363,19 +368,6 @@ export const OsUpdatesCommands: CommandSpec[] = [
     output: OutputType.Raw,
   },
   {
-    name: "verify-container-signals",
-    purpose: CommandPurpose.Verify,
-    description: "Verify processes in a container can signal each other on this kernel",
-    command: [
-      ...FIND_UNFIXED,
-      "running=$(uname -r)",
-      `if [ -n "$unfixed" ] && at_least ${SIGNALS_DENIED_SINCE} "\${running%-*}"; then echo "On kernel $running, AppArmor stops processes in a container signalling each other with K3s's containerd $unfixed, and Postgres hangs. ${SIGNALS_ADVICE}" >&2; exit 1; fi`,
-      'echo "Nothing known to be wrong with this kernel and containerd"',
-    ],
-    remedy: false,
-    output: OutputType.Raw,
-  },
-  {
     name: "report-os",
     purpose: CommandPurpose.Inspect,
     description: "Say what this node runs, and what's waiting to be installed",
@@ -385,6 +377,31 @@ export const OsUpdatesCommands: CommandSpec[] = [
       console.log(describeOsState(parseOsState(String(output.parsed ?? ""))));
       return {};
     },
+  },
+];
+
+/**
+ * Whether this node's kernel and K3s's containerd are a pair that
+ * hangs Postgres.
+ *
+ * Part of the k3s bundle and not os-updates, though it's about a
+ * kernel. Upgrading K3s is what puts it right, and install and
+ * add-node run os-updates long before k3s: checked there, a node that
+ * failed it could never reach the step that would fix it.
+ */
+export const ContainerSignalsCommands: CommandSpec[] = [
+  {
+    name: "verify-container-signals",
+    purpose: CommandPurpose.Verify,
+    description: "Verify processes in a container can signal each other on this kernel",
+    command: [
+      ...FIND_UNFIXED,
+      "running=$(uname -r)",
+      `if [ -n "$unfixed" ] && at_least ${SIGNALS_DENIED_SINCE} "\${running%-*}"; then echo "On kernel $running, AppArmor stops processes in a container signalling each other with K3s's containerd $unfixed, and Postgres hangs. ${SIGNALS_REMEDY}" >&2; exit 1; fi`,
+      'echo "Nothing known to be wrong with this kernel and containerd"',
+    ],
+    remedy: false,
+    output: OutputType.Raw,
   },
 ];
 
