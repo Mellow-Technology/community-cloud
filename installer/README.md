@@ -27,8 +27,10 @@ brew install mellow-technology/tap/community-cloud
 ```
 
 `brew upgrade community-cloud` moves to a newer release. Or download the
-executable for your machine, Windows and Alpine included, from the
-[releases](https://github.com/Mellow-Technology/community-cloud/releases).
+archive for your machine, Windows and Alpine included, from the
+[releases](https://github.com/Mellow-Technology/community-cloud/releases),
+and unpack it: a `.tar.gz` holding the one executable, or a `.zip` on
+Windows.
 
 Build a configuration and check it, then install:
 
@@ -2168,14 +2170,18 @@ release can be cut from a laptop.
 ### Releases
 
 `.github/workflows/installer.yml` builds every target on each pull
-request and push to `main`, after the tests. It then runs each
-executable on its own operating system: `--version`, the embedded
+request and push to `main`, after the tests, and packs each into its
+archive. It then unpacks each archive on its own operating system and
+runs the executable from it: `--version`, the embedded
 manifests and Headlamp plugins, and a template rendered with
 `--dry-run`. The executables are kept as workflow artifacts for a week.
 
 Pushing a tag `installer-v<version>` does the same and then publishes a
-GitHub release with every executable and a `SHA256SUMS` file. The
-release script pushes it, from the repository's root:
+GitHub release with every executable, an archive of each (`.tar.gz`,
+or `.zip` for Windows) and a `SHA256SUMS` file. The archives are what
+Homebrew installs from and what most people should download: an
+executable is nearly all Bun's runtime, and packs to under half its
+size. The release script pushes the tag, from the repository's root:
 
 ```bash
 bun scripts/release/installer.ts set 0.2.0   # package.json's version; commit and merge it

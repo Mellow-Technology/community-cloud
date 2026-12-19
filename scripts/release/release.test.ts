@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { cirrus } from "./cirrus";
-import { FORMULA_TEMPLATE, parseChecksums, renderFormula } from "./homebrew";
+import { ARCHIVE, FORMULA_TEMPLATE, parseChecksums, renderFormula } from "./homebrew";
 import { installer } from "./installer";
 import { meteorologist } from "./meteorologist";
 import {
@@ -64,7 +64,13 @@ describe("places", () => {
 describe("the Homebrew formula", () => {
   const targets = ["macos-arm64", "macos-x64", "linux-arm64", "linux-x64"];
   const sums = (names: string[]) =>
-    names.map((name, index) => `${String(index).repeat(64)}  community-cloud-${name}\n`).join("");
+    names
+      .map(
+        (name, index) =>
+          // The executable itself is listed too, under another sum
+          `${"f".repeat(64)}  community-cloud-${name}\n${String(index).repeat(64)}  community-cloud-${name}.tar.gz\n`,
+      )
+      .join("");
 
   test("has every executable's address and its own checksum", async () => {
     const template = await readFile(join(ROOT, FORMULA_TEMPLATE), "utf8");
@@ -72,7 +78,7 @@ describe("the Homebrew formula", () => {
     expect(formula).toContain(`version "1.2.3"`);
     expect(formula).not.toContain("{{");
     for (const [index, target] of targets.entries()) {
-      const url = `https://github.com/Mellow-Technology/community-cloud/releases/download/installer-v1.2.3/community-cloud-${target}`;
+      const url = `https://github.com/Mellow-Technology/community-cloud/releases/download/installer-v1.2.3/community-cloud-${target}.tar.gz`;
       expect(formula).toContain(`url "${url}"\n      sha256 "${String(index).repeat(64)}"`);
     }
   });
@@ -93,5 +99,13 @@ describe("the Homebrew formula", () => {
     for (const target of targets) {
       expect(build).toContain(`output: "community-cloud-${target}"`);
     }
+  });
+
+  // The archives are made by the workflow, beside each executable
+  test("downloads the archive the workflow makes", async () => {
+    const workflow = await readFile(join(ROOT, ".github/workflows/installer.yml"), "utf8");
+    expect(ARCHIVE).toBe(".tar.gz");
+    expect(workflow).toContain(`gzip -9 > "$NAME${ARCHIVE}"`);
+    expect(workflow).toContain("NAME: community-cloud-${{ matrix.target }}");
   });
 });

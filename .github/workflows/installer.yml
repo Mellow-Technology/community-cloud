@@ -5,7 +5,8 @@
 # - Pull requests and pushes to main: test, build, smoke test. The
 #   executables are kept as workflow artifacts for a week.
 # - A tag "installer-v<version>", e.g. installer-v0.2.0: the same, then
-#   a release with every executable and a SHA256SUMS file. The version
+#   a release with every executable, each one's archive and a
+#   SHA256SUMS file. The version
 #   in the tag is what the executables report with --version. Homebrew's
 #   formula follows, in Mellow-Technology/homebrew-tap.
 #   scripts/release/installer.ts checks package.json agrees and pushes
@@ -126,6 +127,23 @@ jobs:
       - run: bun run build:plugins
       # Regenerates the embedded manifests itself, then compiles
       - run: bun run build ${{ matrix.target }}
+      # What most people download. An executable is nearly all Bun's
+      # runtime and packs to under half its size. gzip and zip, since
+      # every system this runs on opens them with what it already has,
+      # Homebrew included. The tar carries the executable bit, which a
+      # plain download loses.
+      - name: Archive
+        working-directory: installer/build
+        env:
+          NAME: community-cloud-${{ matrix.target }}
+        run: |
+          if [ -f "$NAME.exe" ]; then
+            zip -q -9 "$NAME.zip" "$NAME.exe"
+          else
+            chmod +x "$NAME"
+            tar --owner=0 --group=0 --numeric-owner -cf - "$NAME" | gzip -9 > "$NAME.tar.gz"
+          fi
+          ls -l
       - uses: actions/upload-artifact@v4
         with:
           name: community-cloud-${{ matrix.target }}
@@ -133,7 +151,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Each executable, run on the system it's for
+  # Each executable, run on the system it's for, out of its archive:
+  # the same bytes as the one beside it, and it proves the archive
+  # opens there and what's in it can be run as it comes
   smoke:
     needs: [version, build]
     strategy:
@@ -158,11 +178,19 @@ jobs:
           name: community-cloud-${{ matrix.target }}
       - name: Smoke test
         env:
-          BINARY: ./community-cloud-${{ matrix.target }}${{ matrix.exe }}
+          NAME: community-cloud-${{ matrix.target }}
+          BINARY: ./unpacked/community-cloud-${{ matrix.target }}${{ matrix.exe }}
           EXPECTED: ${{ needs.version.outputs.version }}
           ALPINE: ${{ matrix.alpine }}
         run: |
-          chmod +x "$BINARY"
+          mkdir unpacked
+          if [ -f "$NAME.zip" ]; then
+            unzip -q "$NAME.zip" -d unpacked || 7z x -ounpacked "$NAME.zip" > /dev/null
+          else
+            tar -xzf "$NAME.tar.gz" -C unpacked
+            [ -x "$BINARY" ] || { echo "::error::$NAME.tar.gz didn't keep the executable bit"; exit 1; }
+          fi
+          cmp "$BINARY" "./$NAME${{ matrix.exe }}" || { echo "::error::the archive holds something other than $NAME"; exit 1; }
 
           # The smallest configuration a template renders against
           cat > smoke-test.json <<'JSON'
@@ -195,7 +223,8 @@ jobs:
             bash smoke.sh
           fi
 
-  # Only for a tag: every executable and their checksums, as a release
+  # Only for a tag: every executable, its archive and their checksums,
+  # as a release
   release:
     if: startsWith(github.ref, 'refs/tags/installer-v')
     needs: [version, smoke]
@@ -227,12 +256,14 @@ jobs:
           brew install mellow-technology/tap/community-cloud
           \`\`\`
 
-          Or download the one for your machine, make it executable, and run it:
+          Or download the archive for your machine, unpack it, and run it:
 
           \`\`\`bash
-          chmod +x community-cloud-linux-x64
+          tar -xzf community-cloud-linux-x64.tar.gz
           ./community-cloud-linux-x64 --help
           \`\`\`
+
+          Windows has a \`.zip\`. Each executable is also here as it is, at more than twice the size, and needs \`chmod +x\` after downloading.
 
           The \`-musl\` builds are for Alpine, which needs \`apk add libstdc++ libgcc\` first.
 
