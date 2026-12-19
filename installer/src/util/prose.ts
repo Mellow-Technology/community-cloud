@@ -126,3 +126,34 @@ function splitLongPoint(point: string, room: number): string[] {
 function insideQuotes(text: string): boolean {
   return ((text.match(/"/g) ?? []).length) % 2 === 1;
 }
+
+/**
+ * Cut a long run of lines down by taking out its middle.
+ *
+ * For what a failed command said. The start is the tool's own
+ * complaint, and the end is ours: nearly every check is written as
+ * "command || { say what to do; exit 1; }", so the advice is the last
+ * thing said. Keeping only the start once showed ten lines of kubectl
+ * refusing something and none of the sentence saying how to allow it.
+ *
+ * @param lines
+ * @param head how many to keep from the start
+ * @param tail how many to keep from the end
+ * @param marker the line to put where the rest was, given how many
+ *   lines it stands for
+ * @returns
+ */
+export function cutMiddle(
+  lines: string[],
+  head: number,
+  tail: number,
+  marker: (left: number) => string,
+): string[] {
+  // One more than the two together, since the marker would take the
+  // place of a single line and save nothing
+  if (lines.length <= head + tail + 1) {
+    return lines;
+  }
+
+  return [...lines.slice(0, head), marker(lines.length - head - tail), ...lines.slice(lines.length - tail)];
+}
