@@ -432,6 +432,18 @@ describe("the ExternalDNS instances Cirrus runs", () => {
     );
   });
 
+  it("lets Cirrus write an application's events through the API it uses, and no more than write them", async () => {
+    const cirrus = (await rbac()).find((each) => each.kind === "ClusterRole" && each.metadata.name === "cirrus");
+    const rules = cirrus.rules.filter((rule: any) => rule.resources.includes("events"));
+
+    assert.equal(rules.length, 1);
+    // events.rs creates them as events.k8s.io/v1
+    assert.ok(rules[0].apiGroups.includes("events.k8s.io"));
+    assert.deepEqual(rules[0].verbs.toSorted(), ["create", "patch"]);
+    const source = readFileSync(new URL("../../../operators/cirrus/src/reconcile/events.rs", import.meta.url), "utf8");
+    assert.match(source, /use k8s_openapi::api::events::v1::Event;/);
+  });
+
   it("lets a team say a domain is theirs, and only Cirrus say that it is", async () => {
     const roles = await rbac();
     // A Domain's status is where "verified" lives, and that's what

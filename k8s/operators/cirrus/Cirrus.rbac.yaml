@@ -182,6 +182,9 @@ rules:
   - apiGroups: ["gateway.networking.k8s.io"]
     resources: ["referencegrants"]
     verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+  # What happens to an application, written on it as each of its
+  # conditions changes (operators/cirrus/src/reconcile/events.rs).
+  # Never read back, so no more than writing them.
   - apiGroups: ["", "events.k8s.io"]
     resources: ["events"]
     verbs: ["create", "patch"]

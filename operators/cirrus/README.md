@@ -979,6 +979,41 @@ GitLab has no webhook for an image being pushed, so Cirrus listens for
 4. Once the Job completes, the Deployment gets the new image, by
    digest.
 
+### What happened
+
+A condition holds only how things stand now. For how they got there,
+Cirrus writes a Kubernetes Event on the WebApplication each time one
+of its conditions changes (`src/reconcile/events.rs`):
+
+```
+$ kubectl describe webapplication shop
+Events:
+  Type     Reason           Age   From    Message
+  Normal   Migrating        4m    cirrus  running shop-migrate-1f0c for registry.example/shop@sha256:9d2e
+  Normal   Progressing      3m    cirrus  rolling out registry.example/shop@sha256:9d2e
+  Normal   RolledOut        2m    cirrus  rolled out registry.example/shop@sha256:9d2e
+  Warning  PodsDegraded     30s   cirrus  1 of 2 pods ready. shop-7c9f: CrashLoopBackOff
+```
+
+- The Event's reason is the condition's reason, its `action` is the
+  condition's type, and its message is the condition's message. A
+  finished rollout names the image.
+- It's a `Warning` when the condition is false because something went
+  wrong, and `Normal` when it's false because something is under way
+  (`Migrating`, `Progressing`, `Waiting`) or was chosen (`Public`).
+- One is written on a change of status or reason. For `RolledOut`,
+  `Promoted`, `Provisioned` and `VolumesPlaced` a new message counts
+  too, since it names the image, release or volume. Pods restarting
+  again while already `PodsDegraded` aren't news.
+- `Ready` gets none, being only the sum of others, and nor do the
+  reasons that mean nothing has happened yet.
+
+The API server keeps an Event for as long as its `--event-ttl` says:
+an hour by default, and a day on a cluster the installer set up. They
+are a recent history, not a record. Meteorologist shows them on the
+application's page. An Event that can't be written is logged and
+dropped, and never holds up a reconcile.
+
 ### Waiting to be promoted
 
 An application takes each new image as soon as Cirrus finds it, unless

@@ -105,6 +105,14 @@ const NODE_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
  */
 const ALWAYS_DISABLED = ["traefik", "servicelb", "local-storage"];
 
+// How long the API server keeps Events, which is an hour unless told.
+// Cirrus records what happens to an application as Events (rollouts,
+// migrations, pods going wrong), and an hour is gone before anyone
+// asks what happened overnight. A day covers that without the
+// datastore holding much more: Events are small, and one that repeats
+// is counted rather than written again.
+export const EVENT_TTL = "24h";
+
 /**
  * Where K3s points the kubelet for its drop-in configuration, and the
  * file Community Cloud adds there.
@@ -435,6 +443,9 @@ function buildInstallExec(config: CloudConfig, context: any): string {
 
   // A record of who does what through the API. See AuditLog.ts.
   args.push(...buildAuditLogArgs());
+
+  // How long what happened stays readable. See EVENT_TTL.
+  args.push(`--kube-apiserver-arg=event-ttl=${EVENT_TTL}`);
 
   // Secrets encrypted in the datastore. See SecretsEncryption.ts.
   args.push(...buildSecretsEncryptionArgs(context));

@@ -37,6 +37,7 @@ pub mod cleanup;
 pub mod config_hash;
 pub mod connections;
 pub mod environment;
+pub mod events;
 pub mod gate;
 pub mod gpu;
 pub mod labels;
@@ -881,6 +882,17 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
         &Patch::Merge(json!({ "status": status })),
     )
     .await?;
+
+    // What changed in this pass, for whoever asks later what happened
+    // (events.rs). After the status, so neither says what the other
+    // doesn't.
+    let happened = events::changes(
+        &previous.conditions,
+        &conditions,
+        previous.deployed_image.as_deref(),
+        deployed.as_deref(),
+    );
+    events::publish(ctx, original, &happened).await;
 
     // A failed forge check is tried again within minutes, not at the
     // settled pace, since the rollout may be on a stale tag until it

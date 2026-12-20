@@ -49,6 +49,7 @@ import { TRUSTED_LABEL } from "../namespace/isolation";
 import { ISOLATED, ISOLATION_LABEL } from "../namespace/settings";
 import { ORGANIZATION_LABEL, type Organization, type OrganizationPlan } from "../organizations/types";
 import type { Bucket, S3CredentialsSummary, S3Identity } from "../storage/types";
+import { CIRRUS_REPORTER, type KubeEvent } from "../webapp/events";
 import { API_VERSION, GROUP, KIND, PLURAL, type WebApplication } from "../webapp/types";
 import { KubeError, type KubeClient } from "./client";
 import type {
@@ -108,6 +109,10 @@ const WATCH_INTERVAL_MS = 500;
 
 // When the fixtures were "made", so ages on the page look plausible
 const CREATED = "2026-10-01T09:00:00Z";
+
+// A rollout a few minutes long, some while after everything was made
+const FIXTURE_ROLLOUT_STARTED = "2026-10-01T09:10:00Z";
+const FIXTURE_ROLLOUT_FINISHED = "2026-10-01T09:12:30Z";
 
 /**
  * A namespace with the given labels.
@@ -1845,6 +1850,10 @@ export function limitedToNamespaces(client: KubeClient, allowed: string[]): Kube
       within("webapplications", namespace);
       return client.getWebApplication(namespace, name);
     },
+    listApplicationEvents: async (namespace, name) => {
+      within("events", namespace);
+      return client.listApplicationEvents(namespace, name);
+    },
     createWebApplication: async (app) => {
       within("webapplications", app.metadata.namespace);
       return client.createWebApplication(app);
@@ -2345,6 +2354,51 @@ export function fixtureClient(): KubeClient {
         throw new KubeError(404, `webapplications "${name}" not found`, "NotFound");
       }
       return copy(found);
+    },
+
+    // What Cirrus would have written for an application as it stands:
+    // the last rollout of what it runs, and whatever its conditions
+    // say is wrong now
+    listApplicationEvents: async (namespace, name) => {
+      const app = store().webapps.get(key(namespace, name));
+      if (app === undefined) {
+        return [];
+      }
+      const events: KubeEvent[] = [];
+      const image = app.status?.deployedImage;
+      if (image !== undefined) {
+        events.push(
+          {
+            type: "Normal",
+            action: "RolledOut",
+            reason: "Progressing",
+            message: `rolling out ${image}`,
+            eventTime: FIXTURE_ROLLOUT_STARTED,
+            reportingComponent: CIRRUS_REPORTER,
+          },
+          {
+            type: "Normal",
+            action: "RolledOut",
+            reason: "RolledOut",
+            message: `rolled out ${image}`,
+            eventTime: FIXTURE_ROLLOUT_FINISHED,
+            reportingComponent: CIRRUS_REPORTER,
+          },
+        );
+      }
+      for (const condition of app.status?.conditions ?? []) {
+        if (condition.status === "False" && condition.type !== "Ready") {
+          events.push({
+            type: "Warning",
+            action: condition.type,
+            reason: condition.reason,
+            message: condition.message,
+            eventTime: condition.lastTransitionTime,
+            reportingComponent: CIRRUS_REPORTER,
+          });
+        }
+      }
+      return events;
     },
 
     createWebApplication: async (app) => {
