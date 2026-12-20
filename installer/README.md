@@ -235,6 +235,22 @@ been written to in the last quarter of an hour.
 sudo tail -f /var/lib/rancher/k3s/server/logs/audit.log | jq 'select(.user.username | startswith("authentik:"))'
 ```
 
+#### Events kept for a day
+
+The API server drops an Event an hour after it's written unless told
+otherwise, and every server is started with `event-ttl=24h` instead.
+Cirrus records what happens to an application as Events on it: a
+migration starting, a rollout finishing, pods beginning to crash loop.
+Meteorologist shows them as the application's history, and
+`kubectl describe webapplication` lists them. A day is long enough to
+ask in the morning what happened overnight.
+
+It's a setting of K3s itself, so a server already running picks it up
+the next time the k3s bundle runs on it, which restarts K3s. To keep
+them longer or shorter, give `k3s.extraServerArgs` a
+`--kube-apiserver-arg=event-ttl=` of its own. Events are no place for
+anything that has to last: what's needed for longer belongs in logs.
+
 #### Secrets encrypted in the datastore
 
 Kubernetes keeps a Secret as it's given, readable by anyone who can

@@ -15,6 +15,7 @@ import { TagList } from "gui-mellow/Tag";
 import { stringify } from "yaml";
 
 import { VolumeMoves } from "@/components/VolumeMoves";
+import { AppHistory } from "@/components/AppHistory";
 import { ConditionsTable } from "@/components/ConditionsTable";
 import { AddEnvironment } from "@/components/AddEnvironment";
 import { AppActions } from "@/components/AppActions";
@@ -89,24 +90,37 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
   const kube = await getKube();
   const allowed = (verb: string) =>
     kube.canI({ verb, resource: PLURAL, group: GROUP, namespace: decodeURIComponent(namespace) }).catch(() => false);
-  const [found, certificates, builds, canEdit, canDelete, canCreate, capabilities, buckets, identities, siblings] =
-    await Promise.all([
-      settle(() => kube.getWebApplication(decodeURIComponent(namespace), decodeURIComponent(name))),
-      settle(() => kube.listCertificates(decodeURIComponent(namespace))),
-      settle(() => kube.getConfigMap(decodeURIComponent(namespace), BUILDS_CONFIG_MAP)),
-      allowed("update"),
-      allowed("delete"),
-      allowed("create"),
-      // Cirrus's report, for how many GPUs there are and how many are held
-      settle(() => readCapabilities(kube, decodeURIComponent(namespace))),
-      // The bucket and S3 user Cirrus made for it, to link; refused or
-      // missing, they're just not linked
-      settle(() => kube.listBuckets(decodeURIComponent(namespace))),
-      settle(() => kube.listS3Identities(decodeURIComponent(namespace))),
-      // The namespace's other applications, for a release one of them
-      // runs that could be promoted to this one
-      settle(() => kube.listWebApplications(decodeURIComponent(namespace))),
-    ]);
+  const [
+    found,
+    certificates,
+    builds,
+    canEdit,
+    canDelete,
+    canCreate,
+    capabilities,
+    buckets,
+    identities,
+    siblings,
+    events,
+  ] = await Promise.all([
+    settle(() => kube.getWebApplication(decodeURIComponent(namespace), decodeURIComponent(name))),
+    settle(() => kube.listCertificates(decodeURIComponent(namespace))),
+    settle(() => kube.getConfigMap(decodeURIComponent(namespace), BUILDS_CONFIG_MAP)),
+    allowed("update"),
+    allowed("delete"),
+    allowed("create"),
+    // Cirrus's report, for how many GPUs there are and how many are held
+    settle(() => readCapabilities(kube, decodeURIComponent(namespace))),
+    // The bucket and S3 user Cirrus made for it, to link; refused or
+    // missing, they're just not linked
+    settle(() => kube.listBuckets(decodeURIComponent(namespace))),
+    settle(() => kube.listS3Identities(decodeURIComponent(namespace))),
+    // The namespace's other applications, for a release one of them
+    // runs that could be promoted to this one
+    settle(() => kube.listWebApplications(decodeURIComponent(namespace))),
+    // What Cirrus has recorded happening to it lately
+    settle(() => kube.listApplicationEvents(decodeURIComponent(namespace), decodeURIComponent(name))),
+  ]);
 
   if (!found.ok) {
     if (isNotFound(found.error)) {
@@ -572,6 +586,8 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
       )}
 
       <AppConnections app={app} kube={kube} />
+
+      <AppHistory events={events} />
 
       <ConditionsTable conditions={status?.conditions} reporter="Cirrus" />
 

@@ -32,6 +32,7 @@ import type { Domain } from "../domains/types";
 import type { ServiceOffering } from "../offerings/types";
 import type { Organization, OrganizationPlan } from "../organizations/types";
 import type { Bucket, NewS3Credentials, S3CredentialsSummary, S3Identity } from "../storage/types";
+import type { KubeEvent } from "../webapp/events";
 import type { WebApplication } from "../webapp/types";
 
 /**
@@ -662,6 +663,16 @@ export interface KubeClient {
    * @returns
    */
   getWebApplication(namespace: string, name: string): Promise<WebApplication>;
+
+  /**
+   * The Events about one WebApplication that the API server still
+   * holds, in no particular order. See ../webapp/events.ts.
+   *
+   * @param namespace
+   * @param name
+   * @returns
+   */
+  listApplicationEvents(namespace: string, name: string): Promise<KubeEvent[]>;
 
   /**
    * Makes a new WebApplication.

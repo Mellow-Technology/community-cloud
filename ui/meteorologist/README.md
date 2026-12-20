@@ -26,6 +26,13 @@ know about:
   (`src/lib/webapp/release.ts`), so only an image Cirrus found for
   that repository is ever run. See Cirrus's README, "Waiting to be
   promoted".
+- **History**: an application's page lists what's happened to it
+  lately, newest first: each migration, rollout and problem, from the
+  Events Cirrus writes on it when a condition changes
+  (`src/lib/webapp/events.ts`). The cluster keeps them for a day as
+  the installer sets it up, and an hour otherwise. They're read as
+  whoever is signed in, through the core Events API, which the
+  built-in `view` role covers; someone without it is told so.
 - **Environments**: an application's page lists its environments
   (`spec.environment`), copies of it where a change is looked at
   first, each with its health and the commit it runs, and **Add an

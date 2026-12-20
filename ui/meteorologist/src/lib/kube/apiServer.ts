@@ -59,6 +59,7 @@ import {
 import { DOMAIN_PLURAL, type Domain } from "../domains/types";
 import { OFFERING_PLURAL, type ServiceOffering } from "../offerings/types";
 import { ORGANIZATION_PLURAL, PLAN_PLURAL, type Organization, type OrganizationPlan } from "../organizations/types";
+import type { KubeEvent } from "../webapp/events";
 import { GROUP, PLURAL, VERSION, type WebApplication } from "../webapp/types";
 import { KubeError, isNotFound, type KubeClient } from "./client";
 import type {
@@ -1002,6 +1003,28 @@ function clientFor(config: KubeConfig): KubeClient {
 
     getWebApplication: (namespace, name) =>
       attempt(async () => (await custom.getNamespacedCustomObject({ ...webapps, namespace, name })) as WebApplication),
+
+    // Through the core API, which the built-in "view" role reads. An
+    // Event's times come back as Dates, and leave here as text like
+    // every other time in the app.
+    listApplicationEvents: (namespace, name) =>
+      attempt(async () => {
+        const fieldSelector = `involvedObject.kind=WebApplication,involvedObject.name=${name}`;
+        const list = await core.listNamespacedEvent({ namespace, fieldSelector });
+        const text = (time: Date | undefined | null) => (time ? new Date(time).toISOString() : undefined);
+        return list.items.map((event): KubeEvent => ({
+          type: event.type,
+          reason: event.reason,
+          message: event.message,
+          action: event.action,
+          eventTime: text(event.eventTime),
+          lastTimestamp: text(event.lastTimestamp),
+          firstTimestamp: text(event.firstTimestamp),
+          creationTimestamp: text(event.metadata.creationTimestamp),
+          count: event.series?.count ?? event.count,
+          reportingComponent: event.reportingComponent,
+        }));
+      }),
 
     createWebApplication: (app) =>
       attempt(
