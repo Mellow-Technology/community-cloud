@@ -9,7 +9,8 @@
  * formula names checksums that only exist once the release is built, so
  * kept here it would need a commit to main after every release.
  *
- * The formula installs the executables the release already has. Building
+ * The formula installs the executables the release already has, from
+ * their .tar.gz archives. Building
  * from source, as Homebrew's own formulae do, would need Bun and the
  * Headlamp plugins' Node toolchain for the same result.
  *
@@ -24,6 +25,11 @@ import { installer } from "./installer";
 import { ROOT, parseVersion, tagFor } from "./release";
 
 export const FORMULA_TEMPLATE = "scripts/release/homebrew/community-cloud.rb";
+
+// What the formula downloads: each executable's archive, which the
+// release has beside the executable itself. Under half the size, and
+// Homebrew unpacks it before "install" runs.
+export const ARCHIVE = ".tar.gz";
 
 const DOWNLOADS = "https://github.com/Mellow-Technology/community-cloud/releases/download";
 
@@ -63,7 +69,7 @@ export function renderFormula(template: string, version: string, checksums: Map<
     if (what === "version") {
       return version;
     }
-    const file = `community-cloud-${target}`;
+    const file = `community-cloud-${target}${ARCHIVE}`;
     const sum = checksums.get(file);
     if (sum === undefined) {
       throw new Error(`SHA256SUMS has no ${file}, which ${FORMULA_TEMPLATE} installs.`);
