@@ -21,11 +21,19 @@
       color var(--gm-duration) var(--gm-ease),
       text-shadow var(--gm-duration) var(--gm-ease);
 
-    // The marker, moved from under the label to across the top
+    // The marker, moved from under the label to across the top. It
+    // takes the tab's whole outline and paints only its top band, so
+    // the band is cut to the tab's own rounded corners and covers the
+    // border there exactly: a separate bar's corners never quite match.
     &::after {
-      inset: calc(-1 * var(--gm-border-width)) calc(-1 * var(--gm-border-width)) auto;
-      height: 3px;
-      border-radius: var(--gm-radius-md) var(--gm-radius-md) 0 0;
+      inset: calc(-1 * var(--gm-border-width));
+      height: auto;
+      border-radius: inherit;
+      pointer-events: none;
+    }
+
+    &[aria-selected="true"]::after {
+      background: linear-gradient(var(--gm-color-primary), var(--gm-color-primary)) top / 100% 3px no-repeat;
     }
 
     // Under the pointer, a tab that isn't the chosen one lights up: its
