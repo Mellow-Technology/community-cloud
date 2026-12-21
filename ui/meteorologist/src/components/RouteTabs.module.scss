@@ -58,14 +58,25 @@
     // The curve of its bottom corners on the inside of its border, for
     // whatever sits in them
     --panel-corner: calc(var(--gm-radius-lg) - var(--gm-border-width));
+    // The same for its first corner, which is square only under the
+    // first tab when that's the chosen one (below)
+    --panel-corner-start: var(--panel-corner);
     padding: var(--panel-inset);
     background: var(--gm-color-surface);
     border: var(--gm-border-width) solid var(--gm-color-border);
-    border-radius: 0 var(--gm-radius-lg) var(--gm-radius-lg);
+    border-radius: var(--gm-radius-lg);
     // Its top border lies under the tabs' last row, where the chosen
     // tab covers it. The tabs are positioned, so they paint over it.
     margin-top: calc(-1 * var(--gm-border-width));
   }
+}
+
+// The first tab, when chosen, runs straight down into the panel's side,
+// so the panel's corner under it is square. Under any other tab that
+// corner is clear of the tabs, and rounded like the rest.
+.page:has(> [role="tablist"] > [role="tab"]:first-child[aria-selected="true"]) > [role="tabpanel"] {
+  --panel-corner-start: 0px;
+  border-top-left-radius: 0;
 }
 
 // A tab that is one table and nothing else: the table is the panel,
@@ -78,8 +89,8 @@
 
   :has(> table) {
     border: 0;
-    // The panel's own corners; its first is square, under the tabs
-    border-radius: 0 var(--panel-corner) var(--panel-corner);
+    // The panel's own corners
+    border-radius: var(--panel-corner-start) var(--panel-corner) var(--panel-corner);
     background: none;
   }
 }
