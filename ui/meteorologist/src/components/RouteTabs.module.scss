@@ -32,8 +32,11 @@
       pointer-events: none;
     }
 
+    // As tall as the corners are round, so the band ends where the
+    // tab's sides straighten
     &[aria-selected="true"]::after {
-      background: linear-gradient(var(--gm-color-primary), var(--gm-color-primary)) top / 100% 3px no-repeat;
+      background: linear-gradient(var(--gm-color-primary), var(--gm-color-primary)) top / 100% var(--gm-radius-md)
+        no-repeat;
     }
 
     // Under the pointer, a tab that isn't the chosen one lights up: its
