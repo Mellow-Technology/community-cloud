@@ -29,6 +29,7 @@ import {
 } from "@/lib/agents/tokens";
 import pageStyles from "./page.module.scss";
 import styles from "./WebApplicationForm.module.scss";
+import { InfoDrawer, InfoDrawerEntry } from "./InfoDrawer";
 
 /**
  * A date as a person reads it.
@@ -125,13 +126,24 @@ export function AgentTokens({
   return (
     <div className={styles.form}>
       <section className={pageStyles.section}>
-        <h2 className={pageStyles.heading}>Agents</h2>
-        <p className={pageStyles.empty}>
-          An agent token lets an AI agent, such as Claude Code, list, create and change the applications in {namespace}{" "}
-          over MCP, as {AGENT_ROLE} does for a person. It works out what an application needs from the project&apos;s
-          files, and writes that into the Dockerfile as labels. It can&apos;t delete applications, give them hostnames,
-          turn their services off, or read Secrets: those stay with people, here.
-        </p>
+        <h2 className={pageStyles.heading}>
+          Agents{" "}
+          <InfoDrawer title="Agents" label="About agents">
+            <InfoDrawerEntry title="What a token allows">
+              <p>
+                An agent token lets an AI agent, such as Claude Code, list, create and change the applications in{" "}
+                {namespace} over MCP, as {AGENT_ROLE} does for a person. It works out what an application needs from the
+                project&apos;s files, and writes that into the Dockerfile as labels.
+              </p>
+            </InfoDrawerEntry>
+            <InfoDrawerEntry title="What it doesn't">
+              <p>
+                It can&apos;t delete applications, give them hostnames, turn their services off, or read Secrets: those
+                stay with people, here.
+              </p>
+            </InfoDrawerEntry>
+          </InfoDrawer>
+        </h2>
         {agents.length === 0 ? (
           <p className={pageStyles.empty}>None yet.</p>
         ) : (

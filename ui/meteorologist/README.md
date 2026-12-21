@@ -296,8 +296,8 @@ know about:
     what it may do there, and what looks after it. **New user** (`/storage/users/new`) makes an S3Identity, with its first key if asked (on by default, since nothing can use a user without one), and then opens the user's Access Keys tab, where the secret key can be seen. S3Identity, S3Credentials and Bucket are all namespaced, but a user's name in SeaweedFS is one list across every namespace, so it's `<namespace>-<name>` unless another is typed, and can't change later. A user's name opens its page, which shows its keys and the buckets it may use above two tabs. **Edit** (`/storage/users/<namespace>/<name>/edit`) changes what can change on an S3Identity: its display name and email, whether it's disabled, and whether deleting it takes the user out of SeaweedFS (its reclaim policy); its name in SeaweedFS can't change once set. **Access Keys** (`…/keys`) lists its key pairs, its `S3Credentials`, with each access key's ID, the Secret it's in and when it was made. The secret key is read from the Secret only when asked, as the person asking, so only those who can read Secrets there see it. It makes new keys, into a Secret named for the user unless another is given, so a key can be replaced without a gap, and deletes old ones, which takes the key out of SeaweedFS unless its reclaim policy is Retain.
 - **Organizations** (`/organizations`), for cluster admins: Cirrus's
   `Organization`s, the customers, teams and clients of the cluster, and
-  the `OrganizationPlan`s their limits can come from. Each can be made,
-  changed and deleted here. An organization's page shows how much of its
+  the `OrganizationPlan`s their limits can come from, under a tab each
+  (plans at `?show=plans`). Each can be made, changed and deleted here. An organization's page shows how much of its
   limits is used, the state of each of its namespaces, and where each of
   its people has got to, from its status. See "Organizations" in
   `operators/cirrus/README.md` for what Cirrus does with one, and
@@ -424,6 +424,12 @@ which is worked out with `SelfSubjectAccessReview`. Nor is a page they've
 no use for: the header has Office and Map for cluster admins, meaning
 those allowed everything, and Storage for those with buckets to see
 (`src/lib/navigation.ts`).
+
+The avatar at the end of the header opens a settings drawer: who
+requests are made as and the groups that come with them, light or dark,
+and Sign out. Explanations a page's readers need once, such as what the
+namespace capabilities mean, are in drawers too, behind an information
+icon beside what they explain (`SideDrawer`, `InfoDrawer`).
 
 The cluster-wide reads most pages start with are refused for them, so
 pages go through `src/lib/namespace/access.ts`, which falls back to

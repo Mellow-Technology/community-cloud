@@ -286,36 +286,38 @@ export function WebApplicationForm({
               the {form.environmentName} environment too.
             </Alert>
           )}
-          <SelectField
-            label="Namespace"
-            required
-            disabled={editing || form.environmentOf !== ""}
-            value={form.namespace}
-            error={shownErrors.namespace}
-            hint={
-              editing
-                ? "An application can't move between namespaces."
-                : form.environmentOf !== ""
-                  ? `An environment lives beside its application, in ${form.namespace}.`
-                  : undefined
-            }
-            onChange={(event) => {
-              const chosen = namespaces.find((choice) => choice.name === event.target.value);
-              setForm((current) => ({ ...current, namespace: event.target.value, ...soleConnection(chosen) }));
-            }}
-            options={[
-              { value: "", label: "Choose a namespace", disabled: true },
-              ...namespaces.map((choice) => ({ value: choice.name, label: choice.name })),
-            ]}
-          />
-          <TextField
-            label="Name"
-            required
-            disabled={editing}
-            placeholder="shop"
-            hint={editing ? undefined : "Also the name of its Deployment, Service and connection Secrets."}
-            {...text("name")}
-          />
+          <div className={styles.row}>
+            <SelectField
+              label="Namespace"
+              required
+              disabled={editing || form.environmentOf !== ""}
+              value={form.namespace}
+              error={shownErrors.namespace}
+              hint={
+                editing
+                  ? "An application can't move between namespaces."
+                  : form.environmentOf !== ""
+                    ? `An environment lives beside its application, in ${form.namespace}.`
+                    : undefined
+              }
+              onChange={(event) => {
+                const chosen = namespaces.find((choice) => choice.name === event.target.value);
+                setForm((current) => ({ ...current, namespace: event.target.value, ...soleConnection(chosen) }));
+              }}
+              options={[
+                { value: "", label: "Choose a namespace", disabled: true },
+                ...namespaces.map((choice) => ({ value: choice.name, label: choice.name })),
+              ]}
+            />
+            <TextField
+              label="Name"
+              required
+              disabled={editing}
+              placeholder="shop"
+              hint={editing ? undefined : "Also the name of its Deployment, Service and connection Secrets."}
+              {...text("name")}
+            />
+          </div>
           {namespace && (
             <p className={styles.note}>
               {namespace.name} allows:{" "}
@@ -494,36 +496,38 @@ export function WebApplicationForm({
                 onImage={(image) => set("repository", image)}
               />
             ))}
-          <TextField
-            label="Image"
-            required
-            placeholder="registry.gitlab.com/group/app"
-            hint={
-              fromGitLab
-                ? "Filled in from the project's container registry. Without the tag."
-                : fromForgejo
-                  ? `Filled in from the repository: where its image is pushed${forgejoChosen ? ` on ${forgejoChosen.registry}` : ""}. Without the tag.`
-                  : fromGitHub
-                    ? `Filled in from the repository: where the build workflow pushes it${githubChosen ? ` on ${githubChosen.registry}` : ""}. Change it if the image is pushed somewhere else. Without the tag.`
-                    : "Without the tag, such as ghcr.io/owner/app."
-            }
-            {...text("repository")}
-          />
-          <TextField
-            label="Tag"
-            required
-            placeholder="latest"
-            hint={
-              form.gitlab && fromGitLab
-                ? "What runs until the first pipeline Cirrus hears about."
-                : form.forgejo && fromForgejo
-                  ? "What runs until Cirrus finds an image pushed for a commit on the branch."
-                  : form.github && fromGitHub
+          <div className={styles.row}>
+            <TextField
+              label="Image"
+              required
+              placeholder="registry.gitlab.com/group/app"
+              hint={
+                fromGitLab
+                  ? "Filled in from the project's container registry. Without the tag."
+                  : fromForgejo
+                    ? `Filled in from the repository: where its image is pushed${forgejoChosen ? ` on ${forgejoChosen.registry}` : ""}. Without the tag.`
+                    : fromGitHub
+                      ? `Filled in from the repository: where the build workflow pushes it${githubChosen ? ` on ${githubChosen.registry}` : ""}. Change it if the image is pushed somewhere else. Without the tag.`
+                      : "Without the tag, such as ghcr.io/owner/app."
+              }
+              {...text("repository")}
+            />
+            <TextField
+              label="Tag"
+              required
+              placeholder="latest"
+              hint={
+                form.gitlab && fromGitLab
+                  ? "What runs until the first pipeline Cirrus hears about."
+                  : form.forgejo && fromForgejo
                     ? "What runs until Cirrus finds an image pushed for a commit on the branch."
-                    : undefined
-            }
-            {...text("tag")}
-          />
+                    : form.github && fromGitHub
+                      ? "What runs until Cirrus finds an image pushed for a commit on the branch."
+                      : undefined
+              }
+              {...text("tag")}
+            />
+          </div>
           {namespace?.pullSecrets === undefined ? (
             <TextField
               label="Pull secrets"

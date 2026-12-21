@@ -1,3 +1,5 @@
+@use "gui-mellow/styles/mixins" as gm;
+
 // The avatar in the header, and what's inside the drawer it opens
 
 .trigger {
@@ -57,5 +59,16 @@
     padding: 0 var(--gm-space-2);
     border: var(--gm-border-width) solid var(--gm-color-border);
     border-radius: var(--gm-radius-sm);
+  }
+}
+
+// The badge saying requests aren't a signed-in person's. On a phone it
+// pushed the menu button off the screen, and the banner over the
+// header and the drawer both say the same.
+.mode {
+  display: inline-flex;
+
+  @include gm.below(sm) {
+    display: none;
   }
 }

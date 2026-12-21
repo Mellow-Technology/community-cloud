@@ -72,6 +72,21 @@
   }
 }
 
+// A table that ends a panel under other things, such as a row of
+// figures: it reaches the panel's sides and bottom, as a form's save
+// bar does, and takes the panel's bottom corners. Marked by what holds
+// the table (data-panel-end), so the same list outside a panel is left
+// as it is.
+.page > [role="tabpanel"] [data-panel-end] {
+  margin: 0 calc(-1 * var(--panel-inset)) calc(-1 * var(--panel-inset));
+
+  > :has(> table) {
+    border-inline: 0;
+    border-bottom: 0;
+    border-radius: 0 0 var(--panel-corner) var(--panel-corner);
+  }
+}
+
 // Tabs inside one of those: underlined, smaller, and close under the
 // panel's top, so they read as part of what the tab above opened
 .nested {

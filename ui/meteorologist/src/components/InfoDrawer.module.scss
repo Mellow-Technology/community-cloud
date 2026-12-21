@@ -1,5 +1,8 @@
 // The icon: as quiet as the text it sits in until it's pointed at
 .icon {
+  // Beside a long name in a narrow cell, the name wraps; the icon
+  // doesn't shrink
+  flex: none;
   border-radius: 999px;
   color: var(--gm-color-text-muted);
   vertical-align: middle;
