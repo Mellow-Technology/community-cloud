@@ -143,14 +143,15 @@ export default async function OverviewPage() {
                 { label: "Namespace", sortable: true },
                 { label: "Health", sortable: true },
                 ...(certificates.ok ? [{ label: "Certificate", sortable: true }] : []),
-                "Why",
               ]}
               rows={listed.map(({ app, health }) => [
                 { value: app.metadata.name, display: <Link href={appHref(app)}>{app.metadata.name}</Link> },
                 app.metadata.namespace ?? "",
+                // Why it's in that state is on the badge, on hover, and
+                // on the application's own page: a column for it sat
+                // empty beside every healthy application
                 { value: HEALTH_ORDER.indexOf(health.state), display: <HealthBadge health={health} /> },
                 ...(certificates.ok ? [certificateCell(app, certificates.value)] : []),
-                health.message ?? "",
               ])}
             />
           )}
