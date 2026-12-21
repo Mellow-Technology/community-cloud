@@ -41,12 +41,34 @@
   }
 
   > [role="tabpanel"] {
-    // Less at phone width, where the panel's border already takes room
-    padding: clamp(var(--gm-space-4), 3vw, var(--gm-space-6));
+    // Less at phone width, where the panel's border already takes room.
+    // Named, so what's inside can reach the panel's edges: a form's
+    // save bar does (WebApplicationForm.module.scss).
+    --panel-inset: clamp(var(--gm-space-4), 3vw, var(--gm-space-6));
+    // The curve of its bottom corners on the inside of its border, for
+    // whatever sits in them
+    --panel-corner: calc(var(--gm-radius-lg) - var(--gm-border-width));
+    padding: var(--panel-inset);
     background: var(--gm-color-surface);
     border: var(--gm-border-width) solid var(--gm-color-border);
     border-top: 0;
     border-radius: 0 var(--gm-radius-lg) var(--gm-radius-lg);
+  }
+}
+
+// A tab that is one table and nothing else: the table is the panel,
+// reaching its edges, with the panel's border and corners for its own.
+// Only while there is a table: "none yet" and an error keep the room
+// around them. The table's box (gui-mellow's scroller) has no class to
+// reach it by, so it's whatever holds the table.
+.fill > [role="tabpanel"]:has(table) {
+  padding: 0;
+
+  :has(> table) {
+    border: 0;
+    // The panel's own corners; its first is square, under the tabs
+    border-radius: 0 var(--panel-corner) var(--panel-corner);
+    background: none;
   }
 }
 

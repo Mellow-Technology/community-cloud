@@ -1,8 +1,8 @@
 /**
  * @file
  * One namespace, in tabs: General (its capabilities, whether it's
- * closed to other namespaces, its Postgres, what it's using and its
- * settings), Environment (values its applications
+ * closed to other namespaces, its Postgres and what it's using, with
+ * its settings under a tab of their own), Environment (values its applications
  * share), DNS (the providers publishing it),
  * Forges (its Forgejo, GitLab and GitHub connections and builds, a tab
  * each),
@@ -13,7 +13,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Disclosure } from "gui-mellow/Accordion";
 import { Card } from "gui-mellow/Card";
 import { Grid } from "gui-mellow/Grid";
 import { Stat } from "gui-mellow/Stat";
@@ -41,6 +40,7 @@ import { ForgejoConnections } from "@/components/ForgejoConnections";
 import { GitHubConnections } from "@/components/GitHubConnections";
 import { connectionsIn as githubConnectionsIn } from "@/lib/github/connections";
 import { ForgeTabs } from "@/components/ForgeTabs";
+import { GeneralTabs } from "@/components/GeneralTabs";
 import {
   BUILTIN_CONNECTION as FORGEJO_BUILTIN_CONNECTION,
   connectionsIn as forgejoConnectionsIn,
@@ -68,7 +68,7 @@ import {
 } from "@/lib/namespace/settings";
 import { namespacesAllowing } from "@/lib/namespace/access";
 import { isolationOf, sharedWith, trustedNamespaces } from "@/lib/namespace/isolation";
-import { forgeTab, namespaceTab, type NamespaceTab } from "@/lib/namespace/tabs";
+import { forgeTab, generalTab, namespaceTab, type NamespaceTab } from "@/lib/namespace/tabs";
 import { quotaFigures } from "@/lib/namespace/usage";
 import { getNamespaces } from "@/lib/reach";
 import { POSTGRES_CLUSTER, POSTGRES_STORAGE, postgresDatabase } from "@/lib/postgres";
@@ -104,12 +104,13 @@ export default async function NamespacePage({
   searchParams,
 }: {
   params: Promise<{ name: string }>;
-  searchParams: Promise<{ tab?: string; forge?: string }>;
+  searchParams: Promise<{ tab?: string; forge?: string; show?: string }>;
 }) {
   const name = decodeURIComponent((await params).name);
-  const { tab, forge } = await searchParams;
+  const { tab, forge, show } = await searchParams;
   const selected = namespaceTab(tab);
   const selectedForge = forgeTab(forge);
+  const selectedGeneral = generalTab(show);
   const kube = await getKube();
   // Only what this cluster can do: Forgejo only with its Forgejo
   const builtinForgejo = await findBuiltinForgejo(kube);
@@ -234,162 +235,175 @@ export default async function NamespacePage({
         {
           {
             general: (
-              <>
-                <Grid min="300px" gap={5}>
-                  <Card title="Capabilities" level={2}>
-                    <DetailList
-                      items={capabilities.map((capability) => ({
-                        label: capability.title,
-                        value: (
-                          <CapabilitySwitch
-                            namespace={name}
-                            capability={capability.id}
-                            enabled={hasCapability(namespace.metadata.labels, capability)}
-                            readOnly={!canLabel}
-                          />
-                        ),
-                      }))}
-                    />
-                    <DetailList items={[{ label: "Region", value: describePlacement(namespace.metadata) }]} />
-                  </Card>
+              <GeneralTabs namespace={name} selected={selectedGeneral}>
+                {
+                  {
+                    overview: (
+                      <>
+                        <Grid min="300px" gap={5}>
+                          <Card title="Capabilities" level={2}>
+                            <DetailList
+                              items={capabilities.map((capability) => ({
+                                label: capability.title,
+                                value: (
+                                  <CapabilitySwitch
+                                    namespace={name}
+                                    capability={capability.id}
+                                    enabled={hasCapability(namespace.metadata.labels, capability)}
+                                    readOnly={!canLabel}
+                                  />
+                                ),
+                              }))}
+                            />
+                            <DetailList items={[{ label: "Region", value: describePlacement(namespace.metadata) }]} />
+                          </Card>
 
-                  {held.ok ? (
-                    <NamespaceNetwork
-                      namespace={name}
-                      isolation={isolationOf(namespace, held.value?.isolation)}
-                      shared={offerings.ok ? sharedWith(offerings.value) : undefined}
-                      trusted={everyNamespace.ok ? trustedNamespaces(everyNamespace.value) : []}
-                      canChange={canLabel}
-                    />
-                  ) : (
-                    <Card title="Network" level={2}>
-                      <ErrorNotice error={held.error} title="Couldn't read whether it's closed" />
-                    </Card>
-                  )}
+                          {held.ok ? (
+                            <NamespaceNetwork
+                              namespace={name}
+                              isolation={isolationOf(namespace, held.value?.isolation)}
+                              shared={offerings.ok ? sharedWith(offerings.value) : undefined}
+                              trusted={everyNamespace.ok ? trustedNamespaces(everyNamespace.value) : []}
+                              canChange={canLabel}
+                            />
+                          ) : (
+                            <Card title="Network" level={2}>
+                              <ErrorNotice error={held.error} title="Couldn't read whether it's closed" />
+                            </Card>
+                          )}
 
-                  <Card title="Postgres server" level={2}>
-                    {!clusters.ok ? (
-                      <ErrorNotice error={clusters.error} title="Couldn't look for it" />
-                    ) : postgres ? (
-                      <DetailList
-                        items={[
-                          {
-                            label: "State",
-                            value: (
-                              <StatusDot tone={postgresTone(postgres)}>
-                                {postgres.status?.phase ?? "Not started yet"}
-                              </StatusDot>
-                            ),
-                          },
-                          {
-                            label: "Instances",
-                            value: `${postgres.status?.readyInstances ?? 0} of ${postgres.spec?.instances ?? 1} ready`,
-                          },
-                          { label: "Volume", value: postgres.spec?.storage?.size },
-                          { label: "Host", value: <code>{`${POSTGRES_CLUSTER}-rw.${name}.svc`}</code> },
-                          {
-                            label: "Databases",
-                            // How many, not which: the cards beside this one
-                            // grow with it. They're listed under the cards.
-                            value: usingPostgres.length || "None yet",
-                          },
-                        ]}
+                          <Card title="Postgres server" level={2}>
+                            {!clusters.ok ? (
+                              <ErrorNotice error={clusters.error} title="Couldn't look for it" />
+                            ) : postgres ? (
+                              <DetailList
+                                items={[
+                                  {
+                                    label: "State",
+                                    value: (
+                                      <StatusDot tone={postgresTone(postgres)}>
+                                        {postgres.status?.phase ?? "Not started yet"}
+                                      </StatusDot>
+                                    ),
+                                  },
+                                  {
+                                    label: "Instances",
+                                    value: `${postgres.status?.readyInstances ?? 0} of ${postgres.spec?.instances ?? 1} ready`,
+                                  },
+                                  { label: "Volume", value: postgres.spec?.storage?.size },
+                                  { label: "Host", value: <code>{`${POSTGRES_CLUSTER}-rw.${name}.svc`}</code> },
+                                  {
+                                    label: "Databases",
+                                    // How many, not which: the cards beside this one
+                                    // grow with it. They're listed under Usage.
+                                    value: usingPostgres.length || "None yet",
+                                  },
+                                ]}
+                              />
+                            ) : (
+                              <p className={styles.empty}>
+                                None yet. Cirrus starts <code>{POSTGRES_CLUSTER}</code>, with a {POSTGRES_STORAGE}{" "}
+                                volume, when the first application here asks for a database, and every later one gets a
+                                database of its own on it. It stays when the applications go.
+                              </p>
+                            )}
+                          </Card>
+                        </Grid>
+
+                        {usage.length > 0 && (
+                          <section className={styles.section}>
+                            <h2 className={styles.heading}>Usage</h2>
+                            <Grid min="180px" gap={4}>
+                              {usage.map((each) => (
+                                <Stat
+                                  key={each.key}
+                                  label={each.label}
+                                  value={each.used}
+                                  total={each.limit}
+                                  unit={each.unit}
+                                  meter={each.comparable}
+                                />
+                              ))}
+                            </Grid>
+                          </section>
+                        )}
+
+                        {postgres !== undefined && usingPostgres.length > 0 && (
+                          <section className={styles.section}>
+                            <h2 className={styles.heading}>
+                              Databases on <code>{POSTGRES_CLUSTER}</code>
+                            </h2>
+                            <Table
+                              columns={["Database", "Application"]}
+                              rows={usingPostgres
+                                .toSorted((a, b) => a.metadata.name.localeCompare(b.metadata.name))
+                                .map((app) => [
+                                  <code key="database">{postgresDatabase(app.metadata.name)}</code>,
+                                  <Link
+                                    key="application"
+                                    href={`/apps/${encodeURIComponent(name)}/${encodeURIComponent(app.metadata.name)}`}
+                                  >
+                                    {app.metadata.name}
+                                  </Link>,
+                                ])}
+                            />
+                          </section>
+                        )}
+
+                        {quotas.ok && quotas.value.some((quota) => quota.metadata.name !== SETTINGS_NAME) && (
+                          <section className={styles.section}>
+                            <h2 className={styles.heading}>Other quotas</h2>
+                            <p className={styles.empty}>
+                              Made outside Meteorologist, and left as they are. They apply too.
+                            </p>
+                            <Table
+                              columns={["Quota", "Limits"]}
+                              rows={quotas.value
+                                .filter((quota) => quota.metadata.name !== SETTINGS_NAME)
+                                .map((quota) => [
+                                  quota.metadata.name,
+                                  Object.entries(quota.spec?.hard ?? {})
+                                    .map(([key, value]) => `${key}=${value}`)
+                                    .join(", "),
+                                ])}
+                            />
+                          </section>
+                        )}
+                      </>
+                    ),
+                    settings: !canChangeSettings ? (
+                      <p className={styles.empty}>
+                        The region, limits and default registries here are set by a cluster admin.
+                      </p>
+                    ) : settingsReadable ? (
+                      <NamespaceSettingsForm
+                        initial={toNamespaceForm(
+                          name,
+                          namespace.metadata,
+                          ours,
+                          limitRange.value,
+                          serviceAccount.value,
+                        )}
+                        existing={{
+                          pullSecrets: secrets.ok
+                            ? secrets.value
+                                .filter((secret) => secret.type === PULL_SECRET_TYPE)
+                                .map((secret) => secret.name)
+                            : [],
+                          hasPostgres: postgres !== undefined,
+                          storageUsed: ours?.status?.used?.["requests.storage"],
+                        }}
+                        regions={regions.ok ? regions.value : []}
                       />
                     ) : (
-                      <p className={styles.empty}>
-                        None yet. Cirrus starts <code>{POSTGRES_CLUSTER}</code>, with a {POSTGRES_STORAGE} volume, when
-                        the first application here asks for a database, and every later one gets a database of its own
-                        on it. It stays when the applications go.
-                      </p>
-                    )}
-                  </Card>
-                </Grid>
-
-                {postgres !== undefined && usingPostgres.length > 0 && (
-                  <section className={styles.section}>
-                    <Disclosure title={`Databases on ${POSTGRES_CLUSTER}`}>
-                      <Table
-                        columns={["Database", "Application"]}
-                        rows={usingPostgres
-                          .toSorted((a, b) => a.metadata.name.localeCompare(b.metadata.name))
-                          .map((app) => [
-                            <code key="database">{postgresDatabase(app.metadata.name)}</code>,
-                            <Link
-                              key="application"
-                              href={`/apps/${encodeURIComponent(name)}/${encodeURIComponent(app.metadata.name)}`}
-                            >
-                              {app.metadata.name}
-                            </Link>,
-                          ])}
+                      <ErrorNotice
+                        error={[quotas, limitRange, serviceAccount].find((read) => !read.ok)?.error}
+                        title="Couldn't read this namespace's settings"
                       />
-                    </Disclosure>
-                  </section>
-                )}
-
-                {usage.length > 0 && (
-                  <section className={styles.section}>
-                    <h2 className={styles.heading}>Usage</h2>
-                    <Grid min="180px" gap={4}>
-                      {usage.map((each) => (
-                        <Stat
-                          key={each.key}
-                          label={each.label}
-                          value={each.used}
-                          total={each.limit}
-                          unit={each.unit}
-                          meter={each.comparable}
-                        />
-                      ))}
-                    </Grid>
-                  </section>
-                )}
-
-                {quotas.ok && quotas.value.some((quota) => quota.metadata.name !== SETTINGS_NAME) && (
-                  <section className={styles.section}>
-                    <h2 className={styles.heading}>Other quotas</h2>
-                    <p className={styles.empty}>Made outside Meteorologist, and left as they are. They apply too.</p>
-                    <Table
-                      columns={["Quota", "Limits"]}
-                      rows={quotas.value
-                        .filter((quota) => quota.metadata.name !== SETTINGS_NAME)
-                        .map((quota) => [
-                          quota.metadata.name,
-                          Object.entries(quota.spec?.hard ?? {})
-                            .map(([key, value]) => `${key}=${value}`)
-                            .join(", "),
-                        ])}
-                    />
-                  </section>
-                )}
-
-                <section className={styles.section}>
-                  <h2 className={styles.heading}>Settings</h2>
-                  {!canChangeSettings ? (
-                    <p className={styles.empty}>
-                      The region, limits and default registries here are set by a cluster admin.
-                    </p>
-                  ) : settingsReadable ? (
-                    <NamespaceSettingsForm
-                      initial={toNamespaceForm(name, namespace.metadata, ours, limitRange.value, serviceAccount.value)}
-                      existing={{
-                        pullSecrets: secrets.ok
-                          ? secrets.value
-                              .filter((secret) => secret.type === PULL_SECRET_TYPE)
-                              .map((secret) => secret.name)
-                          : [],
-                        hasPostgres: postgres !== undefined,
-                        storageUsed: ours?.status?.used?.["requests.storage"],
-                      }}
-                      regions={regions.ok ? regions.value : []}
-                    />
-                  ) : (
-                    <ErrorNotice
-                      error={[quotas, limitRange, serviceAccount].find((read) => !read.ok)?.error}
-                      title="Couldn't read this namespace's settings"
-                    />
-                  )}
-                </section>
-              </>
+                    ),
+                  }[selectedGeneral]
+                }
+              </GeneralTabs>
             ),
             dns: (
               <section className={styles.section}>

@@ -21,6 +21,7 @@ import { deleteOrganizationPlan, saveOrganizationPlan } from "@/lib/actions";
 import { DEFAULTS_WHEN_BLANK, validatePlanForm, type PlanForm as Form } from "@/lib/organizations/form";
 import type { ContainerDefaults } from "@/lib/organizations/types";
 import styles from "./WebApplicationForm.module.scss";
+import { organizationTabHref } from "@/lib/organizations/tabs";
 
 const DEFAULT_FIELDS: { key: keyof ContainerDefaults; label: string }[] = [
   { key: "cpuRequest", label: "CPU reserved" },
@@ -59,7 +60,7 @@ export function PlanForm({
 
   const leave = (message: string) => {
     announce(message);
-    router.push("/organizations");
+    router.push(organizationTabHref("plans"));
     router.refresh();
   };
   const submit = () => {
@@ -135,7 +136,7 @@ export function PlanForm({
           error={error}
           submitLabel={editing ? "Save changes" : "Create plan"}
           saving={saving}
-          cancelHref="/organizations"
+          cancelHref={organizationTabHref("plans")}
         />
       </form>
       {editing && organizations.length === 0 && (

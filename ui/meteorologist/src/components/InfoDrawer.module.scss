@@ -1,0 +1,33 @@
+// The icon: as quiet as the text it sits in until it's pointed at
+.icon {
+  border-radius: 999px;
+  color: var(--gm-color-text-muted);
+  vertical-align: middle;
+
+  &:hover,
+  &[aria-expanded="true"] {
+    color: var(--gm-color-primary);
+  }
+}
+
+.entry {
+  display: grid;
+  gap: var(--gm-space-2);
+  font-size: var(--gm-text-sm);
+
+  p {
+    margin: 0;
+  }
+
+  + .entry {
+    margin-top: var(--gm-space-5);
+    padding-top: var(--gm-space-5);
+    border-top: var(--gm-border-width) solid var(--gm-color-border-subtle);
+  }
+}
+
+.heading {
+  margin: 0;
+  font-size: var(--gm-text-base, 1rem);
+  color: var(--gm-color-heading);
+}

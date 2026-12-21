@@ -1,14 +1,19 @@
 @use "gui-mellow/styles/mixins" as gm;
 
+// A form is as wide as what holds it, a page or a tab's panel, and so
+// are its fields and tables: room that's there is used. Only its
+// sentences keep to a width that reads well.
 .form {
   display: grid;
   gap: var(--gm-space-7);
-  max-width: 860px;
 }
 
-// A section as wide as the form, outside it
+// A section laid out as a form's are, outside one
+.form,
 .narrow {
-  max-width: 860px;
+  p {
+    max-width: 80ch;
+  }
 }
 
 .fields {
@@ -125,14 +130,30 @@
   color: var(--gm-color-danger);
 }
 
+// The bar a form ends with, kept in view as the form scrolls. It runs
+// the width of what holds the form, not of the fields, so what scrolls
+// under it is covered edge to edge: across the page, or to both edges
+// of a tab's panel and down to its bottom, taking the panel's corners,
+// so no strip of the panel shows around it. The panel says how far in
+// it keeps its content and how its corners curve (--panel-inset and
+// --panel-corner, RouteTabs.module.scss). Glass with a slight blur:
+// enough to see there's more below, not enough to read it through the
+// buttons.
 .footer {
   display: grid;
   gap: var(--gm-space-4);
   position: sticky;
   bottom: 0;
-  padding-block: var(--gm-space-4);
-  background: var(--gm-color-bg);
+  margin: 0 calc(-1 * var(--panel-inset, 0px)) calc(-1 * var(--panel-inset, 0px));
+  border-radius: 0 0 var(--panel-corner, 0) var(--panel-corner, 0);
+  padding: var(--gm-space-4) var(--panel-inset, 0px);
+  background: color-mix(in srgb, var(--gm-color-bg) 70%, transparent);
   border-block-start: var(--gm-border-width) solid var(--gm-color-border-subtle);
+  @include gm.backdrop-blur(8px);
+
+  @media (prefers-reduced-transparency: reduce) {
+    background: var(--gm-color-bg);
+  }
 }
 
 // Toggles for a few things at once, such as what a user may do with a

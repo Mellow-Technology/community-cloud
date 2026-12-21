@@ -65,7 +65,8 @@ know about:
   cert-manager, cilium-secrets and Community Cloud's infrastructure,
   `src/lib/namespace/system.ts`) are left out of the list, the
   namespace filters and the "new" pages' pickers, since nothing made
-  here belongs in one; `?system=show` lists them, and the
+  here belongs in one; the "Show system namespaces" switch over
+  the list (`?system=show`) lists them, and the
   `community-cloud.technology/system` label marks another either way.
 
   A namespace made here is labelled
@@ -86,9 +87,9 @@ know about:
   Rules for single applications have no screen yet (CC-116).
 
   A namespace can be created from here, and each one has a page in
-  seven tabs: General (capabilities, Postgres, usage against its quota
-  and settings), Applications (the applications list, for that
-  namespace alone), Storage (its buckets and S3 users), Environment (values its applications share; see
+  seven tabs: General (capabilities, Postgres and usage against its quota,
+  with its settings under a tab of their own: `?show=settings`), Applications (the applications list, for that
+  namespace alone), Storage (its buckets and S3 users, under tabs of their own: `?show=users`), Environment (values its applications share; see
   [Environment and secrets](#environment-and-secrets)), DNS, Forges
   (Forgejo, GitLab and GitHub connections) and Agents
   (tokens for managing its applications over MCP; see
@@ -310,9 +311,10 @@ know about:
   organization uses.
 
 - **Office**, for cluster admins: the office applications the installer put on the
-  cluster, such as ProjectSend, Methods and Twenty, each with its
-  address, its health, how people sign in, and how an administrator
-  gets in. It's made from the record each package's install leaves:
+  cluster, such as ProjectSend, Methods and Twenty, in a table,
+  each with its address and health; its note, how people sign in and
+  how an administrator gets in are in a drawer behind the information
+  icon beside its name. It's made from the record each package's install leaves:
   a ConfigMap in `community-cloud` labelled
   `community-cloud.technology/package`, with the record as JSON under
   `record.json` (see `installer/src/cli/commands/PackageRecord.ts`).

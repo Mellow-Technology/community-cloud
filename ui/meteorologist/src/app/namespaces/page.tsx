@@ -3,25 +3,28 @@
  * Every namespace, and the Community Cloud capabilities each has.
  *
  * The capabilities are labels other manifests select on, so this page
- * explains each before listing them: someone toggling one should know
- * what it lets in, and what turning it off takes away.
+ * explains each: someone toggling one should know what it lets in, and
+ * what turning it off takes away. The explanations are behind the
+ * information icon in the table's heading (InfoDrawer), not above the
+ * table, where they pushed it down the page on every visit.
  *
  * The cluster's own namespaces (kube-system, cert-manager and so on,
  * lib/namespace/system.ts) are left out unless asked for with
- * ?system=show: they're the cluster's machinery, not anyone's to use.
+ * ?system=show, which the switch over the table goes to: they're the
+ * cluster's machinery, not anyone's to use.
  */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Button } from "gui-mellow/Button";
-import { Card } from "gui-mellow/Card";
-import { Grid } from "gui-mellow/Grid";
 import { StatusDot } from "gui-mellow/StatusDot";
 import { Table } from "gui-mellow/Table";
 
 import { CapabilitySwitch } from "@/components/CapabilitySwitch";
 import { ErrorNotice } from "@/components/ErrorNotice";
+import { InfoDrawer, InfoDrawerEntry } from "@/components/InfoDrawer";
 import { NoNamespaces } from "@/components/NoNamespaces";
 import { PageHeader } from "@/components/PageHeader";
+import { SystemNamespacesSwitch } from "@/components/SystemNamespacesSwitch";
 import styles from "@/components/page.module.scss";
 import { hasCapability, offeredCapabilities } from "@/lib/capabilities";
 import { findBuiltinForgejo } from "@/lib/forgejo/builtin";
@@ -89,32 +92,42 @@ export default async function NamespacesPage({ searchParams }: { searchParams: P
         actions={canCreate ? <Button href="/namespaces/new">New namespace</Button> : undefined}
       />
 
-      <Grid min="280px" gap={4}>
-        {capabilities.map((capability) => (
-          <Card key={capability.id} title={capability.title} level={2}>
-            <p>{capability.explanation}</p>
-            <p className={styles.code}>
-              <code>
-                {capability.label}={capability.value}
-              </code>
-            </p>
-          </Card>
-        ))}
-        <Card title="Network" level={2}>
-          <p>
-            A closed namespace takes connections only from its own pods, the Gateway, the cluster&apos;s own services
-            and namespaces something is shared with. An open one can be reached by any pod in the cluster, its databases
-            included. New ones are closed; a cluster admin changes it on the namespace&apos;s page.
-          </p>
-        </Card>
-      </Grid>
-
       <section className={styles.section}>
+        {/* With the table it changes, as the filters over other lists are */}
+        {hidden > 0 && (
+          <div className={styles.filters}>
+            <SystemNamespacesSwitch shown={showSystem} count={hidden} />
+          </div>
+        )}
         {namespaces.ok && everything.length === 0 ? (
           <NoNamespaces />
         ) : namespaces.ok ? (
           <Table
-            caption="Namespaces you can see"
+            caption={
+              <>
+                Namespaces you can see{" "}
+                <InfoDrawer title="What the columns mean" label="What the columns mean">
+                  {capabilities.map((capability) => (
+                    <InfoDrawerEntry key={capability.id} title={capability.title}>
+                      <p>{capability.explanation}</p>
+                      <p className={styles.code}>
+                        <code>
+                          {capability.label}={capability.value}
+                        </code>
+                      </p>
+                    </InfoDrawerEntry>
+                  ))}
+                  <InfoDrawerEntry title="Network">
+                    <p>
+                      A closed namespace takes connections only from its own pods, the Gateway, the cluster&apos;s own
+                      services and namespaces something is shared with. An open one can be reached by any pod in the
+                      cluster, its databases included. New ones are closed; a cluster admin changes it on the
+                      namespace&apos;s page.
+                    </p>
+                  </InfoDrawerEntry>
+                </InfoDrawer>
+              </>
+            }
             columns={[
               { label: "Namespace", sortable: true },
               ...capabilities.map((capability) => capability.title),
@@ -169,21 +182,6 @@ export default async function NamespacesPage({ searchParams }: { searchParams: P
           />
         ) : (
           <ErrorNotice error={namespaces.error} title="Couldn't list namespaces" />
-        )}
-        {hidden > 0 && (
-          <p className={styles.note}>
-            {showSystem ? (
-              <>
-                Showing the cluster&apos;s own namespaces too. <Link href="/namespaces">Hide them</Link>
-              </>
-            ) : (
-              <>
-                {hidden === 1 ? "One namespace is" : `${hidden} namespaces are`} the cluster&apos;s own, such as
-                kube-system and cert-manager, and not shown.{" "}
-                <Link href="/namespaces?system=show">Show {hidden === 1 ? "it" : "them"}</Link>
-              </>
-            )}
-          </p>
         )}
       </section>
     </>

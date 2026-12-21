@@ -1,6 +1,7 @@
 /**
  * @file
- * The header: the name, the links, and who you're acting as.
+ * The header: the name, the links, and the avatar that opens the
+ * settings drawer, where who you're acting as and the rest are.
  *
  * Which links there are depends on what the person may do, which takes
  * asking the API server. The page doesn't wait for that: the layout
@@ -8,10 +9,9 @@
  */
 import Link from "next/link";
 import { SiteHeader } from "gui-mellow/SiteHeader";
-import { ThemeToggle } from "gui-mellow/ThemeToggle";
 
 import styles from "@/app/layout.module.scss";
-import { ViewerMenu } from "@/components/ViewerMenu";
+import { SettingsDrawer } from "@/components/SettingsDrawer";
 import { WeathervaneMark } from "@/components/WeathervaneMark";
 import type { Viewer } from "@/lib/kube";
 import { navigation, NOTHING_EXTRA, type Reach } from "@/lib/navigation";
@@ -33,15 +33,7 @@ export function Header({ viewer, reach = NOTHING_EXTRA }: { viewer?: Viewer; rea
         </Link>
       }
       items={navigation(reach)}
-      actions={
-        <>
-          {viewer && <ViewerMenu viewer={viewer} />}
-          {/* Left to the system's setting on a phone, where the header has no room for it */}
-          <span className={styles.theme}>
-            <ThemeToggle />
-          </span>
-        </>
-      }
+      actions={<SettingsDrawer viewer={viewer} />}
     />
   );
 }
