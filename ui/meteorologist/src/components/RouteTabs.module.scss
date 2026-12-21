@@ -8,11 +8,9 @@
 .page {
   > [role="tablist"] {
     gap: var(--gm-space-1);
-    // The line under the tabs. A shadow rather than the list's border,
-    // since it's painted under the tabs: the chosen one covers it, and
-    // the list scrolling sideways doesn't clip that.
+    // The line under the tabs is the panel's top border, which follows
+    // the panel's rounded corner; the list draws none of its own.
     border-bottom: 0;
-    box-shadow: inset 0 calc(-1 * var(--gm-border-width)) 0 var(--gm-color-border);
   }
 
   > [role="tablist"] > [role="tab"] {
@@ -37,6 +35,18 @@
     &[aria-selected="true"] {
       background: var(--gm-color-surface);
       border-color: var(--gm-color-border);
+
+      // Opens the chosen tab onto the panel: covers the panel's top
+      // border where it passes under this tab. The surface colour is
+      // see-through, so it goes over the page's own colour here, or
+      // the line would show through it.
+      &::before {
+        content: "";
+        position: absolute;
+        inset: auto 0 0;
+        height: var(--gm-border-width);
+        background: linear-gradient(var(--gm-color-surface), var(--gm-color-surface)), var(--gm-color-bg);
+      }
     }
   }
 
@@ -51,8 +61,10 @@
     padding: var(--panel-inset);
     background: var(--gm-color-surface);
     border: var(--gm-border-width) solid var(--gm-color-border);
-    border-top: 0;
     border-radius: 0 var(--gm-radius-lg) var(--gm-radius-lg);
+    // Its top border lies under the tabs' last row, where the chosen
+    // tab covers it. The tabs are positioned, so they paint over it.
+    margin-top: calc(-1 * var(--gm-border-width));
   }
 }
 
