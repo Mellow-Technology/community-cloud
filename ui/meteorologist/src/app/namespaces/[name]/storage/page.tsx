@@ -1,8 +1,12 @@
 /**
  * @file
  * A namespace's Storage tab: its buckets and S3 users, as Storage lists
- * them, without the namespace column. Its own route, as Applications
- * is, since it's those lists rather than part of the namespace's page.
+ * them, without the namespace column, each under a tab of its own
+ * (?show=). Its own route, as Applications is, since it's those lists
+ * rather than part of the namespace's page.
+ *
+ * Only the list being shown is read, and only what it needs is asked
+ * of the API server.
  */
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -12,6 +16,7 @@ import { Suspense } from "react";
 import { BucketList } from "@/components/BucketList";
 import { ErrorNotice } from "@/components/ErrorNotice";
 import { NamespaceHeader } from "@/components/NamespaceHeader";
+import { NamespaceStorageTabs } from "@/components/NamespaceStorageTabs";
 import { NamespaceTabs } from "@/components/NamespaceTabs";
 import { NoStorage } from "@/components/NoNamespaces";
 import { PageHeader } from "@/components/PageHeader";
@@ -21,8 +26,9 @@ import { storageNamespaces } from "@/lib/storage/namespaces";
 import { getKube } from "@/lib/kube";
 import { isNotFound, settle } from "@/lib/kube/client";
 import { namespacesAllowing } from "@/lib/namespace/access";
+import { namespaceStorageTab } from "@/lib/namespace/tabs";
 import { getNamespaces } from "@/lib/reach";
-import { storageTabHref } from "@/lib/storage/tabs";
+import { STORAGE_TAB_LABELS, storageTabHref } from "@/lib/storage/tabs";
 import { BUCKET_GROUP, BUCKET_PLURAL } from "@/lib/storage/types";
 import { GROUP, PLURAL } from "@/lib/webapp/types";
 
@@ -38,19 +44,30 @@ export async function generateMetadata({ params }: { params: Promise<{ name: str
 /**
  * @param props
  * @param props.params
+ * @param props.searchParams
  * @returns
  */
-export default async function NamespaceStoragePage({ params }: { params: Promise<{ name: string }> }) {
+export default async function NamespaceStoragePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ name: string }>;
+  searchParams: Promise<{ show?: string }>;
+}) {
   const name = decodeURIComponent((await params).name);
+  const show = namespaceStorageTab((await searchParams).show);
   const kube = await getKube();
-  const [found, deploying, makingBuckets, addingUsers, reached] = await Promise.all([
+  const [found, deploying, creating, reached] = await Promise.all([
     settle(() => kube.getNamespace(name)),
     namespacesAllowing(kube, { verb: "create", resource: PLURAL, group: GROUP }, [name]),
-    namespacesAllowing(kube, { verb: "create", resource: BUCKET_PLURAL, group: BUCKET_GROUP }, [name]),
-    namespacesAllowing(kube, { verb: "create", resource: "s3identities", group: BUCKET_GROUP }, [name]),
+    namespacesAllowing(
+      kube,
+      { verb: "create", resource: show === "buckets" ? BUCKET_PLURAL : "s3identities", group: BUCKET_GROUP },
+      [name],
+    ),
     // Users can be given buckets in any namespace, so the users list
     // reads buckets across those the person can see
-    getNamespaces(),
+    show === "users" ? getNamespaces() : undefined,
   ]);
 
   if (!found.ok) {
@@ -81,24 +98,21 @@ export default async function NamespaceStoragePage({ params }: { params: Promise
     <>
       <NamespaceHeader name={name} canDeploy={deploying.size > 0} />
       <NamespaceTabs namespace={name} selected="storage" storage>
-        <section className={styles.section}>
+        <NamespaceStorageTabs namespace={name} selected={show}>
           <div className={styles.headingRow}>
-            <h2 className={styles.heading}>Buckets</h2>
-            <Link href={storageTabHref("buckets", name)}>In Storage →</Link>
+            <h2 className={styles.heading}>{STORAGE_TAB_LABELS[show]}</h2>
+            <Link href={storageTabHref(show, name)}>In Storage →</Link>
           </div>
-          <Suspense fallback={<p className={styles.empty}>Reading buckets…</p>}>
-            <BucketList namespace={name} canCreate={makingBuckets.size > 0} showNamespace={false} />
-          </Suspense>
-        </section>
-        <section className={styles.section}>
-          <div className={styles.headingRow}>
-            <h2 className={styles.heading}>Users</h2>
-            <Link href={storageTabHref("users", name)}>In Storage →</Link>
-          </div>
-          <Suspense fallback={<p className={styles.empty}>Reading users…</p>}>
-            <UserList namespace={name} reached={reached.ok ? reached.value : []} canCreate={addingUsers.size > 0} />
-          </Suspense>
-        </section>
+          {show === "buckets" ? (
+            <Suspense key="buckets" fallback={<p className={styles.empty}>Reading buckets…</p>}>
+              <BucketList namespace={name} canCreate={creating.size > 0} showNamespace={false} />
+            </Suspense>
+          ) : (
+            <Suspense key="users" fallback={<p className={styles.empty}>Reading users…</p>}>
+              <UserList namespace={name} reached={reached?.ok ? reached.value : []} canCreate={creating.size > 0} />
+            </Suspense>
+          )}
+        </NamespaceStorageTabs>
       </NamespaceTabs>
     </>
   );

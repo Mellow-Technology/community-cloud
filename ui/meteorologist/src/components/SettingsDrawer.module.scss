@@ -1,0 +1,61 @@
+// The avatar in the header, and what's inside the drawer it opens
+
+.trigger {
+  border-radius: 999px;
+
+  &:hover,
+  &[aria-expanded="true"] {
+    box-shadow: 0 0 0 2px var(--gm-color-primary);
+  }
+}
+
+// In place of an avatar, when no one is signed in
+.label {
+  padding: var(--gm-space-1) var(--gm-space-3);
+  font-size: var(--gm-text-sm);
+}
+
+.section + .section {
+  margin-top: var(--gm-space-5);
+}
+
+.heading {
+  margin-bottom: var(--gm-space-2);
+  font-size: var(--gm-text-sm);
+  color: var(--gm-color-heading);
+}
+
+.person {
+  display: flex;
+  align-items: center;
+  gap: var(--gm-space-3);
+}
+
+.name {
+  font-family: var(--gm-font-mono);
+  font-size: var(--gm-text-sm);
+  color: var(--gm-color-text);
+  overflow-wrap: anywhere;
+}
+
+.note {
+  margin-top: var(--gm-space-2);
+  font-size: var(--gm-text-sm);
+}
+
+.groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gm-space-1) var(--gm-space-2);
+  margin-top: var(--gm-space-2);
+  padding: 0;
+  list-style: none;
+  font-family: var(--gm-font-mono);
+  font-size: var(--gm-text-xs);
+
+  li {
+    padding: 0 var(--gm-space-2);
+    border: var(--gm-border-width) solid var(--gm-color-border);
+    border-radius: var(--gm-radius-sm);
+  }
+}

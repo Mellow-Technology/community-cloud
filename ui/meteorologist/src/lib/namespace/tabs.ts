@@ -9,6 +9,8 @@
  * (the applications, with live updates; the buckets and S3 users)
  * rather than a part of the namespace's page.
  */
+import { STORAGE_TABS, type StorageTab } from "../storage/tabs";
+
 export const NAMESPACE_TABS = ["general", "applications", "storage", "environment", "dns", "forges", "agents"] as const;
 export type NamespaceTab = (typeof NAMESPACE_TABS)[number];
 
@@ -51,6 +53,67 @@ export function namespaceTabHref(namespace: string, tab: NamespaceTab): string {
   if (tab === "general") return page;
   if (tab === "applications" || tab === "storage") return `${page}/${tab}`;
   return `${page}?tab=${tab}`;
+}
+
+/**
+ * The General tab's own tabs, picked by ?show=: Overview, what the
+ * namespace is and is using, and Settings, the form that changes its
+ * region, limits and registries. Overview comes first, being what the
+ * page is mostly opened to read.
+ */
+export const GENERAL_TABS = ["overview", "settings"] as const;
+export type GeneralTab = (typeof GENERAL_TABS)[number];
+
+export const GENERAL_TAB_LABELS: Record<GeneralTab, string> = {
+  overview: "Overview",
+  settings: "Settings",
+};
+
+/**
+ * The part of General a ?show= value means, Overview for anything
+ * else.
+ *
+ * @param value
+ * @returns
+ */
+export function generalTab(value: string | undefined): GeneralTab {
+  return GENERAL_TABS.find((each) => each === value) ?? "overview";
+}
+
+/**
+ * Where a part of a namespace's General tab is.
+ *
+ * @param namespace
+ * @param show
+ * @returns
+ */
+export function generalTabHref(namespace: string, show: GeneralTab): string {
+  const general = namespaceTabHref(namespace, "general");
+  return show === "overview" ? general : `${general}?show=${show}`;
+}
+
+/**
+ * The Storage tab's own tabs, Buckets and Users, as Storage itself has
+ * them (../storage/tabs.ts), picked by ?show=. Buckets come first,
+ * being what the tab is mostly opened for.
+ *
+ * @param value
+ * @returns
+ */
+export function namespaceStorageTab(value: string | undefined): StorageTab {
+  return STORAGE_TABS.find((each) => each === value) ?? "buckets";
+}
+
+/**
+ * Where a namespace's Storage tab shows its buckets, or its users.
+ *
+ * @param namespace
+ * @param show
+ * @returns
+ */
+export function namespaceStorageTabHref(namespace: string, show: StorageTab): string {
+  const storage = namespaceTabHref(namespace, "storage");
+  return show === "buckets" ? storage : `${storage}?show=${show}`;
 }
 
 /**

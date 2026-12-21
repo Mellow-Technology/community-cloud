@@ -38,6 +38,9 @@ export interface RouteTab<T extends string> {
  * @param props.children its content
  * @param props.level "page" for a page's own tabs, "nested" for tabs
  *   inside one of them
+ * @param props.fill for a tab that is one table and nothing else: the
+ *   table takes the whole panel, to its edges, in place of sitting
+ *   inside it as a box in a box
  * @returns
  */
 export function RouteTabs<T extends string>({
@@ -46,12 +49,14 @@ export function RouteTabs<T extends string>({
   selected,
   children,
   level = "page",
+  fill = false,
 }: {
   label: string;
   tabs: Array<RouteTab<T>>;
   selected: T;
   children: ReactNode;
   level?: RouteTabsLevel;
+  fill?: boolean;
 }) {
   const router = useRouter();
   // The tab being gone to, shown as chosen until its page arrives;
@@ -62,7 +67,7 @@ export function RouteTabs<T extends string>({
 
   return (
     <Tabs<T>
-      className={level === "page" ? styles.page : styles.nested}
+      className={[level === "page" ? styles.page : styles.nested, fill && styles.fill].filter(Boolean).join(" ")}
       label={label}
       value={chosen}
       onChange={(tab) => {

@@ -1,13 +1,12 @@
 /**
  * @file
  * The landing page: how the cluster and the applications are doing, each of them
- * worst first, under the network map for those who may see it, and the
- * way to everything else.
+ * worst first, under the network map for those who may see it. The
+ * header's links are the way to everything else.
  */
 import Link from "next/link";
 import { Badge } from "gui-mellow/Badge";
 import { Button } from "gui-mellow/Button";
-import { Card } from "gui-mellow/Card";
 import { Grid } from "gui-mellow/Grid";
 import { Stat } from "gui-mellow/Stat";
 import { Table } from "gui-mellow/Table";
@@ -20,8 +19,6 @@ import { HealthBadge } from "@/components/HealthBadge";
 import { LiveRefresh } from "@/components/LiveRefresh";
 import { NoNamespaces } from "@/components/NoNamespaces";
 import { PageHeader } from "@/components/PageHeader";
-import { hasCapability, offeredCapabilities } from "@/lib/capabilities";
-import { findBuiltinForgejo } from "@/lib/forgejo/builtin";
 
 import { getKube } from "@/lib/kube";
 import { settle } from "@/lib/kube/client";
@@ -40,8 +37,6 @@ import styles from "@/components/page.module.scss";
  */
 export default async function OverviewPage() {
   const kube = await getKube();
-  // Only what this cluster can do: Forgejo only with its Forgejo
-  const capabilities = offeredCapabilities({ forgejo: (await findBuiltinForgejo(kube)) !== undefined });
   const [namespaces, admin] = await Promise.all([getNamespaces(), getIsAdmin()]);
   const reached = namespaces.ok ? namespaces.value : [];
   const [apps, certificates, usage, deployable, map] = await Promise.all([
@@ -114,7 +109,13 @@ export default async function OverviewPage() {
         <section className={styles.section}>
           <h2 className={styles.heading}>Health</h2>
           <ul className={styles.healthRow}>
-            {HEALTH_ORDER.filter((state) => state !== "deleting" || counts.deleting > 0).map((state) => {
+            {/* Healthy leads the counts, being most of them and what's
+                looked for first; the rest follow worst first, as the
+                table under them sorts */}
+            {[
+              "healthy" as const,
+              ...HEALTH_ORDER.filter((state) => state !== "healthy" && (state !== "deleting" || counts.deleting > 0)),
+            ].map((state) => {
               const { tone, label } = presentHealth(state);
               return (
                 <li key={state}>
@@ -155,37 +156,6 @@ export default async function OverviewPage() {
           )}
         </section>
       )}
-
-      <section className={styles.section}>
-        <h2 className={styles.heading}>Go to</h2>
-        <Grid min="240px" gap={4}>
-          <Card title="Applications" href="/apps" footer="All applications →">
-            Every WebApplication you can see, with its health, image and address. Create one with the guided setup.
-          </Card>
-          <Card title="Namespaces" href="/namespaces" footer="Namespaces →">
-            {namespaces.ok
-              ? capabilities
-                  .map(
-                    (capability) =>
-                      `${namespaces.value.filter((ns) => hasCapability(ns.metadata.labels, capability)).length} with ${capability.title.toLowerCase()}`,
-                  )
-                  .join(", ") + ". "
-              : ""}
-            {admin ? "Turn on what each namespace may use." : "What each namespace may use."}
-          </Card>
-          {admin && (
-            <Card title="Office" href="/office" footer="Office →">
-              The applications installed for the cluster&apos;s people, how each is signed in to, and the administrator
-              passwords.
-            </Card>
-          )}
-          {deployable.size > 0 && (
-            <Card title="New application" href="/apps/new" footer="Start →">
-              Run an image with a database, a bucket or a queue, served on your own hostname and updated from GitLab.
-            </Card>
-          )}
-        </Grid>
-      </section>
 
       {!namespaces.ok && <ErrorNotice error={namespaces.error} title="Couldn't list namespaces" />}
     </>
