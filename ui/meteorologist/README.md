@@ -184,7 +184,13 @@ know about:
 - **Applications**: list, view, create, edit and delete `WebApplication`
   resources (`community-cloud.technology/v1alpha1`), which the Cirrus
   operator turns into a Deployment, its database, bucket, queue, routes
-  and rollouts. Creating and editing go through a guided form. The form
+  and rollouts. Creating and editing go through a guided form, in
+  numbered sections: where it lives, what it runs, how it runs, how
+  it's reached, network storage (a database, a bucket), local storage
+  (volumes), network services (a queue), what it connects to, what it
+  offers, how it's updated, and settings. What there can be several of
+  (volumes, connections, environment variables) is a table, a field to
+  a cell. The form
   explains what each shared service provides, warns when the namespace
   is missing a label that a choice needs, and can add it on the spot.
   An image from GitLab is chosen rather than typed: through one of the
@@ -208,8 +214,11 @@ know about:
   and, if it failed, why, with **Try again** (`VolumeMoves`). See
   Cirrus's README, "Moving a volume". Connections (`spec.connections`) are picked
   from the ServiceOfferings the namespace may use, its own and those
-  shared with it, each with its title and what it does, and say which
-  variables they'll set and whether credentials come too; "Offer it to
+  shared with it, by title, and say which variables they'll set and
+  whether credentials come too. What a service does is behind its
+  information icon, with the endpoints its description names (a
+  sentence that starts with a method and a path, such as
+  `GET /health`) listed apart (`src/lib/offerings/describe.ts`); "Offer it to
   other applications" (`spec.offers`), in the form's own "What it
   offers" section, has Cirrus make one for the application. Its page lists what it connects to, and, when it offers
   itself, what's connected to it. Cirrus's finalizer removes the
@@ -685,8 +694,8 @@ WebApplication (see "Secrets and shared values" in
   Secret, `<app>-secrets`, which the WebApplication owns, so it goes
   when the application does. The form never reads them back: a kept
   secret is blank, leaving it blank keeps it, typing replaces it, and
-  "Show" reads it on request as the person, so only someone who may
-  read Secrets there sees it. A new value is written before the
+  "Show", inside its field, reads it on request as the person, so only
+  someone who may read Secrets there sees it; "Hide" covers it again. A new value is written before the
   application is saved, and one no longer used is removed after. A
   secret's description, such as one an agent gave when asking for it,
   is shown beside it, and one still without a value has to be given one
