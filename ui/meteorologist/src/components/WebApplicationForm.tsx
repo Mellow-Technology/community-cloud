@@ -7,8 +7,8 @@
  *
  * Laid out as numbered steps in the order someone thinks about an
  * application: where it lives, what it runs, how it runs, how it's
- * reached, what it needs, what it connects to, what it offers, how
- * it's updated, and its settings. Each
+ * reached, its storage over the network and on its node, what it
+ * connects to, what it offers, how it's updated, and its settings. Each
  * shared service says what it hands the application, so choosing one
  * doesn't mean reading Cirrus's source to find the variable names.
  *
@@ -778,7 +778,9 @@ export function WebApplicationForm({
       ),
     },
     {
-      title: "What it needs",
+      // The services it's given over the network: a database, a bucket
+      // and a queue, each somewhere else in the cluster
+      title: "Network storage",
       body: (
         <div className={styles.fields}>
           <Switch
@@ -823,15 +825,6 @@ export function WebApplicationForm({
             />
           )}
           {warningFor("bucket")}
-          <VolumeEditor
-            rows={form.volumes}
-            appName={form.name}
-            replicas={form.replicas}
-            error={shownErrors.volumes}
-            diskNodes={namespace?.diskNodes}
-            placed={volumes}
-            onChange={(volumes) => set("volumes", volumes)}
-          />
           <Switch
             label="A RabbitMQ vhost"
             checked={form.rabbitmq}
@@ -844,6 +837,23 @@ export function WebApplicationForm({
                 <code>RABBITMQ_VHOST</code>.
               </>
             }
+          />
+        </div>
+      ),
+    },
+    {
+      // Disk on the node it runs on, or memory of its own
+      title: "Local storage",
+      body: (
+        <div className={styles.fields}>
+          <VolumeEditor
+            rows={form.volumes}
+            appName={form.name}
+            replicas={form.replicas}
+            error={shownErrors.volumes}
+            diskNodes={namespace?.diskNodes}
+            placed={volumes}
+            onChange={(volumes) => set("volumes", volumes)}
           />
         </div>
       ),
@@ -1506,7 +1516,9 @@ function VolumeEditor({
 
   return (
     <fieldset className={styles.list}>
-      <legend className={styles.legend}>Volumes</legend>
+      {/* Named for assistive technology only: the section's own
+          heading, Local storage, already says it on the page */}
+      <legend className={styles.srOnly}>Volumes</legend>
       <p className={styles.note}>
         Disk of its own, kept across restarts and rollouts, on one of Community Cloud&apos;s storage types. Each is a
         claim, <code>{appName || "<app>"}-&lt;name&gt;</code>, on one node, shared by every copy
