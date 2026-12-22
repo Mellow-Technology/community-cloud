@@ -20,6 +20,8 @@ import { ConditionsTable } from "@/components/ConditionsTable";
 import { AddEnvironment } from "@/components/AddEnvironment";
 import { AppActions } from "@/components/AppActions";
 import { AppConnections } from "@/components/AppConnections";
+import { ConnectionSecrets, type FoundConnectionSecret } from "@/components/ConnectionSecrets";
+import { InfoDrawer, InfoDrawerEntry } from "@/components/InfoDrawer";
 import { DetailList } from "@/components/DetailList";
 import { CertificateBadge } from "@/components/CertificateBadge";
 import { ErrorNotice } from "@/components/ErrorNotice";
@@ -34,9 +36,10 @@ import styles from "@/components/page.module.scss";
 import { getPublicUrl } from "@/lib/config";
 import { BUILDS_CONFIG_MAP, buildSettingsFrom, includeUrl } from "@/lib/gitlab/builds";
 import { getKube } from "@/lib/kube";
-import { describeError, isNotFound, settle } from "@/lib/kube/client";
+import { describeError, isForbidden, isNotFound, settle } from "@/lib/kube/client";
 import { POSTGRES_CLUSTER, postgresDatabase } from "@/lib/postgres";
 import { certificateStatus, findCertificate } from "@/lib/webapp/certificate";
+import { connectionSecrets } from "@/lib/webapp/connectionSecrets";
 import { deletionSummary } from "@/lib/webapp/deletion";
 import { forgeStatus } from "@/lib/webapp/forge";
 import { allHeld, describeGpu, gpuSharing, gpuSupply } from "@/lib/webapp/gpu";
@@ -163,6 +166,21 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
   const s3User = identities.ok ? identities.value.find(ownedByApp) : undefined;
   const gpus =
     gpu && capabilities.ok ? capabilities.value?.gpus?.find((each) => each.vendor === gpu.vendor) : undefined;
+  // The Secrets Cirrus makes for its own services, and what's in each
+  // by name. Read after the application, whose spec says which to look
+  // for; refused, the row says so rather than the page failing.
+  const given: FoundConnectionSecret[] = await Promise.all(
+    connectionSecrets(app).map(async (secret) => {
+      const keys = await settle(() => kube.listSecretKeys(appNamespace, secret.secret));
+      if (keys.ok) return { ...secret, keys: keys.value };
+      return {
+        ...secret,
+        problem: isForbidden(keys.error)
+          ? `You can't read Secrets in ${appNamespace}`
+          : `Couldn't be read: ${describeError(keys.error)}`,
+      };
+    }),
+  );
 
   return (
     <>
@@ -435,15 +453,6 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
                   : undefined,
               },
               { label: "Webhook", value: status?.webhook && <code>{status.webhook.url}</code> },
-              {
-                label: "Connection secrets",
-                value: [
-                  app.spec.postgres !== undefined && `${app.metadata.name}-postgres`,
-                  app.spec.rabbitmq !== undefined && `${app.metadata.name}-rabbitmq`,
-                ]
-                  .filter(Boolean)
-                  .join(", "),
-              },
             ]}
           />
         </Card>
@@ -586,6 +595,36 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
       )}
 
       <AppConnections app={app} kube={kube} />
+
+      {given.length > 0 && (
+        <section className={styles.section}>
+          <h2 className={styles.heading}>
+            Connection secrets{" "}
+            <InfoDrawer title="Connection secrets" label="About connection secrets">
+              <InfoDrawerEntry title="What they are">
+                <p>
+                  For a database, a bucket or a queue of its own, Cirrus makes the application a Secret with the address
+                  and the login, and sets each name in it as an environment variable. They&apos;re here for whoever
+                  needs to connect some other way: a database client, say.
+                </p>
+              </InfoDrawerEntry>
+              <InfoDrawerEntry title="Seeing a value">
+                <p>
+                  Only the names are read with the page. Show reads one value, as you, so it works for whoever may read
+                  Secrets in {appNamespace}.
+                </p>
+              </InfoDrawerEntry>
+              <InfoDrawerEntry title="Not made yet">
+                <p>
+                  Cirrus makes each once the service behind it is ready, which the conditions below report on. The
+                  application waits for it.
+                </p>
+              </InfoDrawerEntry>
+            </InfoDrawer>
+          </h2>
+          <ConnectionSecrets namespace={appNamespace} app={app.metadata.name} secrets={given} />
+        </section>
+      )}
 
       <AppHistory events={events} />
 

@@ -1000,6 +1000,55 @@ function seed(): FixtureStore {
           creationTimestamp: CREATED,
         },
       ],
+      // What Cirrus made for two applications' own services. The
+      // tracker's bucket keys are left out, as while SeaweedFS is still
+      // making them.
+      [
+        "team-shop/shop-postgres",
+        {
+          type: "Opaque",
+          data: {
+            DATABASE_URL: "postgres://shop:fixture-not-a-real-password@cc-postgres-rw.team-shop.svc:5432/shop",
+            PGDATABASE: "shop",
+            PGHOST: "cc-postgres-rw.team-shop.svc",
+            PGPASSWORD: "fixture-not-a-real-password",
+            PGPORT: "5432",
+            PGUSER: "shop",
+          },
+          creationTimestamp: CREATED,
+        },
+      ],
+      [
+        "cc-office/tracker-postgres",
+        {
+          type: "Opaque",
+          data: {
+            DATABASE_URL: "postgres://tracker:fixture-not-a-real-password@cc-postgres-rw.cc-office.svc:5432/tracker",
+            PGDATABASE: "tracker",
+            PGHOST: "cc-postgres-rw.cc-office.svc",
+            PGPASSWORD: "fixture-not-a-real-password",
+            PGPORT: "5432",
+            PGUSER: "tracker",
+          },
+          creationTimestamp: CREATED,
+        },
+      ],
+      [
+        "cc-office/tracker-rabbitmq",
+        {
+          type: "Opaque",
+          data: {
+            AMQP_URL:
+              "amqp://cc-office-tracker:fixture-not-a-real-password@rabbitmq.cc-office.svc:5672/cc-office-tracker",
+            RABBITMQ_HOST: "rabbitmq.cc-office.svc",
+            RABBITMQ_PASSWORD: "fixture-not-a-real-password",
+            RABBITMQ_PORT: "5672",
+            RABBITMQ_USERNAME: "cc-office-tracker",
+            RABBITMQ_VHOST: "cc-office-tracker",
+          },
+          creationTimestamp: CREATED,
+        },
+      ],
       [
         `team-shop/${SHARED_ENV}`,
         {
