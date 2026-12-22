@@ -7,7 +7,8 @@
  *
  * Laid out as numbered steps in the order someone thinks about an
  * application: where it lives, what it runs, how it runs, how it's
- * reached, what it needs, how it's updated, and its settings. Each
+ * reached, what it needs, what it connects to, what it offers, how
+ * it's updated, and its settings. Each
  * shared service says what it hands the application, so choosing one
  * doesn't mean reading Cirrus's source to find the variable names.
  *
@@ -73,7 +74,7 @@ import { FormFooter } from "@/components/FormFooter";
 import { ForgejoImagePicker } from "./ForgejoImagePicker";
 import { GitHubImagePicker } from "./GitHubImagePicker";
 import { GitLabImagePicker } from "./GitLabImagePicker";
-import { ServiceConnections } from "./ServiceConnections";
+import { ServiceConnections, ServiceOffer } from "./ServiceConnections";
 import type { OfferingChoice } from "@/lib/offerings/present";
 import type { Gpus } from "@/lib/mcp/capabilities";
 import { allHeld, gpuSharing, gpuSupply, volumeKeepsFromGpu } from "@/lib/webapp/gpu";
@@ -850,6 +851,10 @@ export function WebApplicationForm({
     {
       title: "What it connects to",
       body: <ServiceConnections form={form} offerings={offerings} errors={shownErrors} set={set} />,
+    },
+    {
+      title: "What it offers",
+      body: <ServiceOffer form={form} errors={shownErrors} set={set} />,
     },
     {
       title: "How it's updated",

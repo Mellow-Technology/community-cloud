@@ -210,8 +210,8 @@ know about:
   from the ServiceOfferings the namespace may use, its own and those
   shared with it, each with its title and what it does, and say which
   variables they'll set and whether credentials come too; "Offer it to
-  other applications" (`spec.offers`) has Cirrus make one for the
-  application. Its page lists what it connects to, and, when it offers
+  other applications" (`spec.offers`), in the form's own "What it
+  offers" section, has Cirrus make one for the application. Its page lists what it connects to, and, when it offers
   itself, what's connected to it. Cirrus's finalizer removes the
   RabbitMQ vhost and GitLab webhook, and Kubernetes the rest it made;
   the database and the bucket's contents are kept. An application

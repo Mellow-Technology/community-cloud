@@ -4,7 +4,7 @@
  * @file
  * The application form's connections: services it connects to, a
  * table of them with what each will set, added from a picker under it
- * of the ServiceOfferings it may use; and
+ * of the ServiceOfferings it may use; and, in a section of its own,
  * whether it offers itself, and how. See src/lib/offerings.
  */
 import { useState } from "react";
@@ -103,25 +103,6 @@ export function ServiceConnections({
   // The service chosen under the table, waiting for Add
   const [picked, setPicked] = useState("");
   const connected = rows.map((each) => `${each.namespace || form.namespace}/${each.offering}`);
-  const appName = form.name || "<app>";
-  // What's being typed into the APIs field, offered as an API of its
-  // own when it isn't one of the known ones
-  const [apiText, setApiText] = useState("");
-  const typedApi = apiText.trim().toLowerCase();
-  const offeredApis = form.offerApis.map((api) => api.name);
-  const apiOptions: ComboboxOption[] = [
-    ...KNOWN_APIS.map((api) => ({ value: api.name, label: api.name, description: api.description })),
-    // Ones it already names that aren't known
-    ...form.offerApis
-      .filter((offered) => !KNOWN_APIS.some((api) => api.name === offered.name))
-      .map((offered) => ({ value: offered.name, label: offered.name, description: offered.schema ?? "Its own" })),
-    ...(typedApi !== "" &&
-    apiNameProblem(typedApi) === undefined &&
-    !KNOWN_APIS.some((api) => api.name === typedApi) &&
-    !offeredApis.includes(typedApi)
-      ? [{ value: typedApi, label: typedApi, description: "An API of its own" }]
-      : []),
-  ];
 
   return (
     <div className={styles.fields}>
@@ -266,12 +247,56 @@ export function ServiceConnections({
         )}
         {usable.length === 0 && (
           <p className={styles.note}>
-            Nothing is offered to {form.namespace || "this namespace"} yet. An application offers itself below; anything
-            else, with a ServiceOffering.
+            Nothing is offered to {form.namespace || "this namespace"} yet. An application offers itself under What it
+            offers; anything else, with a ServiceOffering.
           </p>
         )}
       </fieldset>
+    </div>
+  );
+}
 
+/**
+ * Whether the application offers itself to others, and as what: the
+ * form's What it offers.
+ *
+ * @param props
+ * @param props.form
+ * @param props.errors the form's, as shown
+ * @param props.set
+ * @returns
+ */
+export function ServiceOffer({
+  form,
+  errors,
+  set,
+}: {
+  form: FormModel;
+  errors: Partial<Record<keyof FormModel, string>>;
+  set: <K extends keyof FormModel>(key: K, value: FormModel[K]) => void;
+}) {
+  const appName = form.name || "<app>";
+  // What's being typed into the APIs field, offered as an API of its
+  // own when it isn't one of the known ones
+  const [apiText, setApiText] = useState("");
+  const typedApi = apiText.trim().toLowerCase();
+  const offeredApis = form.offerApis.map((api) => api.name);
+  const apiOptions: ComboboxOption[] = [
+    ...KNOWN_APIS.map((api) => ({ value: api.name, label: api.name, description: api.description })),
+    // Ones it already names that aren't known
+    ...form.offerApis
+      .filter((offered) => !KNOWN_APIS.some((api) => api.name === offered.name))
+      .map((offered) => ({ value: offered.name, label: offered.name, description: offered.schema ?? "Its own" })),
+    ...(typedApi !== "" &&
+    apiNameProblem(typedApi) === undefined &&
+    !KNOWN_APIS.some((api) => api.name === typedApi) &&
+    !offeredApis.includes(typedApi)
+      ? [{ value: typedApi, label: typedApi, description: "An API of its own" }]
+      : []),
+  ];
+
+  return (
+    <div className={styles.fields}>
       <Switch
         label="Offer it to other applications"
         checked={form.offers}
