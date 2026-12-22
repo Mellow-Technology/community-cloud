@@ -27,6 +27,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
 import { Disclosure } from "gui-mellow/Accordion";
+import { Table } from "gui-mellow/Table";
 import { Alert } from "gui-mellow/Alert";
 import { Badge } from "gui-mellow/Badge";
 import { Button } from "gui-mellow/Button";
@@ -1232,8 +1233,8 @@ function ListEditor({
 }
 
 /**
- * Environment variables, a name and a value to a row, each plain or
- * secret. A secret already kept isn't shown: leaving it blank keeps
+ * Environment variables as a table, a name and a value to a row, each
+ * plain or secret. A secret already kept isn't shown: leaving it blank keeps
  * it, and Show reads it on request, for whoever may read Secrets.
  *
  * @param props
@@ -1270,54 +1271,69 @@ function EnvEditor({
   return (
     <fieldset className={styles.list}>
       <legend className={styles.legend}>Environment variables</legend>
-      {rows.map((row, index) => (
-        <div className={styles.listRow} key={index}>
-          <TextField
-            label="Name"
-            className={styles.grow}
-            placeholder="LOG_LEVEL"
-            value={row.name}
-            // A kept secret is under its name; renaming it is a new one
-            disabled={row.stored}
-            onChange={(event) => update(index, { name: event.target.value })}
-          />
-          <TextField
-            label="Value"
-            className={styles.grow}
-            type={row.secret ? "password" : "text"}
-            autoComplete="off"
-            placeholder={row.stored ? "Kept; type to replace" : row.secret ? "Not set yet" : "info"}
-            hint={
-              row.secret
-                ? (row.description ?? (row.stored ? undefined : "Needs a value before it rolls out."))
-                : undefined
-            }
-            value={row.value}
-            onChange={(event) => update(index, { value: event.target.value })}
-          />
-          <Switch
-            label="Secret"
-            checked={row.secret ?? false}
-            // A kept one stops being secret by being removed and added
-            // again as plain, so its value is never copied into the spec
-            disabled={row.stored}
-            onChange={(event) => update(index, { secret: event.target.checked })}
-          />
-          {row.stored && reveal && row.value === "" && (
-            <Button variant="ghost" size="sm" onClick={() => void show(index)}>
-              Show
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label={`Remove ${row.name || `row ${index + 1}`}`}
-            onClick={() => onChange(rows.filter((_, at) => at !== index))}
-          >
-            Remove
-          </Button>
-        </div>
-      ))}
+      {rows.length > 0 && (
+        <Table
+          className={styles.envTable}
+          columns={[
+            "Name",
+            "Value",
+            { label: "Secret", align: "center" },
+            { label: <span className={styles.srOnly}>Actions</span>, align: "end" },
+          ]}
+          rows={rows.map((row, index) => [
+            <TextField
+              key="name"
+              label="Name"
+              hideLabel
+              placeholder="LOG_LEVEL"
+              value={row.name}
+              // A kept secret is under its name; renaming it is a new one
+              disabled={row.stored}
+              onChange={(event) => update(index, { name: event.target.value })}
+            />,
+            <TextField
+              key="value"
+              label={`Value of ${row.name || `row ${index + 1}`}`}
+              hideLabel
+              type={row.secret ? "password" : "text"}
+              autoComplete="off"
+              placeholder={row.stored ? "Kept; type to replace" : row.secret ? "Not set yet" : "info"}
+              hint={
+                row.secret
+                  ? (row.description ?? (row.stored ? undefined : "Needs a value before it rolls out."))
+                  : undefined
+              }
+              value={row.value}
+              onChange={(event) => update(index, { value: event.target.value })}
+            />,
+            <Switch
+              key="secret"
+              label={`${row.name || `Row ${index + 1}`} is secret`}
+              hideLabel
+              checked={row.secret ?? false}
+              // A kept one stops being secret by being removed and added
+              // again as plain, so its value is never copied into the spec
+              disabled={row.stored}
+              onChange={(event) => update(index, { secret: event.target.checked })}
+            />,
+            <span key="actions" className={styles.envActions}>
+              {row.stored && reveal && row.value === "" && (
+                <Button variant="ghost" size="sm" onClick={() => void show(index)}>
+                  Show
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={`Remove ${row.name || `row ${index + 1}`}`}
+                onClick={() => onChange(rows.filter((_, at) => at !== index))}
+              >
+                Remove
+              </Button>
+            </span>,
+          ])}
+        />
+      )}
       {error && <p className={styles.error}>{error}</p>}
       {revealError && <p className={styles.error}>{revealError}</p>}
       <div>

@@ -83,6 +83,9 @@
   // A fieldset is otherwise never narrower than what's in it, which is
   // wider than a phone
   min-inline-size: 0;
+  // And its one column no wider than it, so a table in it scrolls
+  // sideways in its own box rather than widening the page
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--gm-space-3);
   margin: 0;
   padding: 0;
@@ -99,11 +102,23 @@
 // A ChoiceField: its label, the options, and a hint, close together
 .choice {
   display: grid;
+  // No wider than the form, so a long row of options scrolls sideways
+  // in its own box, as gui-mellow means it to, rather than widening
+  // the page at phone width
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--gm-space-2);
   justify-items: start;
 
   .legend {
     margin: 0;
+  }
+
+  // gui-mellow's row of options hides each option's own input by
+  // taking it out of the flow. Held here, they scroll with the row;
+  // otherwise they're placed against the page, and a row scrolled
+  // sideways at phone width widens the page with them.
+  > fieldset {
+    position: relative;
   }
 }
 
@@ -116,6 +131,47 @@
 
 .grow {
   flex: 1 1 200px;
+}
+
+// The environment variables' table: fields for cells. The name and the
+// value share the room; the switch and the buttons take only what they
+// need, and sit level with the fields rather than at the cell's top.
+.envTable {
+  // Holds the last column's hidden heading inside the table. Hidden
+  // text is taken out of the flow, and without this it's placed against
+  // the page: past its edge when the table scrolls sideways, which
+  // makes the whole page scroll that way too.
+  position: relative;
+
+  td {
+    vertical-align: middle;
+  }
+
+  th:nth-child(1) {
+    width: 35%;
+  }
+
+  th:nth-child(3),
+  th:nth-child(4) {
+    width: 1%;
+  }
+
+  // Fields are wider than a phone leaves a column: the table scrolls
+  // sideways there instead of squeezing them shut
+  td:nth-child(1),
+  td:nth-child(2) {
+    min-width: 12rem;
+  }
+}
+
+.envActions {
+  display: inline-flex;
+  gap: var(--gm-space-1);
+  white-space: nowrap;
+}
+
+.srOnly {
+  @include gm.visually-hidden;
 }
 
 .preserved {
