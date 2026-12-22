@@ -174,20 +174,25 @@
 // names to itself, so its parts are reached by where they are: each
 // step's number, then its heading.
 .steps > li {
-  // The number sits on the heading's own baseline, whatever size
-  // either is; gui-mellow nudges it down by a fixed amount, which only
-  // suits its own heading size
-  align-items: baseline;
+  // The size of a section's heading and of its number, and the height
+  // of the line each sits in. Sharing both puts the number's middle
+  // level with the heading's, which a grid can't do by itself: the
+  // number's cell runs the height of the whole section, not the
+  // heading's.
+  --step-size: 1.5rem;
+  --step-line: 1.2;
 
   > span:first-child {
     padding-top: 0;
-    font-size: var(--gm-text-sm);
+    font-size: var(--step-size);
+    line-height: var(--step-line);
   }
 
   // Larger than gui-mellow's, which is sized for a short how-to: these
   // head long sections of a form, and have to be found when scrolling
   > div > :first-child {
-    font-size: 1.5rem;
+    font-size: var(--step-size);
+    line-height: var(--step-line);
     margin-bottom: var(--gm-space-4);
   }
 }
