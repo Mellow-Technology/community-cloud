@@ -142,6 +142,12 @@ know about:
     before it's saved, and is what the application form lists projects
     and their registry images with. Cirrus uses the same Secret for its
     webhook and pipeline checks.
+    Which kind of token to use is behind the information icon on the
+    form, and at length in
+    [GitLab tokens](../../docs/gitlab-tokens.md). A refusal from GitLab
+    is read for its reason (`src/lib/gitlab/errors.ts`): a missing
+    scope, a missing fine-grained permission, or a user who isn't
+    allowed.
   - **A GitLab runner on the cluster** (also the Forges tab): pasting a
     runner's authentication token has Cirrus run a GitLab runner for
     the namespace, each job in a pod of its own. See

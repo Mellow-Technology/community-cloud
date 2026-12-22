@@ -566,6 +566,7 @@ In stages:
 |---|---|
 | [Plugins](plugins.md) | Packaging commands, manifests and charts as loadable plugins — the seams in the installer, single-file distribution, and the trust model. Mostly built; it says at the top what isn't. |
 | [Builds](builds.md) | Building images on the cluster's Forgejo: how the per-namespace builder works, the risk a build carries, and keeping builds on a node of their own. |
+| [GitLab tokens](gitlab-tokens.md) | Which kind of GitLab token a namespace should deploy with, the exact scopes, permissions and role for each, and what each refusal means. |
 
 ---
 

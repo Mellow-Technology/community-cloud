@@ -12,6 +12,7 @@ import "server-only";
 
 import { getKubeMode } from "../config";
 import { PROJECT_PAGE, type GitLabProject } from "./connections";
+import { describeGitLabFailure, type GitLabAsk } from "./errors";
 
 /**
  * What Meteorologist asks of a GitLab.
@@ -48,30 +49,6 @@ export interface GitLabApi {
 // waiting on it doesn't look hung
 const TIMEOUT_MS = 10_000;
 
-/**
- * A GitLab failure, as a sentence.
- *
- * @param status
- * @param body
- * @returns
- */
-function describe(status: number, body: string): string {
-  if (status === 401) {
-    return "GitLab didn't accept the token. It may have expired or been revoked.";
-  }
-  if (status === 403) {
-    return "GitLab refused: the token can't read projects. Give it the read_api or api scope, or Project: Read.";
-  }
-  let message = body.slice(0, 200);
-  try {
-    const parsed = JSON.parse(body) as { message?: unknown; error?: unknown };
-    message = String(parsed.message ?? parsed.error ?? message);
-  } catch {
-    // Not JSON; the text will do
-  }
-  return `GitLab answered ${status}: ${message}`;
-}
-
 interface RawProject {
   id: number;
   path_with_namespace: string;
@@ -88,7 +65,7 @@ interface RawProject {
  * @returns
  */
 function realGitLab(url: string, token: string): GitLabApi {
-  const get = async <T>(path: string): Promise<T> => {
+  const get = async <T>(path: string, ask: GitLabAsk = "reading a project"): Promise<T> => {
     let response: Response;
     try {
       response = await fetch(`${url}/api/v4${path}`, {
@@ -100,7 +77,7 @@ function realGitLab(url: string, token: string): GitLabApi {
       throw new Error(`${url} couldn't be reached: ${error instanceof Error ? error.message : String(error)}`);
     }
     if (!response.ok) {
-      throw new Error(describe(response.status, await response.text()));
+      throw new Error(describeGitLabFailure(response.status, await response.text(), ask));
     }
     return (await response.json()) as T;
   };
@@ -120,7 +97,7 @@ function realGitLab(url: string, token: string): GitLabApi {
         query.set("search", search.trim());
         query.set("search_namespaces", "true");
       }
-      const projects = await get<RawProject[]>(`/projects?${query}`);
+      const projects = await get<RawProject[]>(`/projects?${query}`, "listing projects");
       return projects.map((project) => ({
         id: project.id,
         path: project.path_with_namespace,
