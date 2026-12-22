@@ -173,8 +173,8 @@
   }
 }
 
-// The connections: mostly the service, which is searched for by a
-// title and a description; what it sets takes what's left
+// The connections: mostly the service, with its description; what it
+// sets takes what's left
 .connectionTable {
   th:nth-child(1) {
     width: 40%;
@@ -186,6 +186,18 @@
 
   td:nth-child(3) {
     min-width: 14rem;
+  }
+}
+
+// The service a connection is to: its title, then what it is, level
+// with what's typed in the field beside it
+.service {
+  padding-block-start: 0.7rem;
+
+  p {
+    margin: var(--gm-space-1) 0 0;
+    font-size: var(--gm-text-sm);
+    color: var(--gm-color-text-muted);
   }
 }
 

@@ -3,8 +3,8 @@
 /**
  * @file
  * The application form's connections: services it connects to, a
- * table of them, each chosen from the ServiceOfferings it may use, with
- * what it will set; and
+ * table of them with what each will set, added from a picker under it
+ * of the ServiceOfferings it may use; and
  * whether it offers itself, and how. See src/lib/offerings.
  */
 import { useState } from "react";
@@ -59,6 +59,9 @@ export function ServiceConnections({
       "serviceConnections",
       rows.map((row, at) => (at === index ? { ...row, ...change } : row)),
     );
+  // The service chosen under the table, waiting for Add
+  const [picked, setPicked] = useState("");
+  const connected = rows.map((each) => `${each.namespace || form.namespace}/${each.offering}`);
   const appName = form.name || "<app>";
   // What's being typed into the APIs field, offered as an API of its
   // own when it isn't one of the known ones
@@ -101,65 +104,28 @@ export function ServiceConnections({
               const key = row.offering ? `${row.namespace || form.namespace}/${row.offering}` : "";
               const choice = offerings.find((each) => offeringKey(each) === key);
               const env = choice && connectionEnv(choice, row.name, form.namespace);
-              const taken = rows
-                .filter((_, at) => at !== index)
-                .map((each) => `${each.namespace || form.namespace}/${each.offering}`);
               const called = row.name || row.offering || `connection ${index + 1}`;
               return [
-                <ComboboxField
-                  key="service"
-                  label={`Service of ${called}`}
-                  hideLabel
-                  placeholder="Search services, or what they speak"
-                  filter={matchesAnything}
-                  emptyMessage={
-                    form.namespace
-                      ? `Nothing offered to ${form.namespace} matches.`
-                      : "Choose the namespace first, under Where it lives."
-                  }
-                  // What the chosen one is, under it
-                  hint={
-                    choice &&
-                    (choice.description || choice.apis.length > 0 || !choice.ready) && (
+                // What it is, as text: it's chosen under the table, when
+                // the connection is added, and changed by removing it
+                // and adding another
+                <div key="service" className={styles.service}>
+                  <strong>{choice?.title ?? (key || "None chosen")}</strong>
+                  <p>
+                    {choice ? (
                       <>
-                        {choice.description && <>{choice.description} </>}
-                        {choice.apis.length > 0 && <>Speaks {choice.apis.map(apiTitle).join(", ")}. </>}
-                        {!choice.ready && "It isn't ready yet, so the application waits for it."}
+                        <code>{key}</code>
+                        {choice.description && <> · {choice.description}</>}
+                        {choice.apis.length > 0 && <> Speaks {choice.apis.map(apiTitle).join(", ")}.</>}
+                        {!choice.ready && " It isn't ready yet, so the application waits for it."}
                       </>
-                    )
-                  }
-                  options={[
-                    ...usable.map((each) => ({
-                      value: offeringKey(each),
-                      label: each.title,
-                      description: [
-                        `${each.namespace}/${each.name}`,
-                        each.protocol,
-                        each.apis.length > 0 ? `speaks ${each.apis.join(", ")}` : undefined,
-                        each.ready ? undefined : "not ready",
-                        each.description,
-                      ]
-                        .filter(Boolean)
-                        .join(" · "),
-                      disabled: taken.includes(offeringKey(each)),
-                    })),
-                    // One it already names that isn't usable or visible
-                    ...(key && !usable.some((each) => offeringKey(each) === key)
-                      ? [
-                          {
-                            value: key,
-                            label: key,
-                            description: "Not offered to this namespace, or not visible to you",
-                          },
-                        ]
-                      : []),
-                  ]}
-                  value={key}
-                  onChange={(value) => {
-                    const [namespace = "", offering = ""] = value.split("/");
-                    update(index, { namespace: namespace === form.namespace ? "" : namespace, offering });
-                  }}
-                />,
+                    ) : key ? (
+                      "Not offered to this namespace, or not visible to you."
+                    ) : (
+                      "Remove this, and add a service below."
+                    )}
+                  </p>
+                </div>,
                 <TextField
                   key="named"
                   label={`Name of ${called}`}
@@ -205,16 +171,52 @@ export function ServiceConnections({
           />
         )}
         {errors.serviceConnections && <p className={styles.error}>{errors.serviceConnections}</p>}
-        <div>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={usable.length === 0}
-            onClick={() => set("serviceConnections", [...rows, { offering: "", namespace: "", name: "" }])}
-          >
-            Add a connection
-          </Button>
-        </div>
+        {usable.length > 0 && (
+          <div className={styles.listRow}>
+            <ComboboxField
+              label="Add a connection"
+              className={styles.grow}
+              placeholder="Search services, or what they speak"
+              filter={matchesAnything}
+              emptyMessage={
+                form.namespace
+                  ? `Nothing offered to ${form.namespace} matches.`
+                  : "Choose the namespace first, under Where it lives."
+              }
+              options={usable.map((each) => ({
+                value: offeringKey(each),
+                label: each.title,
+                description: [
+                  `${each.namespace}/${each.name}`,
+                  each.protocol,
+                  each.apis.length > 0 ? `speaks ${each.apis.join(", ")}` : undefined,
+                  each.ready ? undefined : "not ready",
+                  each.description,
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+                // One connection to a service
+                disabled: connected.includes(offeringKey(each)),
+              }))}
+              value={picked}
+              onChange={setPicked}
+            />
+            <Button
+              variant="secondary"
+              disabled={picked === "" || connected.includes(picked)}
+              onClick={() => {
+                const [namespace = "", offering = ""] = picked.split("/");
+                set("serviceConnections", [
+                  ...rows,
+                  { offering, namespace: namespace === form.namespace ? "" : namespace, name: "" },
+                ]);
+                setPicked("");
+              }}
+            >
+              Add
+            </Button>
+          </div>
+        )}
         {usable.length === 0 && (
           <p className={styles.note}>
             Nothing is offered to {form.namespace || "this namespace"} yet. An application offers itself below; anything
