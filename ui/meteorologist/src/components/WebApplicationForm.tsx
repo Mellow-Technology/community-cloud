@@ -7,7 +7,9 @@
  *
  * Laid out as numbered steps in the order someone thinks about an
  * application: where it lives, what it runs, how it runs, how it's
- * reached, what it needs, how it's updated, and its settings. Each
+ * reached, its storage over the network and on its node, the network
+ * services it's given, what it connects to, what it offers, how it's
+ * updated, and its settings. Each
  * shared service says what it hands the application, so choosing one
  * doesn't mean reading Cirrus's source to find the variable names.
  *
@@ -27,6 +29,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
 import { Disclosure } from "gui-mellow/Accordion";
+import { Table } from "gui-mellow/Table";
 import { Alert } from "gui-mellow/Alert";
 import { Badge } from "gui-mellow/Badge";
 import { Button } from "gui-mellow/Button";
@@ -72,7 +75,7 @@ import { FormFooter } from "@/components/FormFooter";
 import { ForgejoImagePicker } from "./ForgejoImagePicker";
 import { GitHubImagePicker } from "./GitHubImagePicker";
 import { GitLabImagePicker } from "./GitLabImagePicker";
-import { ServiceConnections } from "./ServiceConnections";
+import { ServiceConnections, ServiceOffer } from "./ServiceConnections";
 import type { OfferingChoice } from "@/lib/offerings/present";
 import type { Gpus } from "@/lib/mcp/capabilities";
 import { allHeld, gpuSharing, gpuSupply, volumeKeepsFromGpu } from "@/lib/webapp/gpu";
@@ -286,36 +289,38 @@ export function WebApplicationForm({
               the {form.environmentName} environment too.
             </Alert>
           )}
-          <SelectField
-            label="Namespace"
-            required
-            disabled={editing || form.environmentOf !== ""}
-            value={form.namespace}
-            error={shownErrors.namespace}
-            hint={
-              editing
-                ? "An application can't move between namespaces."
-                : form.environmentOf !== ""
-                  ? `An environment lives beside its application, in ${form.namespace}.`
-                  : undefined
-            }
-            onChange={(event) => {
-              const chosen = namespaces.find((choice) => choice.name === event.target.value);
-              setForm((current) => ({ ...current, namespace: event.target.value, ...soleConnection(chosen) }));
-            }}
-            options={[
-              { value: "", label: "Choose a namespace", disabled: true },
-              ...namespaces.map((choice) => ({ value: choice.name, label: choice.name })),
-            ]}
-          />
-          <TextField
-            label="Name"
-            required
-            disabled={editing}
-            placeholder="shop"
-            hint={editing ? undefined : "Also the name of its Deployment, Service and connection Secrets."}
-            {...text("name")}
-          />
+          <div className={styles.row}>
+            <SelectField
+              label="Namespace"
+              required
+              disabled={editing || form.environmentOf !== ""}
+              value={form.namespace}
+              error={shownErrors.namespace}
+              hint={
+                editing
+                  ? "An application can't move between namespaces."
+                  : form.environmentOf !== ""
+                    ? `An environment lives beside its application, in ${form.namespace}.`
+                    : undefined
+              }
+              onChange={(event) => {
+                const chosen = namespaces.find((choice) => choice.name === event.target.value);
+                setForm((current) => ({ ...current, namespace: event.target.value, ...soleConnection(chosen) }));
+              }}
+              options={[
+                { value: "", label: "Choose a namespace", disabled: true },
+                ...namespaces.map((choice) => ({ value: choice.name, label: choice.name })),
+              ]}
+            />
+            <TextField
+              label="Name"
+              required
+              disabled={editing}
+              placeholder="shop"
+              hint={editing ? undefined : "Also the name of its Deployment, Service and connection Secrets."}
+              {...text("name")}
+            />
+          </div>
           {namespace && (
             <p className={styles.note}>
               {namespace.name} allows:{" "}
@@ -494,36 +499,38 @@ export function WebApplicationForm({
                 onImage={(image) => set("repository", image)}
               />
             ))}
-          <TextField
-            label="Image"
-            required
-            placeholder="registry.gitlab.com/group/app"
-            hint={
-              fromGitLab
-                ? "Filled in from the project's container registry. Without the tag."
-                : fromForgejo
-                  ? `Filled in from the repository: where its image is pushed${forgejoChosen ? ` on ${forgejoChosen.registry}` : ""}. Without the tag.`
-                  : fromGitHub
-                    ? `Filled in from the repository: where the build workflow pushes it${githubChosen ? ` on ${githubChosen.registry}` : ""}. Change it if the image is pushed somewhere else. Without the tag.`
-                    : "Without the tag, such as ghcr.io/owner/app."
-            }
-            {...text("repository")}
-          />
-          <TextField
-            label="Tag"
-            required
-            placeholder="latest"
-            hint={
-              form.gitlab && fromGitLab
-                ? "What runs until the first pipeline Cirrus hears about."
-                : form.forgejo && fromForgejo
-                  ? "What runs until Cirrus finds an image pushed for a commit on the branch."
-                  : form.github && fromGitHub
+          <div className={styles.row}>
+            <TextField
+              label="Image"
+              required
+              placeholder="registry.gitlab.com/group/app"
+              hint={
+                fromGitLab
+                  ? "Filled in from the project's container registry. Without the tag."
+                  : fromForgejo
+                    ? `Filled in from the repository: where its image is pushed${forgejoChosen ? ` on ${forgejoChosen.registry}` : ""}. Without the tag.`
+                    : fromGitHub
+                      ? `Filled in from the repository: where the build workflow pushes it${githubChosen ? ` on ${githubChosen.registry}` : ""}. Change it if the image is pushed somewhere else. Without the tag.`
+                      : "Without the tag, such as ghcr.io/owner/app."
+              }
+              {...text("repository")}
+            />
+            <TextField
+              label="Tag"
+              required
+              placeholder="latest"
+              hint={
+                form.gitlab && fromGitLab
+                  ? "What runs until the first pipeline Cirrus hears about."
+                  : form.forgejo && fromForgejo
                     ? "What runs until Cirrus finds an image pushed for a commit on the branch."
-                    : undefined
-            }
-            {...text("tag")}
-          />
+                    : form.github && fromGitHub
+                      ? "What runs until Cirrus finds an image pushed for a commit on the branch."
+                      : undefined
+              }
+              {...text("tag")}
+            />
+          </div>
           {namespace?.pullSecrets === undefined ? (
             <TextField
               label="Pull secrets"
@@ -772,7 +779,9 @@ export function WebApplicationForm({
       ),
     },
     {
-      title: "What it needs",
+      // Where it keeps things over the network: a database and a
+      // bucket, each somewhere else in the cluster
+      title: "Network storage",
       body: (
         <div className={styles.fields}>
           <Switch
@@ -817,6 +826,14 @@ export function WebApplicationForm({
             />
           )}
           {warningFor("bucket")}
+        </div>
+      ),
+    },
+    {
+      // Disk on the node it runs on, or memory of its own
+      title: "Local storage",
+      body: (
+        <div className={styles.fields}>
           <VolumeEditor
             rows={form.volumes}
             appName={form.name}
@@ -826,6 +843,15 @@ export function WebApplicationForm({
             placed={volumes}
             onChange={(volumes) => set("volumes", volumes)}
           />
+        </div>
+      ),
+    },
+    {
+      // What it's given over the network that isn't somewhere to keep
+      // things: a queue, for now
+      title: "Network services",
+      body: (
+        <div className={styles.fields}>
           <Switch
             label="A RabbitMQ vhost"
             checked={form.rabbitmq}
@@ -845,6 +871,10 @@ export function WebApplicationForm({
     {
       title: "What it connects to",
       body: <ServiceConnections form={form} offerings={offerings} errors={shownErrors} set={set} />,
+    },
+    {
+      title: "What it offers",
+      body: <ServiceOffer form={form} errors={shownErrors} set={set} />,
     },
     {
       title: "How it's updated",
@@ -1091,7 +1121,7 @@ export function WebApplicationForm({
         submit();
       }}
     >
-      <Steps steps={steps} level={2} />
+      <Steps className={styles.steps} steps={steps} level={2} />
 
       <FormFooter
         problems={errors}
@@ -1228,9 +1258,11 @@ function ListEditor({
 }
 
 /**
- * Environment variables, a name and a value to a row, each plain or
- * secret. A secret already kept isn't shown: leaving it blank keeps
- * it, and Show reads it on request, for whoever may read Secrets.
+ * Environment variables as a table, a name and a value to a row, each
+ * plain or secret. A secret already kept isn't shown: leaving it blank
+ * keeps it, and Show, inside its field, reads it on request, for
+ * whoever may read Secrets. Show and Hide also uncover and cover one
+ * being typed.
  *
  * @param props
  * @param props.rows
@@ -1254,66 +1286,114 @@ function EnvEditor({
   const update = (index: number, change: Partial<EnvRow>) =>
     onChange(rows.map((row, at) => (at === index ? { ...row, ...change } : row)));
 
-  const show = async (index: number) => {
+  // The rows whose secret value is shown as typed rather than as dots
+  const [shown, setShown] = useState<ReadonlySet<number>>(new Set());
+
+  // Shows a row's secret, or hides it again. A kept one that hasn't
+  // been read yet is read first, and stays hidden if that's refused.
+  const toggle = async (index: number) => {
     const row = rows[index];
-    if (row === undefined || reveal === undefined) return;
+    if (row === undefined) return;
     setRevealError(undefined);
-    const read = await reveal(row.name);
-    if (read.ok) update(index, { value: read.value });
-    else setRevealError(read.error);
+    if (!shown.has(index) && row.stored && row.value === "") {
+      if (reveal === undefined) return;
+      const read = await reveal(row.name);
+      if (!read.ok) {
+        setRevealError(read.error);
+        return;
+      }
+      update(index, { value: read.value });
+    }
+    setShown((before) => {
+      const after = new Set(before);
+      if (!after.delete(index)) after.add(index);
+      return after;
+    });
   };
 
   return (
     <fieldset className={styles.list}>
       <legend className={styles.legend}>Environment variables</legend>
-      {rows.map((row, index) => (
-        <div className={styles.listRow} key={index}>
-          <TextField
-            label="Name"
-            className={styles.grow}
-            placeholder="LOG_LEVEL"
-            value={row.name}
-            // A kept secret is under its name; renaming it is a new one
-            disabled={row.stored}
-            onChange={(event) => update(index, { name: event.target.value })}
-          />
-          <TextField
-            label="Value"
-            className={styles.grow}
-            type={row.secret ? "password" : "text"}
-            autoComplete="off"
-            placeholder={row.stored ? "Kept; type to replace" : row.secret ? "Not set yet" : "info"}
-            hint={
-              row.secret
-                ? (row.description ?? (row.stored ? undefined : "Needs a value before it rolls out."))
-                : undefined
-            }
-            value={row.value}
-            onChange={(event) => update(index, { value: event.target.value })}
-          />
-          <Switch
-            label="Secret"
-            checked={row.secret ?? false}
-            // A kept one stops being secret by being removed and added
-            // again as plain, so its value is never copied into the spec
-            disabled={row.stored}
-            onChange={(event) => update(index, { secret: event.target.checked })}
-          />
-          {row.stored && reveal && row.value === "" && (
-            <Button variant="ghost" size="sm" onClick={() => void show(index)}>
-              Show
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label={`Remove ${row.name || `row ${index + 1}`}`}
-            onClick={() => onChange(rows.filter((_, at) => at !== index))}
-          >
-            Remove
-          </Button>
-        </div>
-      ))}
+      {rows.length > 0 && (
+        <Table
+          className={`${styles.fieldTable} ${styles.envTable}`}
+          columns={[
+            "Name",
+            "Value",
+            { label: "Secret", align: "center" },
+            { label: <span className={styles.srOnly}>Actions</span>, align: "end" },
+          ]}
+          rows={rows.map((row, index) => [
+            <TextField
+              key="name"
+              label="Name"
+              hideLabel
+              placeholder="LOG_LEVEL"
+              value={row.name}
+              // A kept secret is under its name; renaming it is a new one
+              disabled={row.stored}
+              onChange={(event) => update(index, { name: event.target.value })}
+            />,
+            <span key="value" className={styles.envValue}>
+              <TextField
+                label={`Value of ${row.name || `row ${index + 1}`}`}
+                hideLabel
+                controlClassName={row.secret ? styles.envSecret : undefined}
+                type={row.secret && !shown.has(index) ? "password" : "text"}
+                autoComplete="off"
+                placeholder={row.stored ? "Kept; type to replace" : row.secret ? "Not set yet" : "info"}
+                hint={
+                  row.secret
+                    ? (row.description ?? (row.stored ? undefined : "Needs a value before it rolls out."))
+                    : undefined
+                }
+                value={row.value}
+                onChange={(event) => update(index, { value: event.target.value })}
+              />
+              {/* In the field, at its end: for a secret with something
+                  to show, typed here or kept and readable */}
+              {row.secret && (row.value !== "" || (row.stored && reveal !== undefined)) && (
+                <Button
+                  className={styles.envToggle}
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`${shown.has(index) ? "Hide" : "Show"} the value of ${row.name || `row ${index + 1}`}`}
+                  aria-pressed={shown.has(index)}
+                  onClick={() => void toggle(index)}
+                >
+                  {shown.has(index) ? "Hide" : "Show"}
+                </Button>
+              )}
+            </span>,
+            <Switch
+              key="secret"
+              className={styles.rowSwitch}
+              label={`${row.name || `Row ${index + 1}`} is secret`}
+              hideLabel
+              checked={row.secret ?? false}
+              // A kept one stops being secret by being removed and added
+              // again as plain, so its value is never copied into the spec
+              disabled={row.stored}
+              onChange={(event) => update(index, { secret: event.target.checked })}
+            />,
+            <span key="actions" className={styles.rowActions}>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={`Remove ${row.name || `row ${index + 1}`}`}
+                onClick={() => {
+                  // Rows are known by where they are, so what's shown
+                  // would pass to the row that moves up: hide them all
+                  setShown(new Set());
+                  onChange(rows.filter((_, at) => at !== index));
+                }}
+              >
+                Remove
+              </Button>
+            </span>,
+          ])}
+        />
+      )}
       {error && <p className={styles.error}>{error}</p>}
       {revealError && <p className={styles.error}>{revealError}</p>}
       <div>
@@ -1403,8 +1483,9 @@ function SharedEnvPicker({
 }
 
 /**
- * The application's volumes: a name, where it's mounted, how big, and
- * which disks, to a row.
+ * The application's volumes as a table: a name, where it's mounted,
+ * how big, which disks and, where there's a choice, which node, to a
+ * row.
  *
  * @param props
  * @param props.rows
@@ -1436,10 +1517,18 @@ function VolumeEditor({
   const update = (index: number, change: Partial<VolumeRow>) =>
     onChange(rows.map((row, at) => (at === index ? { ...row, ...change } : row)));
   const several = Number(replicas) > 1;
+  const where = (row: VolumeRow) => placed?.find((each) => each.name === row.name.trim());
+  // The Node column, when there's a node to choose or something to say
+  // about where a volume is: not for a cluster that reports no nodes
+  // for its disks and volumes that name none
+  const withNodes =
+    diskNodes !== undefined || rows.some((row) => row.node !== "" || volumeNote(row, where(row)) !== undefined);
 
   return (
     <fieldset className={styles.list}>
-      <legend className={styles.legend}>Volumes</legend>
+      {/* Named for assistive technology only: the section's own
+          heading, Local storage, already says it on the page */}
+      <legend className={styles.srOnly}>Volumes</legend>
       <p className={styles.note}>
         Disk of its own, kept across restarts and rollouts, on one of Community Cloud&apos;s storage types. Each is a
         claim, <code>{appName || "<app>"}-&lt;name&gt;</code>, on one node, shared by every copy
@@ -1448,67 +1537,98 @@ function VolumeEditor({
         and what&apos;s on them. A RAM disk is different: memory of each copy&apos;s own, emptied whenever it restarts,
         for caches and scratch files; its size is added to the application&apos;s memory.
       </p>
-      {rows.map((row, index) => {
-        const here = placed?.find((each) => each.name === row.name.trim());
-        return (
-          <div className={styles.fields} key={index}>
-            <div className={styles.listRow}>
+      {rows.length > 0 && (
+        <Table
+          className={`${styles.fieldTable} ${styles.volumeTable}`}
+          columns={[
+            "Name",
+            "Mounted at",
+            "Size",
+            "Type",
+            ...(withNodes ? ["Node"] : []),
+            { label: <span className={styles.srOnly}>Actions</span>, align: "end" },
+          ]}
+          rows={rows.map((row, index) => {
+            const here = where(row);
+            const called = row.name || `volume ${index + 1}`;
+            const note = volumeNote(row, here);
+            return [
               <TextField
+                key="name"
                 label="Name"
-                className={styles.grow}
+                hideLabel
                 placeholder="uploads"
                 value={row.name}
                 onChange={(event) => update(index, { name: event.target.value })}
                 autoCapitalize="none"
                 spellCheck={false}
-              />
+              />,
               <TextField
-                label="Mounted at"
-                className={styles.grow}
+                key="mount"
+                label={`Where ${called} is mounted`}
+                hideLabel
                 placeholder="/app/uploads"
                 value={row.mountPath}
                 onChange={(event) => update(index, { mountPath: event.target.value })}
                 autoCapitalize="none"
                 spellCheck={false}
-              />
+              />,
               <TextField
-                label="Size"
+                key="size"
+                label={`Size of ${called}`}
+                hideLabel
                 placeholder="10Gi"
                 value={row.size}
                 onChange={(event) => update(index, { size: event.target.value })}
-              />
+              />,
               <SelectField
-                label="Type"
+                key="type"
+                label={`Type of ${called}`}
+                hideLabel
                 value={row.type}
                 options={STORAGE_TYPES.map((type) => ({ value: type.value, label: type.label }))}
                 onChange={(event) => update(index, { type: event.target.value as StorageType })}
-              />
-              {row.type !== "ram" && (diskNodes !== undefined || row.node !== "") && (
-                <SelectField
-                  label="Node"
-                  value={row.node}
-                  options={[
-                    { value: "", label: here?.node ? `Where it is, ${here.node}` : "Wherever it's made" },
-                    ...[...new Set([...(diskNodes?.[row.type] ?? []), ...(row.node ? [row.node] : [])])]
-                      .filter((node) => node !== here?.node || row.node === node)
-                      .map((node) => ({ value: node, label: node === here?.node ? `${node}, where it is` : node })),
-                  ]}
-                  onChange={(event) => update(index, { node: event.target.value })}
-                />
-              )}
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label={`Remove ${row.name || `volume ${index + 1}`}`}
-                onClick={() => onChange(rows.filter((_, at) => at !== index))}
-              >
-                Remove
-              </Button>
-            </div>
-            {volumeNote(row, here) && <p className={styles.note}>{volumeNote(row, here)}</p>}
-          </div>
-        );
-      })}
+              />,
+              ...(withNodes
+                ? [
+                    <div key="node" className={styles.nodeCell}>
+                      {/* A RAM disk is each copy's own memory, on
+                          whichever node the copy runs */}
+                      {row.type !== "ram" && (diskNodes !== undefined || row.node !== "") && (
+                        <SelectField
+                          label={`Node of ${called}`}
+                          hideLabel
+                          value={row.node}
+                          options={[
+                            { value: "", label: here?.node ? `Where it is, ${here.node}` : "Wherever it's made" },
+                            ...[...new Set([...(diskNodes?.[row.type] ?? []), ...(row.node ? [row.node] : [])])]
+                              .filter((node) => node !== here?.node || row.node === node)
+                              .map((node) => ({
+                                value: node,
+                                label: node === here?.node ? `${node}, where it is` : node,
+                              })),
+                          ]}
+                          onChange={(event) => update(index, { node: event.target.value })}
+                        />
+                      )}
+                      {note && <p className={styles.note}>{note}</p>}
+                    </div>,
+                  ]
+                : []),
+              <span key="actions" className={styles.rowActions}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Remove ${called}`}
+                  onClick={() => onChange(rows.filter((_, at) => at !== index))}
+                >
+                  Remove
+                </Button>
+              </span>,
+            ];
+          })}
+        />
+      )}
       {error && <p className={styles.error}>{error}</p>}
       <div>
         <Button

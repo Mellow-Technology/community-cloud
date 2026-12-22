@@ -91,58 +91,62 @@ export async function BucketList({
         </Grid>
       </div>
 
-      <Table
-        columns={[
-          { label: "Name", sortable: true },
-          ...(showNamespace ? [{ label: "Namespace", sortable: true }] : []),
-          { label: "Status", sortable: true },
-          { label: "Used", sortable: true },
-          { label: "Objects", sortable: true },
-          "Versioning",
-          "Access",
-          "Looked after by",
-        ]}
-        rows={sorted.map((bucket) => {
-          const health = bucketHealth(bucket);
-          const usage = bucketUsage(bucket);
-          const manager = bucketManager(bucket);
-          const name = bucketName(bucket);
-          return [
-            {
-              value: bucket.metadata.name,
-              display: (
-                <>
-                  <Link href={bucketHref(bucket)}>{bucket.metadata.name}</Link>
-                  {name !== bucket.metadata.name && <span className={styles.detail}>{name} in SeaweedFS</span>}
-                </>
-              ),
-            },
-            ...(showNamespace ? [bucket.metadata.namespace ?? ""] : []),
-            { value: BUCKET_PHASE_ORDER.indexOf(health.state), display: <HealthBadge health={health} /> },
-            {
-              value: usage.usedBytes ?? -1,
-              display: (
-                <>
-                  {usage.text}
-                  {usage.fraction !== undefined && (
-                    <Meter value={usage.fraction} label={`${bucket.metadata.name} used of its quota`} />
-                  )}
-                </>
-              ),
-            },
-            { value: usage.objects ?? -1, display: usage.objects?.toLocaleString("en") ?? "" },
-            bucket.status?.versioning ?? bucket.spec.versioning ?? "Off",
-            <TagList
-              key="access"
-              tags={[
-                ...(bucket.spec.access ?? []).map((each) => each.user),
-                ...(bucket.spec.anonymousRead ? ["anyone, to read"] : []),
-              ]}
-            />,
-            <ManagedBy key="manager" manager={manager} />,
-          ];
-        })}
-      />
+      {/* The last thing in its tab, so it takes the panel's edges
+          (RouteTabs.module.scss) */}
+      <div data-panel-end>
+        <Table
+          columns={[
+            { label: "Name", sortable: true },
+            ...(showNamespace ? [{ label: "Namespace", sortable: true }] : []),
+            { label: "Status", sortable: true },
+            { label: "Used", sortable: true },
+            { label: "Objects", sortable: true },
+            "Versioning",
+            "Access",
+            "Looked after by",
+          ]}
+          rows={sorted.map((bucket) => {
+            const health = bucketHealth(bucket);
+            const usage = bucketUsage(bucket);
+            const manager = bucketManager(bucket);
+            const name = bucketName(bucket);
+            return [
+              {
+                value: bucket.metadata.name,
+                display: (
+                  <>
+                    <Link href={bucketHref(bucket)}>{bucket.metadata.name}</Link>
+                    {name !== bucket.metadata.name && <span className={styles.detail}>{name} in SeaweedFS</span>}
+                  </>
+                ),
+              },
+              ...(showNamespace ? [bucket.metadata.namespace ?? ""] : []),
+              { value: BUCKET_PHASE_ORDER.indexOf(health.state), display: <HealthBadge health={health} /> },
+              {
+                value: usage.usedBytes ?? -1,
+                display: (
+                  <>
+                    {usage.text}
+                    {usage.fraction !== undefined && (
+                      <Meter value={usage.fraction} label={`${bucket.metadata.name} used of its quota`} />
+                    )}
+                  </>
+                ),
+              },
+              { value: usage.objects ?? -1, display: usage.objects?.toLocaleString("en") ?? "" },
+              bucket.status?.versioning ?? bucket.spec.versioning ?? "Off",
+              <TagList
+                key="access"
+                tags={[
+                  ...(bucket.spec.access ?? []).map((each) => each.user),
+                  ...(bucket.spec.anonymousRead ? ["anyone, to read"] : []),
+                ]}
+              />,
+              <ManagedBy key="manager" manager={manager} />,
+            ];
+          })}
+        />
+      </div>
     </>
   );
 }

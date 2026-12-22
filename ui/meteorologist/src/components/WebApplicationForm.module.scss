@@ -14,6 +14,12 @@
   p {
     max-width: 80ch;
   }
+
+  // A long name in code, such as a label's, has nowhere to break, and
+  // at phone width is wider than the form: it breaks where it must
+  code {
+    overflow-wrap: anywhere;
+  }
 }
 
 .fields {
@@ -83,6 +89,9 @@
   // A fieldset is otherwise never narrower than what's in it, which is
   // wider than a phone
   min-inline-size: 0;
+  // And its one column no wider than it, so a table in it scrolls
+  // sideways in its own box rather than widening the page
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--gm-space-3);
   margin: 0;
   padding: 0;
@@ -99,11 +108,23 @@
 // A ChoiceField: its label, the options, and a hint, close together
 .choice {
   display: grid;
+  // No wider than the form, so a long row of options scrolls sideways
+  // in its own box, as gui-mellow means it to, rather than widening
+  // the page at phone width
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--gm-space-2);
   justify-items: start;
 
   .legend {
     margin: 0;
+  }
+
+  // gui-mellow's row of options hides each option's own input by
+  // taking it out of the flow. Held here, they scroll with the row;
+  // otherwise they're placed against the page, and a row scrolled
+  // sideways at phone width widens the page with them.
+  > fieldset {
+    position: relative;
   }
 }
 
@@ -116,6 +137,162 @@
 
 .grow {
   flex: 1 1 200px;
+}
+
+// A table whose cells are fields: the environment variables, and the
+// connections. Its columns' widths are each table's own, below.
+.fieldTable {
+  // Holds the last column's hidden heading inside the table. Hidden
+  // text is taken out of the flow, and without this it's placed against
+  // the page: past its edge when the table scrolls sideways, which
+  // makes the whole page scroll that way too.
+  position: relative;
+
+  // Fields line up along their tops, so a hint under one doesn't push
+  // its row's other fields down
+  td {
+    vertical-align: top;
+  }
+
+  // Fields are wider than a phone leaves a column: the table scrolls
+  // sideways there instead of squeezing them shut
+  td:nth-child(1),
+  td:nth-child(2) {
+    min-width: 12rem;
+  }
+
+  // The buttons take only what they need
+  th:last-child {
+    width: 1%;
+  }
+}
+
+// The environment variables: the name and the value share the room,
+// and the switch takes only what it needs
+.envTable {
+  th:nth-child(1) {
+    width: 35%;
+  }
+
+  th:nth-child(3) {
+    width: 1%;
+  }
+}
+
+// The volumes: the name and where it's mounted take most of the room;
+// a size is a few characters, and the two choices need their longest
+// option to fit
+.volumeTable {
+  th:nth-child(1) {
+    width: 20%;
+  }
+
+  th:nth-child(2) {
+    width: 22%;
+  }
+
+  th:nth-child(3) {
+    width: 10%;
+  }
+
+  td:nth-child(3) {
+    min-width: 7rem;
+  }
+
+  td:nth-child(4) {
+    min-width: 11rem;
+  }
+
+  // "Wherever it's made" has to fit
+  td:nth-child(5):not(:last-child) {
+    min-width: 15rem;
+  }
+}
+
+// A volume's node, and under it what saving or a move will do
+.nodeCell {
+  display: grid;
+  gap: var(--gm-space-2);
+}
+
+// The connections: what each sets takes the room the service and its
+// name leave
+.connectionTable {
+  th:nth-child(1) {
+    width: 28%;
+  }
+
+  th:nth-child(2) {
+    width: 22%;
+  }
+
+  td:nth-child(3) {
+    min-width: 14rem;
+  }
+}
+
+// The service a connection is to: its title, then what it is, level
+// with what's typed in the field beside it
+.service {
+  padding-block-start: 0.7rem;
+
+  p {
+    margin: var(--gm-space-1) 0 0;
+    font-size: var(--gm-text-sm);
+    color: var(--gm-color-text-muted);
+  }
+}
+
+// Its title with the icon that opens what's known about it
+.serviceTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gm-space-2);
+}
+
+// What a connection sets: text beside fields, so it starts level with
+// what's typed in them
+.sets {
+  margin: 0;
+  padding-block-start: 0.7rem;
+  font-size: var(--gm-text-sm);
+  color: var(--gm-color-text-muted);
+}
+
+// A value's field, with Show or Hide inside its end when it's a secret
+.envValue {
+  position: relative;
+  display: block;
+}
+
+// Room at the field's end for that button, so the value never runs
+// under it
+.envSecret {
+  padding-inline-end: 4.25rem;
+}
+
+.envToggle {
+  position: absolute;
+  inset-block-start: 0.35rem;
+  inset-inline-end: 0.3rem;
+}
+
+// The switch and the buttons, each as tall as a field and centred in
+// that, so they sit level with the fields beside them
+.rowSwitch,
+.rowActions {
+  min-height: 2.875rem;
+  align-items: center;
+}
+
+.rowActions {
+  display: inline-flex;
+  gap: var(--gm-space-1);
+  white-space: nowrap;
+}
+
+.srOnly {
+  @include gm.visually-hidden;
 }
 
 .preserved {
@@ -168,4 +345,40 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--gm-space-3);
+}
+
+// The form's numbered sections. gui-mellow's Steps keeps its class
+// names to itself, so its parts are reached by where they are: each
+// step's number, then its heading.
+.steps > li {
+  // The size of a section's heading and of its number, and the height
+  // of the line each sits in. Sharing both puts the number's middle
+  // level with the heading's, which a grid can't do by itself: the
+  // number's cell runs the height of the whole section, not the
+  // heading's.
+  --step-size: 1.5rem;
+  --step-line: 1.2;
+
+  > span:first-child {
+    padding-top: 0;
+    font-size: var(--step-size);
+    line-height: var(--step-line);
+  }
+
+  // Larger than gui-mellow's, which is sized for a short how-to: these
+  // head long sections of a form, and have to be found when scrolling
+  > div > :first-child {
+    font-size: var(--step-size);
+    line-height: var(--step-line);
+    margin-bottom: var(--gm-space-4);
+  }
+}
+
+// A list in a service's description, in its drawer: its endpoints, or
+// its own points
+.described {
+  display: grid;
+  gap: var(--gm-space-2);
+  margin: 0;
+  padding-inline-start: var(--gm-space-5);
 }

@@ -303,7 +303,7 @@ export function NamespaceSettingsForm({ initial, existing, regions, capabilities
         submit();
       }}
     >
-      <Steps steps={steps} level={2} />
+      <Steps className={styles.steps} steps={steps} level={2} />
 
       <FormFooter
         problems={errors}

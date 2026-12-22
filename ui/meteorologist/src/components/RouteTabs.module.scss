@@ -3,16 +3,14 @@
 // panel. Child combinators throughout, so a page's tabs never style the
 // tabs nested in them.
 
-// A page's own tabs: folder tabs, the chosen one marked across its top
-// and opening onto a panel that holds what's in it
+// A page's own tabs: folder tabs, the chosen one underlined and opening
+// onto a panel that holds what's in it
 .page {
   > [role="tablist"] {
     gap: var(--gm-space-1);
-    // The line under the tabs. A shadow rather than the list's border,
-    // since it's painted under the tabs: the chosen one covers it, and
-    // the list scrolling sideways doesn't clip that.
+    // The line under the tabs is the panel's top border, which follows
+    // the panel's rounded corner; the list draws none of its own.
     border-bottom: 0;
-    box-shadow: inset 0 calc(-1 * var(--gm-border-width)) 0 var(--gm-color-border);
   }
 
   > [role="tablist"] > [role="tab"] {
@@ -21,22 +19,56 @@
     border-radius: var(--gm-radius-md) var(--gm-radius-md) 0 0;
     transition:
       color var(--gm-duration) var(--gm-ease),
-      background-color var(--gm-duration) var(--gm-ease);
+      text-shadow var(--gm-duration) var(--gm-ease);
 
-    // The marker, moved from under the label to across the top
+    // The marker: a line under the label, where the pointer's underline
+    // also goes (below), so a tab under the pointer previews being the
+    // chosen one. Not a band across the tab's top, which has to follow
+    // the tab's rounded corners and never sat well on them.
     &::after {
-      inset: calc(-1 * var(--gm-border-width)) calc(-1 * var(--gm-border-width)) auto;
-      height: 3px;
-      border-radius: var(--gm-radius-md) var(--gm-radius-md) 0 0;
+      inset: auto 0.9rem 0.4rem;
+      border-radius: 2px;
+    }
+
+    // Under the pointer, a tab that isn't the chosen one lights up: its
+    // label glows and is underlined, the line glowing with it. Not a
+    // filled tab shape, which would stand apart from the panel wherever
+    // the panel's corner is rounded under it.
+    &:not([aria-selected="true"])::before {
+      content: "";
+      position: absolute;
+      inset: auto 0.9rem 0.4rem;
+      height: 2px;
+      border-radius: 2px;
+      background: var(--gm-color-primary);
+      box-shadow: 0 0 0.5rem var(--gm-color-primary);
+      opacity: 0;
+      transition: opacity var(--gm-duration) var(--gm-ease);
     }
 
     &:hover:not(:disabled):not([aria-selected="true"]) {
-      background: var(--gm-color-surface-hover);
+      text-shadow: 0 0 0.75rem var(--gm-color-primary);
+
+      &::before {
+        opacity: 1;
+      }
     }
 
     &[aria-selected="true"] {
       background: var(--gm-color-surface);
       border-color: var(--gm-color-border);
+
+      // Opens the chosen tab onto the panel: covers the panel's top
+      // border where it passes under this tab. The surface colour is
+      // see-through, so it goes over the page's own colour here, or
+      // the line would show through it.
+      &::before {
+        content: "";
+        position: absolute;
+        inset: auto 0 0;
+        height: var(--gm-border-width);
+        background: linear-gradient(var(--gm-color-surface), var(--gm-color-surface)), var(--gm-color-bg);
+      }
     }
   }
 
@@ -48,12 +80,25 @@
     // The curve of its bottom corners on the inside of its border, for
     // whatever sits in them
     --panel-corner: calc(var(--gm-radius-lg) - var(--gm-border-width));
+    // The same for its first corner, which is square only under the
+    // first tab when that's the chosen one (below)
+    --panel-corner-start: var(--panel-corner);
     padding: var(--panel-inset);
     background: var(--gm-color-surface);
     border: var(--gm-border-width) solid var(--gm-color-border);
-    border-top: 0;
-    border-radius: 0 var(--gm-radius-lg) var(--gm-radius-lg);
+    border-radius: var(--gm-radius-lg);
+    // Its top border lies under the tabs' last row, where the chosen
+    // tab covers it. The tabs are positioned, so they paint over it.
+    margin-top: calc(-1 * var(--gm-border-width));
   }
+}
+
+// The first tab, when chosen, runs straight down into the panel's side,
+// so the panel's corner under it is square. Under any other tab that
+// corner is clear of the tabs, and rounded like the rest.
+.page:has(> [role="tablist"] > [role="tab"]:first-child[aria-selected="true"]) > [role="tabpanel"] {
+  --panel-corner-start: 0px;
+  border-top-left-radius: 0;
 }
 
 // A tab that is one table and nothing else: the table is the panel,
@@ -66,9 +111,24 @@
 
   :has(> table) {
     border: 0;
-    // The panel's own corners; its first is square, under the tabs
-    border-radius: 0 var(--panel-corner) var(--panel-corner);
+    // The panel's own corners
+    border-radius: var(--panel-corner-start) var(--panel-corner) var(--panel-corner);
     background: none;
+  }
+}
+
+// A table that ends a panel under other things, such as a row of
+// figures: it reaches the panel's sides and bottom, as a form's save
+// bar does, and takes the panel's bottom corners. Marked by what holds
+// the table (data-panel-end), so the same list outside a panel is left
+// as it is.
+.page > [role="tabpanel"] [data-panel-end] {
+  margin: 0 calc(-1 * var(--panel-inset)) calc(-1 * var(--panel-inset));
+
+  > :has(> table) {
+    border-inline: 0;
+    border-bottom: 0;
+    border-radius: 0 0 var(--panel-corner) var(--panel-corner);
   }
 }
 

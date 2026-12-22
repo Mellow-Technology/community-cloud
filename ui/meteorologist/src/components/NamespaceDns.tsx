@@ -69,11 +69,6 @@ export function NamespaceDns({ namespace, providers }: { namespace: string; prov
 
   return (
     <div className={styles.fields}>
-      <p className={pageStyles.empty}>
-        Hostnames on this namespace&apos;s applications are put in DNS, pointing at the cluster, by ExternalDNS — one
-        instance per provider, run by Cirrus in <code>{DNS_NAMESPACE}</code>, where nobody with access only to this
-        namespace can read the credentials. Only names inside a provider&apos;s domains are ever written.
-      </p>
       {publishing.length > 0 ? (
         <Table
           columns={["Provider", "Domains", "State", ""]}

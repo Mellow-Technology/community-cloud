@@ -26,6 +26,7 @@ import { ErrorNotice } from "@/components/ErrorNotice";
 import { GitLabBuilds } from "@/components/GitLabBuilds";
 import { GitLabConnections } from "@/components/GitLabConnections";
 import { GitLabRunner } from "@/components/GitLabRunner";
+import { InfoDrawer, InfoDrawerEntry } from "@/components/InfoDrawer";
 import { NamespaceDns } from "@/components/NamespaceDns";
 import { NamespaceDomains } from "@/components/NamespaceDomains";
 import { NamespaceHeader } from "@/components/NamespaceHeader";
@@ -47,6 +48,7 @@ import {
 } from "@/lib/forgejo/connections";
 import { annotatedDomains } from "@/lib/domains/domains";
 import { DOMAINS_ANNOTATION } from "@/lib/domains/types";
+import { DNS_NAMESPACE } from "@/lib/dns/types";
 import { readCapabilities } from "@/lib/mcp/capabilities";
 import { findBuiltinForgejo } from "@/lib/forgejo/builtin";
 
@@ -420,7 +422,21 @@ export default async function NamespacePage({
                 ) : (
                   <ErrorNotice error={domains.error} title="Couldn't list this namespace's domains" />
                 )}
-                <h2 className={styles.heading}>DNS records</h2>
+                <h2 className={styles.heading}>
+                  DNS records{" "}
+                  <InfoDrawer title="DNS records" label="About DNS records">
+                    <InfoDrawerEntry title="Who writes them">
+                      <p>
+                        Hostnames on this namespace&apos;s applications are put in DNS, pointing at the cluster, by
+                        ExternalDNS: one instance per provider, run by Cirrus in <code>{DNS_NAMESPACE}</code>, where
+                        nobody with access only to this namespace can read the credentials.
+                      </p>
+                    </InfoDrawerEntry>
+                    <InfoDrawerEntry title="What's written">
+                      <p>Only names inside a provider&apos;s domains are ever written.</p>
+                    </InfoDrawerEntry>
+                  </InfoDrawer>
+                </h2>
                 {dns.ok ? (
                   <NamespaceDns namespace={name} providers={dns.value} />
                 ) : isForbidden(dns.error) ? (

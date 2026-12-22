@@ -98,65 +98,69 @@ export async function UserList({
       {!credentials.ok && <ErrorNotice error={credentials.error} title="Couldn't list users' keys" />}
       {!buckets.ok && <ErrorNotice error={buckets.error} title="Couldn't list buckets" />}
 
-      <Table
-        columns={[
-          { label: "Name", sortable: true },
-          ...(namespace ? [] : [{ label: "Namespace", sortable: true }]),
-          { label: "Status", sortable: true },
-          "Keys",
-          "Buckets",
-          "Looked after by",
-        ]}
-        rows={users.map((user) => {
-          const health = bucketHealth(user);
-          const name = identityName(user);
-          const keys = credentials.ok ? keysFor(user, credentials.value) : [];
-          const usable = buckets.ok ? bucketsFor(user, buckets.value) : [];
-          const manager = bucketManager(user);
-          const account = user.spec.account;
-          return [
-            {
-              value: user.metadata.name,
-              display: (
-                <>
-                  <Link href={userEditHref(user)}>{user.metadata.name}</Link>
-                  {name !== user.metadata.name && <span className={styles.detail}>{name} in SeaweedFS</span>}
-                  {account?.displayName && <span className={styles.detail}>{account.displayName}</span>}
-                </>
+      {/* The last thing in its tab, so it takes the panel's edges
+          (RouteTabs.module.scss) */}
+      <div data-panel-end>
+        <Table
+          columns={[
+            { label: "Name", sortable: true },
+            ...(namespace ? [] : [{ label: "Namespace", sortable: true }]),
+            { label: "Status", sortable: true },
+            "Keys",
+            "Buckets",
+            "Looked after by",
+          ]}
+          rows={users.map((user) => {
+            const health = bucketHealth(user);
+            const name = identityName(user);
+            const keys = credentials.ok ? keysFor(user, credentials.value) : [];
+            const usable = buckets.ok ? bucketsFor(user, buckets.value) : [];
+            const manager = bucketManager(user);
+            const account = user.spec.account;
+            return [
+              {
+                value: user.metadata.name,
+                display: (
+                  <>
+                    <Link href={userEditHref(user)}>{user.metadata.name}</Link>
+                    {name !== user.metadata.name && <span className={styles.detail}>{name} in SeaweedFS</span>}
+                    {account?.displayName && <span className={styles.detail}>{account.displayName}</span>}
+                  </>
+                ),
+              },
+              ...(namespace ? [] : [user.metadata.namespace ?? ""]),
+              isDisabled(user)
+                ? { value: -1, display: <StatusDot tone="neutral">Disabled</StatusDot> }
+                : { value: BUCKET_PHASE_ORDER.indexOf(health.state), display: <HealthBadge health={health} /> },
+              keys.length === 0 ? (
+                <span key="keys" className={styles.detail}>
+                  None
+                </span>
+              ) : (
+                <span key="keys">
+                  {keys.map((each) => (
+                    <code key={each.name} className={styles.code}>
+                      {secretLabel(each)}
+                    </code>
+                  ))}
+                </span>
               ),
-            },
-            ...(namespace ? [] : [user.metadata.namespace ?? ""]),
-            isDisabled(user)
-              ? { value: -1, display: <StatusDot tone="neutral">Disabled</StatusDot> }
-              : { value: BUCKET_PHASE_ORDER.indexOf(health.state), display: <HealthBadge health={health} /> },
-            keys.length === 0 ? (
-              <span key="keys" className={styles.detail}>
-                None
-              </span>
-            ) : (
-              <span key="keys">
-                {keys.map((each) => (
-                  <code key={each.name} className={styles.code}>
-                    {secretLabel(each)}
-                  </code>
-                ))}
-              </span>
-            ),
-            usable.length === 0 ? (
-              ""
-            ) : (
-              <span key="buckets">
-                {usable.map(({ bucket, actions }) => (
-                  <span key={`${bucket.metadata.namespace}/${bucket.metadata.name}`} className={styles.detail}>
-                    <Link href={bucketHref(bucket)}>{bucketName(bucket)}</Link>: {actions.join(", ")}
-                  </span>
-                ))}
-              </span>
-            ),
-            <ManagedBy key="manager" manager={manager} />,
-          ];
-        })}
-      />
+              usable.length === 0 ? (
+                ""
+              ) : (
+                <span key="buckets">
+                  {usable.map(({ bucket, actions }) => (
+                    <span key={`${bucket.metadata.namespace}/${bucket.metadata.name}`} className={styles.detail}>
+                      <Link href={bucketHref(bucket)}>{bucketName(bucket)}</Link>: {actions.join(", ")}
+                    </span>
+                  ))}
+                </span>
+              ),
+              <ManagedBy key="manager" manager={manager} />,
+            ];
+          })}
+        />
+      </div>
     </>
   );
 }

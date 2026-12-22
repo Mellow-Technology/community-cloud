@@ -2,8 +2,9 @@
 
 /**
  * @file
- * The application form's connections: services it connects to, chosen
- * from the ServiceOfferings it may use, with what each will set; and
+ * The application form's connections: services it connects to, a
+ * table of them with what each will set, added from a picker under it
+ * of the ServiceOfferings it may use; and, in a section of its own,
  * whether it offers itself, and how. See src/lib/offerings.
  */
 import { useState } from "react";
@@ -11,25 +12,66 @@ import { Button } from "gui-mellow/Button";
 import { ComboboxField, type ComboboxOption } from "gui-mellow/Combobox";
 import { SelectField, TextField } from "gui-mellow/Field";
 import { Switch } from "gui-mellow/Switch";
+import { Table } from "gui-mellow/Table";
 
+import { describeService } from "@/lib/offerings/describe";
 import { apiNameProblem, apisFromNames, apiTitle, KNOWN_APIS } from "@/lib/offerings/apis";
 import { connectionEnv, offeringKey, usableOfferings, type OfferingChoice } from "@/lib/offerings/present";
 import { PROTOCOLS } from "@/lib/offerings/types";
 import type { ConnectionRow, WebApplicationForm as FormModel } from "@/lib/webapp/form";
+import { InfoDrawer, InfoDrawerEntry } from "./InfoDrawer";
 import styles from "./WebApplicationForm.module.scss";
 
-// The picker matches what's typed against an offering's title, its
-// name, and its description, which has its APIs: "embeddings" finds
-// whatever speaks openai.embeddings
-const matchesAnything = (option: ComboboxOption, text: string) => {
-  const needle = text.trim().toLowerCase();
+// What the picker matches what's typed against, for one offering: its
+// title, its name, and what it does and speaks. The list shows titles
+// alone, but "embeddings" still finds whatever speaks
+// openai.embeddings.
+const searchText = (each: OfferingChoice) =>
+  [each.title, `${each.namespace}/${each.name}`, each.protocol, ...each.apis, each.description ?? ""]
+    .join(" ")
+    .toLowerCase();
+
+/**
+ * A service's description in the drawer: what it is, then the
+ * endpoints it names as a list, each one a line that can be found.
+ *
+ * @param props
+ * @param props.description as its offering has it
+ * @returns
+ */
+function ServiceDescription({ description }: { description: string }) {
+  const { prose, endpoints, points } = describeService(description);
   return (
-    needle === "" ||
-    [option.label, option.value, typeof option.description === "string" ? option.description : ""].some((each) =>
-      each.toLowerCase().includes(needle),
-    )
+    <>
+      {(prose !== "" || points.length > 0) && (
+        <InfoDrawerEntry title="What it does">
+          {prose !== "" && <p>{prose}</p>}
+          {points.length > 0 && (
+            <ul className={styles.described}>
+              {points.map((point) => (
+                <li key={point}>{point}</li>
+              ))}
+            </ul>
+          )}
+        </InfoDrawerEntry>
+      )}
+      {endpoints.length > 0 && (
+        <InfoDrawerEntry title="Endpoints">
+          <ul className={styles.described}>
+            {endpoints.map(({ method, path, note }) => (
+              <li key={`${method} ${path}`}>
+                <code>
+                  {method} {path}
+                </code>
+                {note !== "" && <> {note}</>}
+              </li>
+            ))}
+          </ul>
+        </InfoDrawerEntry>
+      )}
+    </>
   );
-};
+}
 
 /**
  * @param props
@@ -57,6 +99,182 @@ export function ServiceConnections({
       "serviceConnections",
       rows.map((row, at) => (at === index ? { ...row, ...change } : row)),
     );
+  const searchable = new Map(usable.map((each) => [offeringKey(each), searchText(each)]));
+  // The service chosen under the table, waiting for Add
+  const [picked, setPicked] = useState("");
+  const connected = rows.map((each) => `${each.namespace || form.namespace}/${each.offering}`);
+
+  return (
+    <div className={styles.fields}>
+      <fieldset className={styles.list}>
+        {/* Named for assistive technology only: the section's own
+            heading, What it connects to, already says it on the page */}
+        <legend className={styles.srOnly}>Connects to</legend>
+        <p className={styles.note}>
+          Services other applications offer. Each connection sets environment variables named for it, such as{" "}
+          <code>SEARCH_URL</code>, so nothing is copied by hand; what it&apos;s named is what they start with.{" "}
+          {form.namespace || "This namespace"}&apos;s own come first, then those other namespaces share with it.
+        </p>
+        {rows.length > 0 && (
+          <Table
+            className={`${styles.fieldTable} ${styles.connectionTable}`}
+            columns={[
+              "Service",
+              "Named",
+              "Sets",
+              { label: <span className={styles.srOnly}>Actions</span>, align: "end" },
+            ]}
+            rows={rows.map((row, index) => {
+              const key = row.offering ? `${row.namespace || form.namespace}/${row.offering}` : "";
+              const choice = offerings.find((each) => offeringKey(each) === key);
+              const env = choice && connectionEnv(choice, row.name, form.namespace);
+              const called = row.name || row.offering || `connection ${index + 1}`;
+              return [
+                // What it is, as text: it's chosen under the table, when
+                // the connection is added, and changed by removing it
+                // and adding another. What's known about it is behind
+                // the icon, as elsewhere, so a row stays a line.
+                <div key="service" className={styles.service}>
+                  <span className={styles.serviceTitle}>
+                    <strong>{choice?.title ?? (key || "None chosen")}</strong>
+                    {choice && (
+                      <InfoDrawer title={choice.title} label={`About ${choice.title}`}>
+                        <InfoDrawerEntry title="Offered as">
+                          <p>
+                            <code>{key}</code>, over {choice.protocol}.
+                          </p>
+                        </InfoDrawerEntry>
+                        <ServiceDescription description={choice.description} />
+                        {choice.apis.length > 0 && (
+                          <InfoDrawerEntry title="Speaks">
+                            <p>{choice.apis.map(apiTitle).join(", ")}.</p>
+                          </InfoDrawerEntry>
+                        )}
+                      </InfoDrawer>
+                    )}
+                  </span>
+                  {/* What needs acting on stays in the row */}
+                  {choice && !choice.ready && <p>It isn&apos;t ready yet, so the application waits for it.</p>}
+                  {!choice && (
+                    <p>
+                      {key
+                        ? "Not offered to this namespace, or not visible to you."
+                        : "Remove this, and add a service below."}
+                    </p>
+                  )}
+                </div>,
+                <TextField
+                  key="named"
+                  label={`Name of ${called}`}
+                  hideLabel
+                  placeholder={row.offering || "search"}
+                  value={row.name}
+                  onChange={(event) => update(index, { name: event.target.value })}
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />,
+                choice && env ? (
+                  <p key="sets" className={styles.sets}>
+                    {env.variables.map((variable, at) => (
+                      <span key={variable}>
+                        {at > 0 && ", "}
+                        <code>{variable}</code>
+                      </span>
+                    ))}
+                    {env.credentials === "given" && " and its credentials, from its Secret"}.
+                    {env.credentials === "withheld" &&
+                      ` Its credentials stay in ${choice.namespace}: a pod can't read another namespace's Secrets.`}
+                  </p>
+                ) : (
+                  ""
+                ),
+                <span key="actions" className={styles.rowActions}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Remove ${called}`}
+                    onClick={() =>
+                      set(
+                        "serviceConnections",
+                        rows.filter((_, at) => at !== index),
+                      )
+                    }
+                  >
+                    Remove
+                  </Button>
+                </span>,
+              ];
+            })}
+          />
+        )}
+        {errors.serviceConnections && <p className={styles.error}>{errors.serviceConnections}</p>}
+        {usable.length > 0 && (
+          <div className={styles.listRow}>
+            <ComboboxField
+              label="Add a connection"
+              className={styles.grow}
+              placeholder="Search services, or what they speak"
+              filter={(option, text) => (searchable.get(option.value) ?? "").includes(text.trim().toLowerCase())}
+              emptyMessage={
+                form.namespace
+                  ? `Nothing offered to ${form.namespace} matches.`
+                  : "Choose the namespace first, under Where it lives."
+              }
+              options={usable.map((each) => ({
+                value: offeringKey(each),
+                label: each.title,
+                // One connection to a service
+                disabled: connected.includes(offeringKey(each)),
+              }))}
+              value={picked}
+              onChange={setPicked}
+            />
+            <Button
+              variant="secondary"
+              disabled={picked === "" || connected.includes(picked)}
+              onClick={() => {
+                const [namespace = "", offering = ""] = picked.split("/");
+                set("serviceConnections", [
+                  ...rows,
+                  { offering, namespace: namespace === form.namespace ? "" : namespace, name: "" },
+                ]);
+                setPicked("");
+              }}
+            >
+              Add
+            </Button>
+          </div>
+        )}
+        {usable.length === 0 && (
+          <p className={styles.note}>
+            Nothing is offered to {form.namespace || "this namespace"} yet. An application offers itself under What it
+            offers; anything else, with a ServiceOffering.
+          </p>
+        )}
+      </fieldset>
+    </div>
+  );
+}
+
+/**
+ * Whether the application offers itself to others, and as what: the
+ * form's What it offers.
+ *
+ * @param props
+ * @param props.form
+ * @param props.errors the form's, as shown
+ * @param props.set
+ * @returns
+ */
+export function ServiceOffer({
+  form,
+  errors,
+  set,
+}: {
+  form: FormModel;
+  errors: Partial<Record<keyof FormModel, string>>;
+  set: <K extends keyof FormModel>(key: K, value: FormModel[K]) => void;
+}) {
   const appName = form.name || "<app>";
   // What's being typed into the APIs field, offered as an API of its
   // own when it isn't one of the known ones
@@ -79,127 +297,6 @@ export function ServiceConnections({
 
   return (
     <div className={styles.fields}>
-      <fieldset className={styles.list}>
-        <legend className={styles.legend}>Connects to</legend>
-        <p className={styles.note}>
-          Services other applications offer. Each connection sets environment variables named for it, such as{" "}
-          <code>SEARCH_URL</code>, so nothing is copied by hand. {form.namespace || "This namespace"}&apos;s own come
-          first, then those other namespaces share with it.
-        </p>
-        {rows.map((row, index) => {
-          const key = row.offering ? `${row.namespace || form.namespace}/${row.offering}` : "";
-          const choice = offerings.find((each) => offeringKey(each) === key);
-          const env = choice && connectionEnv(choice, row.name, form.namespace);
-          const taken = rows
-            .filter((_, at) => at !== index)
-            .map((each) => `${each.namespace || form.namespace}/${each.offering}`);
-          return (
-            <div key={index} className={styles.fields}>
-              <div className={styles.listRow}>
-                <ComboboxField
-                  label="Service"
-                  className={styles.grow}
-                  placeholder="Search services, or what they speak"
-                  filter={matchesAnything}
-                  emptyMessage={
-                    form.namespace
-                      ? `Nothing offered to ${form.namespace} matches.`
-                      : "Choose the namespace first, under Where it lives."
-                  }
-                  options={[
-                    ...usable.map((each) => ({
-                      value: offeringKey(each),
-                      label: each.title,
-                      description: [
-                        `${each.namespace}/${each.name}`,
-                        each.protocol,
-                        each.apis.length > 0 ? `speaks ${each.apis.join(", ")}` : undefined,
-                        each.ready ? undefined : "not ready",
-                        each.description,
-                      ]
-                        .filter(Boolean)
-                        .join(" · "),
-                      disabled: taken.includes(offeringKey(each)),
-                    })),
-                    // One it already names that isn't usable or visible
-                    ...(key && !usable.some((each) => offeringKey(each) === key)
-                      ? [
-                          {
-                            value: key,
-                            label: key,
-                            description: "Not offered to this namespace, or not visible to you",
-                          },
-                        ]
-                      : []),
-                  ]}
-                  value={key}
-                  onChange={(value) => {
-                    const [namespace = "", offering = ""] = value.split("/");
-                    update(index, { namespace: namespace === form.namespace ? "" : namespace, offering });
-                  }}
-                />
-                <TextField
-                  label="Named"
-                  placeholder={row.offering || "search"}
-                  hint="What its variables start with."
-                  value={row.name}
-                  onChange={(event) => update(index, { name: event.target.value })}
-                  autoCapitalize="none"
-                  spellCheck={false}
-                />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={`Remove ${row.name || row.offering || `connection ${index + 1}`}`}
-                  onClick={() =>
-                    set(
-                      "serviceConnections",
-                      rows.filter((_, at) => at !== index),
-                    )
-                  }
-                >
-                  Remove
-                </Button>
-              </div>
-              {choice && env && (
-                <p className={styles.note}>
-                  {choice.description && <>{choice.description} </>}
-                  {choice.apis.length > 0 && <>Speaks {choice.apis.map(apiTitle).join(", ")}. </>}
-                  Sets{" "}
-                  {env.variables.map((variable, at) => (
-                    <span key={variable}>
-                      {at > 0 && ", "}
-                      <code>{variable}</code>
-                    </span>
-                  ))}
-                  {env.credentials === "given" && " and its credentials, from its Secret"}.
-                  {env.credentials === "withheld" &&
-                    ` Its credentials stay in ${choice.namespace}: a pod can't read another namespace's Secrets.`}
-                  {!choice.ready && " It isn't ready yet, so the application waits for it."}
-                </p>
-              )}
-            </div>
-          );
-        })}
-        {errors.serviceConnections && <p className={styles.error}>{errors.serviceConnections}</p>}
-        <div>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={usable.length === 0}
-            onClick={() => set("serviceConnections", [...rows, { offering: "", namespace: "", name: "" }])}
-          >
-            Add a connection
-          </Button>
-        </div>
-        {usable.length === 0 && (
-          <p className={styles.note}>
-            Nothing is offered to {form.namespace || "this namespace"} yet. An application offers itself below; anything
-            else, with a ServiceOffering.
-          </p>
-        )}
-      </fieldset>
-
       <Switch
         label="Offer it to other applications"
         checked={form.offers}
@@ -230,7 +327,7 @@ export function ServiceConnections({
           <TextField
             label="What it does"
             placeholder="Full-text search over the catalogue. POST /query with a JSON body."
-            hint="Shown to whoever's choosing what to connect to: what it's for, and how to use it."
+            hint="Shown to whoever's choosing what to connect to: what it's for, and how to use it. A sentence that starts with a method and a path, such as GET /health, is listed as an endpoint."
             value={form.offerDescription}
             onChange={(event) => set("offerDescription", event.target.value)}
           />

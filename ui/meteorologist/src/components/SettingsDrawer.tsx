@@ -46,9 +46,11 @@ export function SettingsDrawer({ viewer }: { viewer?: Viewer }) {
   return (
     <>
       {viewer && viewer.mode !== "user" && (
-        <Badge tone="warning" dot>
-          {viewer.mode}
-        </Badge>
+        <span className={styles.mode}>
+          <Badge tone="warning" dot>
+            {viewer.mode}
+          </Badge>
+        </span>
       )}
       <SideDrawer
         title="Settings"

@@ -11,6 +11,7 @@ import { Table } from "gui-mellow/Table";
 
 import { ErrorNotice } from "@/components/ErrorNotice";
 import { HealthBadge } from "@/components/HealthBadge";
+import { InfoDrawer, InfoDrawerEntry } from "@/components/InfoDrawer";
 import { OrganizationTabs } from "@/components/OrganizationTabs";
 import { PageHeader } from "@/components/PageHeader";
 import { RefreshSoon } from "@/components/RefreshSoon";
@@ -124,6 +125,19 @@ export default async function OrganizationsPage({ searchParams }: { searchParams
               </p>
             ) : (
               <Table
+                caption={
+                  <>
+                    Plans{" "}
+                    <InfoDrawer title="Plans" label="About plans">
+                      <InfoDrawerEntry title="What a plan is">
+                        <p>
+                          A plan gives several organizations the same limits, changed in one place. An organization can
+                          have limits of its own instead.
+                        </p>
+                      </InfoDrawerEntry>
+                    </InfoDrawer>
+                  </>
+                }
                 columns={["Plan", "Limits", { label: "Organizations", numeric: true }]}
                 rows={plans.value
                   .toSorted((a, b) => titleOf(a).localeCompare(titleOf(b)))

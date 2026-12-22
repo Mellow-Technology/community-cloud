@@ -20,6 +20,7 @@ import { removeSharedValue, revealEnvironmentValue, setSharedValue } from "@/lib
 import { SHARED_ENV, type SharedKind } from "@/lib/environment";
 import pageStyles from "./page.module.scss";
 import styles from "./WebApplicationForm.module.scss";
+import { InfoDrawer, InfoDrawerEntry } from "./InfoDrawer";
 
 export interface SharedValue {
   key: string;
@@ -82,12 +83,23 @@ export function SharedEnvironment({
   return (
     <div className={styles.form}>
       <section className={pageStyles.section}>
-        <h2 className={pageStyles.heading}>Shared environment</h2>
-        <p className={pageStyles.empty}>
-          Values several applications here use, kept once: plain ones in the ConfigMap <code>{SHARED_ENV}</code>, and
-          secrets, such as API keys, in the Secret of the same name. An application reads the ones chosen in its form,
-          each as a variable of the same name. Changing one restarts the applications reading it.
-        </p>
+        <h2 className={pageStyles.heading}>
+          Shared environment{" "}
+          <InfoDrawer title="Shared environment" label="About the shared environment">
+            <InfoDrawerEntry title="What it is">
+              <p>
+                Values several applications here use, kept once: plain ones in the ConfigMap <code>{SHARED_ENV}</code>,
+                and secrets, such as API keys, in the Secret of the same name.
+              </p>
+            </InfoDrawerEntry>
+            <InfoDrawerEntry title="Using one">
+              <p>
+                An application reads the ones chosen in its form, each as a variable of the same name. Changing one
+                restarts the applications reading it.
+              </p>
+            </InfoDrawerEntry>
+          </InfoDrawer>
+        </h2>
         {values.length === 0 ? (
           <p className={pageStyles.empty}>None yet.</p>
         ) : (
