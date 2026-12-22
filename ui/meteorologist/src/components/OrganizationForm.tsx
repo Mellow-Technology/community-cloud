@@ -114,6 +114,7 @@ export function OrganizationForm({
       noValidate
     >
       <Steps
+        className={styles.steps}
         level={2}
         steps={[
           {

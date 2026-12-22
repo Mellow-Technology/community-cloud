@@ -169,3 +169,25 @@
   flex-wrap: wrap;
   gap: var(--gm-space-3);
 }
+
+// The form's numbered sections. gui-mellow's Steps keeps its class
+// names to itself, so its parts are reached by where they are: each
+// step's number, then its heading.
+.steps > li {
+  // The number sits on the heading's own baseline, whatever size
+  // either is; gui-mellow nudges it down by a fixed amount, which only
+  // suits its own heading size
+  align-items: baseline;
+
+  > span:first-child {
+    padding-top: 0;
+    font-size: var(--gm-text-sm);
+  }
+
+  // Larger than gui-mellow's, which is sized for a short how-to: these
+  // head long sections of a form, and have to be found when scrolling
+  > div > :first-child {
+    font-size: 1.5rem;
+    margin-bottom: var(--gm-space-4);
+  }
+}

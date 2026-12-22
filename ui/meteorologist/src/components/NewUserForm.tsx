@@ -73,6 +73,7 @@ export function NewUserForm({ initial, namespaces }: { initial: Form; namespaces
       noValidate
     >
       <Steps
+        className={styles.steps}
         level={2}
         steps={[
           {
