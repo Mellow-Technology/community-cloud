@@ -1234,8 +1234,10 @@ function ListEditor({
 
 /**
  * Environment variables as a table, a name and a value to a row, each
- * plain or secret. A secret already kept isn't shown: leaving it blank keeps
- * it, and Show reads it on request, for whoever may read Secrets.
+ * plain or secret. A secret already kept isn't shown: leaving it blank
+ * keeps it, and Show, inside its field, reads it on request, for
+ * whoever may read Secrets. Show and Hide also uncover and cover one
+ * being typed.
  *
  * @param props
  * @param props.rows
@@ -1259,13 +1261,29 @@ function EnvEditor({
   const update = (index: number, change: Partial<EnvRow>) =>
     onChange(rows.map((row, at) => (at === index ? { ...row, ...change } : row)));
 
-  const show = async (index: number) => {
+  // The rows whose secret value is shown as typed rather than as dots
+  const [shown, setShown] = useState<ReadonlySet<number>>(new Set());
+
+  // Shows a row's secret, or hides it again. A kept one that hasn't
+  // been read yet is read first, and stays hidden if that's refused.
+  const toggle = async (index: number) => {
     const row = rows[index];
-    if (row === undefined || reveal === undefined) return;
+    if (row === undefined) return;
     setRevealError(undefined);
-    const read = await reveal(row.name);
-    if (read.ok) update(index, { value: read.value });
-    else setRevealError(read.error);
+    if (!shown.has(index) && row.stored && row.value === "") {
+      if (reveal === undefined) return;
+      const read = await reveal(row.name);
+      if (!read.ok) {
+        setRevealError(read.error);
+        return;
+      }
+      update(index, { value: read.value });
+    }
+    setShown((before) => {
+      const after = new Set(before);
+      if (!after.delete(index)) after.add(index);
+      return after;
+    });
   };
 
   return (
@@ -1291,23 +1309,40 @@ function EnvEditor({
               disabled={row.stored}
               onChange={(event) => update(index, { name: event.target.value })}
             />,
-            <TextField
-              key="value"
-              label={`Value of ${row.name || `row ${index + 1}`}`}
-              hideLabel
-              type={row.secret ? "password" : "text"}
-              autoComplete="off"
-              placeholder={row.stored ? "Kept; type to replace" : row.secret ? "Not set yet" : "info"}
-              hint={
-                row.secret
-                  ? (row.description ?? (row.stored ? undefined : "Needs a value before it rolls out."))
-                  : undefined
-              }
-              value={row.value}
-              onChange={(event) => update(index, { value: event.target.value })}
-            />,
+            <span key="value" className={styles.envValue}>
+              <TextField
+                label={`Value of ${row.name || `row ${index + 1}`}`}
+                hideLabel
+                controlClassName={row.secret ? styles.envSecret : undefined}
+                type={row.secret && !shown.has(index) ? "password" : "text"}
+                autoComplete="off"
+                placeholder={row.stored ? "Kept; type to replace" : row.secret ? "Not set yet" : "info"}
+                hint={
+                  row.secret
+                    ? (row.description ?? (row.stored ? undefined : "Needs a value before it rolls out."))
+                    : undefined
+                }
+                value={row.value}
+                onChange={(event) => update(index, { value: event.target.value })}
+              />
+              {/* In the field, at its end: for a secret with something
+                  to show, typed here or kept and readable */}
+              {row.secret && (row.value !== "" || (row.stored && reveal !== undefined)) && (
+                <Button
+                  className={styles.envToggle}
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`${shown.has(index) ? "Hide" : "Show"} the value of ${row.name || `row ${index + 1}`}`}
+                  aria-pressed={shown.has(index)}
+                  onClick={() => void toggle(index)}
+                >
+                  {shown.has(index) ? "Hide" : "Show"}
+                </Button>
+              )}
+            </span>,
             <Switch
               key="secret"
+              className={styles.envSwitch}
               label={`${row.name || `Row ${index + 1}`} is secret`}
               hideLabel
               checked={row.secret ?? false}
@@ -1317,16 +1352,16 @@ function EnvEditor({
               onChange={(event) => update(index, { secret: event.target.checked })}
             />,
             <span key="actions" className={styles.envActions}>
-              {row.stored && reveal && row.value === "" && (
-                <Button variant="ghost" size="sm" onClick={() => void show(index)}>
-                  Show
-                </Button>
-              )}
               <Button
                 variant="ghost"
                 size="sm"
                 aria-label={`Remove ${row.name || `row ${index + 1}`}`}
-                onClick={() => onChange(rows.filter((_, at) => at !== index))}
+                onClick={() => {
+                  // Rows are known by where they are, so what's shown
+                  // would pass to the row that moves up: hide them all
+                  setShown(new Set());
+                  onChange(rows.filter((_, at) => at !== index));
+                }}
               >
                 Remove
               </Button>

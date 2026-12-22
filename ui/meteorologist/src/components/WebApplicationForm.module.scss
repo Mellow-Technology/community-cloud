@@ -143,8 +143,10 @@
   // makes the whole page scroll that way too.
   position: relative;
 
+  // Fields line up along their tops, so a hint under one value doesn't
+  // push its row's other fields down
   td {
-    vertical-align: middle;
+    vertical-align: top;
   }
 
   th:nth-child(1) {
@@ -162,6 +164,32 @@
   td:nth-child(2) {
     min-width: 12rem;
   }
+}
+
+// A value's field, with Show or Hide inside its end when it's a secret
+.envValue {
+  position: relative;
+  display: block;
+}
+
+// Room at the field's end for that button, so the value never runs
+// under it
+.envSecret {
+  padding-inline-end: 4.25rem;
+}
+
+.envToggle {
+  position: absolute;
+  inset-block-start: 0.35rem;
+  inset-inline-end: 0.3rem;
+}
+
+// The switch and the buttons, each as tall as a field and centred in
+// that, so they sit level with the fields beside them
+.envSwitch,
+.envActions {
+  min-height: 2.875rem;
+  align-items: center;
 }
 
 .envActions {
