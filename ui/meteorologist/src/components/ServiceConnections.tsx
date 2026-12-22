@@ -18,6 +18,7 @@ import { apiNameProblem, apisFromNames, apiTitle, KNOWN_APIS } from "@/lib/offer
 import { connectionEnv, offeringKey, usableOfferings, type OfferingChoice } from "@/lib/offerings/present";
 import { PROTOCOLS } from "@/lib/offerings/types";
 import type { ConnectionRow, WebApplicationForm as FormModel } from "@/lib/webapp/form";
+import { InfoDrawer, InfoDrawerEntry } from "./InfoDrawer";
 import styles from "./WebApplicationForm.module.scss";
 
 // The picker matches what's typed against an offering's title, its
@@ -108,23 +109,40 @@ export function ServiceConnections({
               return [
                 // What it is, as text: it's chosen under the table, when
                 // the connection is added, and changed by removing it
-                // and adding another
+                // and adding another. What's known about it is behind
+                // the icon, as elsewhere, so a row stays a line.
                 <div key="service" className={styles.service}>
-                  <strong>{choice?.title ?? (key || "None chosen")}</strong>
-                  <p>
-                    {choice ? (
-                      <>
-                        <code>{key}</code>
-                        {choice.description && <> · {choice.description}</>}
-                        {choice.apis.length > 0 && <> Speaks {choice.apis.map(apiTitle).join(", ")}.</>}
-                        {!choice.ready && " It isn't ready yet, so the application waits for it."}
-                      </>
-                    ) : key ? (
-                      "Not offered to this namespace, or not visible to you."
-                    ) : (
-                      "Remove this, and add a service below."
+                  <span className={styles.serviceTitle}>
+                    <strong>{choice?.title ?? (key || "None chosen")}</strong>
+                    {choice && (
+                      <InfoDrawer title={choice.title} label={`About ${choice.title}`}>
+                        <InfoDrawerEntry title="Offered as">
+                          <p>
+                            <code>{key}</code>, over {choice.protocol}.
+                          </p>
+                        </InfoDrawerEntry>
+                        {choice.description && (
+                          <InfoDrawerEntry title="What it does">
+                            <p>{choice.description}</p>
+                          </InfoDrawerEntry>
+                        )}
+                        {choice.apis.length > 0 && (
+                          <InfoDrawerEntry title="Speaks">
+                            <p>{choice.apis.map(apiTitle).join(", ")}.</p>
+                          </InfoDrawerEntry>
+                        )}
+                      </InfoDrawer>
                     )}
-                  </p>
+                  </span>
+                  {/* What needs acting on stays in the row */}
+                  {choice && !choice.ready && <p>It isn&apos;t ready yet, so the application waits for it.</p>}
+                  {!choice && (
+                    <p>
+                      {key
+                        ? "Not offered to this namespace, or not visible to you."
+                        : "Remove this, and add a service below."}
+                    </p>
+                  )}
                 </div>,
                 <TextField
                   key="named"

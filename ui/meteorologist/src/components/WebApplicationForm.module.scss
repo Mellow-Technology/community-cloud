@@ -173,15 +173,15 @@
   }
 }
 
-// The connections: mostly the service, with its description; what it
-// sets takes what's left
+// The connections: what each sets takes the room the service and its
+// name leave
 .connectionTable {
   th:nth-child(1) {
-    width: 40%;
+    width: 28%;
   }
 
   th:nth-child(2) {
-    width: 20%;
+    width: 22%;
   }
 
   td:nth-child(3) {
@@ -199,6 +199,13 @@
     font-size: var(--gm-text-sm);
     color: var(--gm-color-text-muted);
   }
+}
+
+// Its title with the icon that opens what's known about it
+.serviceTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gm-space-2);
 }
 
 // What a connection sets: text beside fields, so it starts level with
