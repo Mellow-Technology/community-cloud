@@ -147,7 +147,7 @@ The only required section. Each entry is one machine.
 | `keyFile` | A private key path. Otherwise the usual `~/.ssh` keys and your agent are tried. |
 | `port` | SSH port, when it isn't 22. |
 | `apiAddress` | Where *other nodes* reach this one's Kubernetes API, when that differs from `address`. A bastion or port forward gets you to a node without being a name the cluster can use. |
-| `nodeName` | What to register as in the cluster, when `name` and `address` can't be DNS labels. `"Mamoru BKK"` and `10.0.0.5` both can't. |
+| `nodeName` | What to register as in the cluster, when `name` and `address` can't be DNS labels. `"Mamoru BKK"` and `10.0.0.5` both can't, and a node like that without one stops `preflight`, `install` and `add-node`. |
 | `nodeIp` | The address it registers on, which the other nodes reach its pods through. On a cluster using Nebula, its address on the mesh, found on the node; otherwise the address of its default route. See [Nodes across sites](#nodes-across-sites). |
 | `nodeExternalIp` | The address it's reached at from outside, such as a gateway's public address. Nothing on a node says which of its addresses is the outside, so K3s can't work this out. |
 | `gateway` | `true` if the outside world can reach this node. See `network.gateway`. |

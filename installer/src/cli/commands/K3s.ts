@@ -256,8 +256,9 @@ function getServiceName(context: any): string {
  *
  * Node names are DNS labels, while the names in a configuration are
  * written for people to read ("Mamoru BKK"), so we take the first of
- * the name and the address that can serve as one. Finding neither is
- * not a problem worth stopping for: K3s falls back to the hostname.
+ * the name and the address that can serve as one. Finding neither
+ * leaves K3s to fall back to the machine's hostname, which preflight
+ * stops on before an install gets this far.
  *
  * @param context
  * @returns
@@ -279,10 +280,9 @@ export function getNodeName(context: any): string | undefined {
  *
  * The same name K3s registers it under, so anything acting on the node
  * by name and the node itself always agree about which machine is
- * meant. Where getNodeName shrugs — K3s can fall back to the machine's
- * own hostname, so not knowing is survivable at install time — kubectl
- * cannot: a command that has to name a node and can't is a command
- * that would act on the wrong one or on none.
+ * meant. Where getNodeName answers with nothing, for preflight to
+ * report, this throws: a command that has to name a node and can't is
+ * a command that would act on the wrong one or on none.
  *
  * @param context
  * @returns

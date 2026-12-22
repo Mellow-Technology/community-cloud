@@ -51,6 +51,29 @@ describe("a configuration preflight is happy with", () => {
     );
   });
 
+  it("takes nodeName where the name and address can't be node names", () => {
+    assert.deepEqual(
+      problems({
+        k3s: { token: "t" },
+        nodes: [SERVER, { name: "Mamoru BKK", address: "10.0.0.5", nodeName: "mamoru-bkk", type: "agent" }],
+      }),
+      [],
+    );
+  });
+
+  it("stops on every node left to its own hostname, since two could share one", () => {
+    const found = problems({
+      k3s: { token: "t" },
+      nodes: [
+        SERVER,
+        { name: "Mamoru BKK", address: "10.0.0.5", type: "agent" },
+        { name: "Mamoru CNX", address: "10.0.0.6", type: "agent" },
+      ],
+    });
+
+    assert.equal(found.filter((what) => what.includes('Set "nodeName" on it')).length, 2, found.join("\n"));
+  });
+
   it("reports nothing for the fixture", async () => {
     // The fixture is what the rest of the suite builds on, so it had
     // better describe a cluster that could be installed
@@ -117,7 +140,7 @@ describe("what preflight catches", () => {
         k3s: { token: "t" },
         nodes: [SERVER, { name: "Mamoru BKK", address: "10.0.0.5", type: "agent" }],
       },
-      "its own hostname",
+      'Set "nodeName" on it',
     ],
     [
       "a gateway node with nowhere for traffic to land",
