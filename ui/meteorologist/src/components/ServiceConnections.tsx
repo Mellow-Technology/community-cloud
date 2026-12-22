@@ -126,7 +126,9 @@ export function ServiceConnections({
   return (
     <div className={styles.fields}>
       <fieldset className={styles.list}>
-        <legend className={styles.legend}>Connects to</legend>
+        {/* Named for assistive technology only: the section's own
+            heading, What it connects to, already says it on the page */}
+        <legend className={styles.srOnly}>Connects to</legend>
         <p className={styles.note}>
           Services other applications offer. Each connection sets environment variables named for it, such as{" "}
           <code>SEARCH_URL</code>, so nothing is copied by hand; what it&apos;s named is what they start with.{" "}
