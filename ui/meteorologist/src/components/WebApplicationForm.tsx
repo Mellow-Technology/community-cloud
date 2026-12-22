@@ -1291,7 +1291,7 @@ function EnvEditor({
       <legend className={styles.legend}>Environment variables</legend>
       {rows.length > 0 && (
         <Table
-          className={styles.envTable}
+          className={`${styles.fieldTable} ${styles.envTable}`}
           columns={[
             "Name",
             "Value",
@@ -1342,7 +1342,7 @@ function EnvEditor({
             </span>,
             <Switch
               key="secret"
-              className={styles.envSwitch}
+              className={styles.rowSwitch}
               label={`${row.name || `Row ${index + 1}`} is secret`}
               hideLabel
               checked={row.secret ?? false}
@@ -1351,7 +1351,7 @@ function EnvEditor({
               disabled={row.stored}
               onChange={(event) => update(index, { secret: event.target.checked })}
             />,
-            <span key="actions" className={styles.envActions}>
+            <span key="actions" className={styles.rowActions}>
               <Button
                 variant="ghost"
                 size="sm"

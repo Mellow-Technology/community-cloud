@@ -133,29 +133,19 @@
   flex: 1 1 200px;
 }
 
-// The environment variables' table: fields for cells. The name and the
-// value share the room; the switch and the buttons take only what they
-// need, and sit level with the fields rather than at the cell's top.
-.envTable {
+// A table whose cells are fields: the environment variables, and the
+// connections. Its columns' widths are each table's own, below.
+.fieldTable {
   // Holds the last column's hidden heading inside the table. Hidden
   // text is taken out of the flow, and without this it's placed against
   // the page: past its edge when the table scrolls sideways, which
   // makes the whole page scroll that way too.
   position: relative;
 
-  // Fields line up along their tops, so a hint under one value doesn't
-  // push its row's other fields down
+  // Fields line up along their tops, so a hint under one doesn't push
+  // its row's other fields down
   td {
     vertical-align: top;
-  }
-
-  th:nth-child(1) {
-    width: 35%;
-  }
-
-  th:nth-child(3),
-  th:nth-child(4) {
-    width: 1%;
   }
 
   // Fields are wider than a phone leaves a column: the table scrolls
@@ -164,6 +154,48 @@
   td:nth-child(2) {
     min-width: 12rem;
   }
+
+  // The buttons take only what they need
+  th:last-child {
+    width: 1%;
+  }
+}
+
+// The environment variables: the name and the value share the room,
+// and the switch takes only what it needs
+.envTable {
+  th:nth-child(1) {
+    width: 35%;
+  }
+
+  th:nth-child(3) {
+    width: 1%;
+  }
+}
+
+// The connections: mostly the service, which is searched for by a
+// title and a description; what it sets takes what's left
+.connectionTable {
+  th:nth-child(1) {
+    width: 40%;
+  }
+
+  th:nth-child(2) {
+    width: 20%;
+  }
+
+  td:nth-child(3) {
+    min-width: 14rem;
+  }
+}
+
+// What a connection sets: text beside fields, so it starts level with
+// what's typed in them
+.sets {
+  margin: 0;
+  padding-block-start: 0.7rem;
+  font-size: var(--gm-text-sm);
+  color: var(--gm-color-text-muted);
 }
 
 // A value's field, with Show or Hide inside its end when it's a secret
@@ -186,13 +218,13 @@
 
 // The switch and the buttons, each as tall as a field and centred in
 // that, so they sit level with the fields beside them
-.envSwitch,
-.envActions {
+.rowSwitch,
+.rowActions {
   min-height: 2.875rem;
   align-items: center;
 }
 
-.envActions {
+.rowActions {
   display: inline-flex;
   gap: var(--gm-space-1);
   white-space: nowrap;

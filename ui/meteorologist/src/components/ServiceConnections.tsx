@@ -2,8 +2,9 @@
 
 /**
  * @file
- * The application form's connections: services it connects to, chosen
- * from the ServiceOfferings it may use, with what each will set; and
+ * The application form's connections: services it connects to, a
+ * table of them, each chosen from the ServiceOfferings it may use, with
+ * what it will set; and
  * whether it offers itself, and how. See src/lib/offerings.
  */
 import { useState } from "react";
@@ -11,6 +12,7 @@ import { Button } from "gui-mellow/Button";
 import { ComboboxField, type ComboboxOption } from "gui-mellow/Combobox";
 import { SelectField, TextField } from "gui-mellow/Field";
 import { Switch } from "gui-mellow/Switch";
+import { Table } from "gui-mellow/Table";
 
 import { apiNameProblem, apisFromNames, apiTitle, KNOWN_APIS } from "@/lib/offerings/apis";
 import { connectionEnv, offeringKey, usableOfferings, type OfferingChoice } from "@/lib/offerings/present";
@@ -83,28 +85,48 @@ export function ServiceConnections({
         <legend className={styles.legend}>Connects to</legend>
         <p className={styles.note}>
           Services other applications offer. Each connection sets environment variables named for it, such as{" "}
-          <code>SEARCH_URL</code>, so nothing is copied by hand. {form.namespace || "This namespace"}&apos;s own come
-          first, then those other namespaces share with it.
+          <code>SEARCH_URL</code>, so nothing is copied by hand; what it&apos;s named is what they start with.{" "}
+          {form.namespace || "This namespace"}&apos;s own come first, then those other namespaces share with it.
         </p>
-        {rows.map((row, index) => {
-          const key = row.offering ? `${row.namespace || form.namespace}/${row.offering}` : "";
-          const choice = offerings.find((each) => offeringKey(each) === key);
-          const env = choice && connectionEnv(choice, row.name, form.namespace);
-          const taken = rows
-            .filter((_, at) => at !== index)
-            .map((each) => `${each.namespace || form.namespace}/${each.offering}`);
-          return (
-            <div key={index} className={styles.fields}>
-              <div className={styles.listRow}>
+        {rows.length > 0 && (
+          <Table
+            className={`${styles.fieldTable} ${styles.connectionTable}`}
+            columns={[
+              "Service",
+              "Named",
+              "Sets",
+              { label: <span className={styles.srOnly}>Actions</span>, align: "end" },
+            ]}
+            rows={rows.map((row, index) => {
+              const key = row.offering ? `${row.namespace || form.namespace}/${row.offering}` : "";
+              const choice = offerings.find((each) => offeringKey(each) === key);
+              const env = choice && connectionEnv(choice, row.name, form.namespace);
+              const taken = rows
+                .filter((_, at) => at !== index)
+                .map((each) => `${each.namespace || form.namespace}/${each.offering}`);
+              const called = row.name || row.offering || `connection ${index + 1}`;
+              return [
                 <ComboboxField
-                  label="Service"
-                  className={styles.grow}
+                  key="service"
+                  label={`Service of ${called}`}
+                  hideLabel
                   placeholder="Search services, or what they speak"
                   filter={matchesAnything}
                   emptyMessage={
                     form.namespace
                       ? `Nothing offered to ${form.namespace} matches.`
                       : "Choose the namespace first, under Where it lives."
+                  }
+                  // What the chosen one is, under it
+                  hint={
+                    choice &&
+                    (choice.description || choice.apis.length > 0 || !choice.ready) && (
+                      <>
+                        {choice.description && <>{choice.description} </>}
+                        {choice.apis.length > 0 && <>Speaks {choice.apis.map(apiTitle).join(", ")}. </>}
+                        {!choice.ready && "It isn't ready yet, so the application waits for it."}
+                      </>
+                    )
                   }
                   options={[
                     ...usable.map((each) => ({
@@ -137,50 +159,51 @@ export function ServiceConnections({
                     const [namespace = "", offering = ""] = value.split("/");
                     update(index, { namespace: namespace === form.namespace ? "" : namespace, offering });
                   }}
-                />
+                />,
                 <TextField
-                  label="Named"
+                  key="named"
+                  label={`Name of ${called}`}
+                  hideLabel
                   placeholder={row.offering || "search"}
-                  hint="What its variables start with."
                   value={row.name}
                   onChange={(event) => update(index, { name: event.target.value })}
                   autoCapitalize="none"
                   spellCheck={false}
-                />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={`Remove ${row.name || row.offering || `connection ${index + 1}`}`}
-                  onClick={() =>
-                    set(
-                      "serviceConnections",
-                      rows.filter((_, at) => at !== index),
-                    )
-                  }
-                >
-                  Remove
-                </Button>
-              </div>
-              {choice && env && (
-                <p className={styles.note}>
-                  {choice.description && <>{choice.description} </>}
-                  {choice.apis.length > 0 && <>Speaks {choice.apis.map(apiTitle).join(", ")}. </>}
-                  Sets{" "}
-                  {env.variables.map((variable, at) => (
-                    <span key={variable}>
-                      {at > 0 && ", "}
-                      <code>{variable}</code>
-                    </span>
-                  ))}
-                  {env.credentials === "given" && " and its credentials, from its Secret"}.
-                  {env.credentials === "withheld" &&
-                    ` Its credentials stay in ${choice.namespace}: a pod can't read another namespace's Secrets.`}
-                  {!choice.ready && " It isn't ready yet, so the application waits for it."}
-                </p>
-              )}
-            </div>
-          );
-        })}
+                />,
+                choice && env ? (
+                  <p key="sets" className={styles.sets}>
+                    {env.variables.map((variable, at) => (
+                      <span key={variable}>
+                        {at > 0 && ", "}
+                        <code>{variable}</code>
+                      </span>
+                    ))}
+                    {env.credentials === "given" && " and its credentials, from its Secret"}.
+                    {env.credentials === "withheld" &&
+                      ` Its credentials stay in ${choice.namespace}: a pod can't read another namespace's Secrets.`}
+                  </p>
+                ) : (
+                  ""
+                ),
+                <span key="actions" className={styles.rowActions}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Remove ${called}`}
+                    onClick={() =>
+                      set(
+                        "serviceConnections",
+                        rows.filter((_, at) => at !== index),
+                      )
+                    }
+                  >
+                    Remove
+                  </Button>
+                </span>,
+              ];
+            })}
+          />
+        )}
         {errors.serviceConnections && <p className={styles.error}>{errors.serviceConnections}</p>}
         <div>
           <Button
