@@ -14,6 +14,12 @@
   p {
     max-width: 80ch;
   }
+
+  // A long name in code, such as a label's, has nowhere to break, and
+  // at phone width is wider than the form: it breaks where it must
+  code {
+    overflow-wrap: anywhere;
+  }
 }
 
 .fields {
@@ -171,6 +177,42 @@
   th:nth-child(3) {
     width: 1%;
   }
+}
+
+// The volumes: the name and where it's mounted take most of the room;
+// a size is a few characters, and the two choices need their longest
+// option to fit
+.volumeTable {
+  th:nth-child(1) {
+    width: 20%;
+  }
+
+  th:nth-child(2) {
+    width: 22%;
+  }
+
+  th:nth-child(3) {
+    width: 10%;
+  }
+
+  td:nth-child(3) {
+    min-width: 7rem;
+  }
+
+  td:nth-child(4) {
+    min-width: 11rem;
+  }
+
+  // "Wherever it's made" has to fit
+  td:nth-child(5):not(:last-child) {
+    min-width: 15rem;
+  }
+}
+
+// A volume's node, and under it what saving or a move will do
+.nodeCell {
+  display: grid;
+  gap: var(--gm-space-2);
 }
 
 // The connections: what each sets takes the room the service and its

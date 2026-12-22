@@ -1463,8 +1463,9 @@ function SharedEnvPicker({
 }
 
 /**
- * The application's volumes: a name, where it's mounted, how big, and
- * which disks, to a row.
+ * The application's volumes as a table: a name, where it's mounted,
+ * how big, which disks and, where there's a choice, which node, to a
+ * row.
  *
  * @param props
  * @param props.rows
@@ -1496,6 +1497,12 @@ function VolumeEditor({
   const update = (index: number, change: Partial<VolumeRow>) =>
     onChange(rows.map((row, at) => (at === index ? { ...row, ...change } : row)));
   const several = Number(replicas) > 1;
+  const where = (row: VolumeRow) => placed?.find((each) => each.name === row.name.trim());
+  // The Node column, when there's a node to choose or something to say
+  // about where a volume is: not for a cluster that reports no nodes
+  // for its disks and volumes that name none
+  const withNodes =
+    diskNodes !== undefined || rows.some((row) => row.node !== "" || volumeNote(row, where(row)) !== undefined);
 
   return (
     <fieldset className={styles.list}>
@@ -1508,67 +1515,98 @@ function VolumeEditor({
         and what&apos;s on them. A RAM disk is different: memory of each copy&apos;s own, emptied whenever it restarts,
         for caches and scratch files; its size is added to the application&apos;s memory.
       </p>
-      {rows.map((row, index) => {
-        const here = placed?.find((each) => each.name === row.name.trim());
-        return (
-          <div className={styles.fields} key={index}>
-            <div className={styles.listRow}>
+      {rows.length > 0 && (
+        <Table
+          className={`${styles.fieldTable} ${styles.volumeTable}`}
+          columns={[
+            "Name",
+            "Mounted at",
+            "Size",
+            "Type",
+            ...(withNodes ? ["Node"] : []),
+            { label: <span className={styles.srOnly}>Actions</span>, align: "end" },
+          ]}
+          rows={rows.map((row, index) => {
+            const here = where(row);
+            const called = row.name || `volume ${index + 1}`;
+            const note = volumeNote(row, here);
+            return [
               <TextField
+                key="name"
                 label="Name"
-                className={styles.grow}
+                hideLabel
                 placeholder="uploads"
                 value={row.name}
                 onChange={(event) => update(index, { name: event.target.value })}
                 autoCapitalize="none"
                 spellCheck={false}
-              />
+              />,
               <TextField
-                label="Mounted at"
-                className={styles.grow}
+                key="mount"
+                label={`Where ${called} is mounted`}
+                hideLabel
                 placeholder="/app/uploads"
                 value={row.mountPath}
                 onChange={(event) => update(index, { mountPath: event.target.value })}
                 autoCapitalize="none"
                 spellCheck={false}
-              />
+              />,
               <TextField
-                label="Size"
+                key="size"
+                label={`Size of ${called}`}
+                hideLabel
                 placeholder="10Gi"
                 value={row.size}
                 onChange={(event) => update(index, { size: event.target.value })}
-              />
+              />,
               <SelectField
-                label="Type"
+                key="type"
+                label={`Type of ${called}`}
+                hideLabel
                 value={row.type}
                 options={STORAGE_TYPES.map((type) => ({ value: type.value, label: type.label }))}
                 onChange={(event) => update(index, { type: event.target.value as StorageType })}
-              />
-              {row.type !== "ram" && (diskNodes !== undefined || row.node !== "") && (
-                <SelectField
-                  label="Node"
-                  value={row.node}
-                  options={[
-                    { value: "", label: here?.node ? `Where it is, ${here.node}` : "Wherever it's made" },
-                    ...[...new Set([...(diskNodes?.[row.type] ?? []), ...(row.node ? [row.node] : [])])]
-                      .filter((node) => node !== here?.node || row.node === node)
-                      .map((node) => ({ value: node, label: node === here?.node ? `${node}, where it is` : node })),
-                  ]}
-                  onChange={(event) => update(index, { node: event.target.value })}
-                />
-              )}
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label={`Remove ${row.name || `volume ${index + 1}`}`}
-                onClick={() => onChange(rows.filter((_, at) => at !== index))}
-              >
-                Remove
-              </Button>
-            </div>
-            {volumeNote(row, here) && <p className={styles.note}>{volumeNote(row, here)}</p>}
-          </div>
-        );
-      })}
+              />,
+              ...(withNodes
+                ? [
+                    <div key="node" className={styles.nodeCell}>
+                      {/* A RAM disk is each copy's own memory, on
+                          whichever node the copy runs */}
+                      {row.type !== "ram" && (diskNodes !== undefined || row.node !== "") && (
+                        <SelectField
+                          label={`Node of ${called}`}
+                          hideLabel
+                          value={row.node}
+                          options={[
+                            { value: "", label: here?.node ? `Where it is, ${here.node}` : "Wherever it's made" },
+                            ...[...new Set([...(diskNodes?.[row.type] ?? []), ...(row.node ? [row.node] : [])])]
+                              .filter((node) => node !== here?.node || row.node === node)
+                              .map((node) => ({
+                                value: node,
+                                label: node === here?.node ? `${node}, where it is` : node,
+                              })),
+                          ]}
+                          onChange={(event) => update(index, { node: event.target.value })}
+                        />
+                      )}
+                      {note && <p className={styles.note}>{note}</p>}
+                    </div>,
+                  ]
+                : []),
+              <span key="actions" className={styles.rowActions}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Remove ${called}`}
+                  onClick={() => onChange(rows.filter((_, at) => at !== index))}
+                >
+                  Remove
+                </Button>
+              </span>,
+            ];
+          })}
+        />
+      )}
       {error && <p className={styles.error}>{error}</p>}
       <div>
         <Button
