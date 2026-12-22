@@ -21,18 +21,14 @@ import type { ConnectionRow, WebApplicationForm as FormModel } from "@/lib/webap
 import { InfoDrawer, InfoDrawerEntry } from "./InfoDrawer";
 import styles from "./WebApplicationForm.module.scss";
 
-// The picker matches what's typed against an offering's title, its
-// name, and its description, which has its APIs: "embeddings" finds
-// whatever speaks openai.embeddings
-const matchesAnything = (option: ComboboxOption, text: string) => {
-  const needle = text.trim().toLowerCase();
-  return (
-    needle === "" ||
-    [option.label, option.value, typeof option.description === "string" ? option.description : ""].some((each) =>
-      each.toLowerCase().includes(needle),
-    )
-  );
-};
+// What the picker matches what's typed against, for one offering: its
+// title, its name, and what it does and speaks. The list shows titles
+// alone, but "embeddings" still finds whatever speaks
+// openai.embeddings.
+const searchText = (each: OfferingChoice) =>
+  [each.title, `${each.namespace}/${each.name}`, each.protocol, ...each.apis, each.description ?? ""]
+    .join(" ")
+    .toLowerCase();
 
 /**
  * @param props
@@ -60,6 +56,7 @@ export function ServiceConnections({
       "serviceConnections",
       rows.map((row, at) => (at === index ? { ...row, ...change } : row)),
     );
+  const searchable = new Map(usable.map((each) => [offeringKey(each), searchText(each)]));
   // The service chosen under the table, waiting for Add
   const [picked, setPicked] = useState("");
   const connected = rows.map((each) => `${each.namespace || form.namespace}/${each.offering}`);
@@ -195,7 +192,7 @@ export function ServiceConnections({
               label="Add a connection"
               className={styles.grow}
               placeholder="Search services, or what they speak"
-              filter={matchesAnything}
+              filter={(option, text) => (searchable.get(option.value) ?? "").includes(text.trim().toLowerCase())}
               emptyMessage={
                 form.namespace
                   ? `Nothing offered to ${form.namespace} matches.`
@@ -204,15 +201,6 @@ export function ServiceConnections({
               options={usable.map((each) => ({
                 value: offeringKey(each),
                 label: each.title,
-                description: [
-                  `${each.namespace}/${each.name}`,
-                  each.protocol,
-                  each.apis.length > 0 ? `speaks ${each.apis.join(", ")}` : undefined,
-                  each.ready ? undefined : "not ready",
-                  each.description,
-                ]
-                  .filter(Boolean)
-                  .join(" · "),
                 // One connection to a service
                 disabled: connected.includes(offeringKey(each)),
               }))}
