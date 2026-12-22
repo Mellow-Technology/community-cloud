@@ -156,11 +156,14 @@ export function checkConfiguration(config: CloudConfig): Problem[] {
     const name = getNodeName({ node });
 
     if (name === undefined) {
-      // K3s falls back to whatever the machine calls itself, so this
-      // installs fine. What it breaks is everything afterwards that
-      // has to name the node — labelling it, giving it a role —
-      // because the configuration can't say what it ended up as.
-      say(`Node "${node.name}" has no name or address that can be a Kubernetes node name, so K3s will register it under its own hostname. The install works, but nothing can label it afterwards. Set "nodeName" on it.`);
+      // K3s would fall back to whatever the machine calls itself, and
+      // the install would go through. But the configuration couldn't
+      // say what the node ended up as, so nothing after could name it
+      // to label it or give it a role, and it would escape the check
+      // for duplicates below: two machines both called "ubuntu" would
+      // each take the other's place. The installer doesn't set
+      // hostnames, so the name has to come from here.
+      say(`Node "${node.name}" has no name or address that can be a Kubernetes node name, which is lower-case letters, digits and hyphens. K3s would register it under the machine's own hostname, which the installer can't label afterwards or check against the other nodes. Set "nodeName" on it.`);
       continue;
     }
 
