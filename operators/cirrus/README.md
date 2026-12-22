@@ -1287,6 +1287,8 @@ Maintainer role on the project, so Cirrus can manage the project's
 webhook and read its registry. GitLab checks both: a token with the
 right scope still can't save a webhook if its user, or the bot behind
 a group or project token, is only a Developer.
+[GitLab tokens](../../docs/gitlab-tokens.md) says which kind of token
+to use, with the steps and the permissions a fine-grained one needs.
 
 ### From Forgejo
 

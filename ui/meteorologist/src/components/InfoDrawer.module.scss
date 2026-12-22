@@ -18,8 +18,16 @@
   gap: var(--gm-space-2);
   font-size: var(--gm-text-sm);
 
-  p {
+  p,
+  ul,
+  ol {
     margin: 0;
+  }
+
+  // Steps and lists of permissions, indented just past their markers
+  ul,
+  ol {
+    padding-inline-start: 1.25rem;
   }
 
   + .entry {
