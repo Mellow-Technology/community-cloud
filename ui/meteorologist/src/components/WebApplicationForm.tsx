@@ -7,8 +7,9 @@
  *
  * Laid out as numbered steps in the order someone thinks about an
  * application: where it lives, what it runs, how it runs, how it's
- * reached, its storage over the network and on its node, what it
- * connects to, what it offers, how it's updated, and its settings. Each
+ * reached, its storage over the network and on its node, the network
+ * services it's given, what it connects to, what it offers, how it's
+ * updated, and its settings. Each
  * shared service says what it hands the application, so choosing one
  * doesn't mean reading Cirrus's source to find the variable names.
  *
@@ -778,8 +779,8 @@ export function WebApplicationForm({
       ),
     },
     {
-      // The services it's given over the network: a database, a bucket
-      // and a queue, each somewhere else in the cluster
+      // Where it keeps things over the network: a database and a
+      // bucket, each somewhere else in the cluster
       title: "Network storage",
       body: (
         <div className={styles.fields}>
@@ -825,19 +826,6 @@ export function WebApplicationForm({
             />
           )}
           {warningFor("bucket")}
-          <Switch
-            label="A RabbitMQ vhost"
-            checked={form.rabbitmq}
-            onChange={(event) => set("rabbitmq", event.target.checked)}
-            description={
-              <>
-                Its own vhost and user in the cluster&apos;s shared RabbitMQ, from the{" "}
-                <code>{form.name || "<app>"}-rabbitmq</code> Secret: <code>AMQP_URL</code>, <code>RABBITMQ_HOST</code>,{" "}
-                <code>RABBITMQ_PORT</code>, <code>RABBITMQ_USERNAME</code>, <code>RABBITMQ_PASSWORD</code> and{" "}
-                <code>RABBITMQ_VHOST</code>.
-              </>
-            }
-          />
         </div>
       ),
     },
@@ -854,6 +842,28 @@ export function WebApplicationForm({
             diskNodes={namespace?.diskNodes}
             placed={volumes}
             onChange={(volumes) => set("volumes", volumes)}
+          />
+        </div>
+      ),
+    },
+    {
+      // What it's given over the network that isn't somewhere to keep
+      // things: a queue, for now
+      title: "Network services",
+      body: (
+        <div className={styles.fields}>
+          <Switch
+            label="A RabbitMQ vhost"
+            checked={form.rabbitmq}
+            onChange={(event) => set("rabbitmq", event.target.checked)}
+            description={
+              <>
+                Its own vhost and user in the cluster&apos;s shared RabbitMQ, from the{" "}
+                <code>{form.name || "<app>"}-rabbitmq</code> Secret: <code>AMQP_URL</code>, <code>RABBITMQ_HOST</code>,{" "}
+                <code>RABBITMQ_PORT</code>, <code>RABBITMQ_USERNAME</code>, <code>RABBITMQ_PASSWORD</code> and{" "}
+                <code>RABBITMQ_VHOST</code>.
+              </>
+            }
           />
         </div>
       ),
