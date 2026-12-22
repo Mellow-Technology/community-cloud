@@ -331,3 +331,12 @@
     margin-bottom: var(--gm-space-4);
   }
 }
+
+// A list in a service's description, in its drawer: its endpoints, or
+// its own points
+.described {
+  display: grid;
+  gap: var(--gm-space-2);
+  margin: 0;
+  padding-inline-start: var(--gm-space-5);
+}

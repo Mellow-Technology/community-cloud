@@ -14,6 +14,7 @@ import { SelectField, TextField } from "gui-mellow/Field";
 import { Switch } from "gui-mellow/Switch";
 import { Table } from "gui-mellow/Table";
 
+import { describeService } from "@/lib/offerings/describe";
 import { apiNameProblem, apisFromNames, apiTitle, KNOWN_APIS } from "@/lib/offerings/apis";
 import { connectionEnv, offeringKey, usableOfferings, type OfferingChoice } from "@/lib/offerings/present";
 import { PROTOCOLS } from "@/lib/offerings/types";
@@ -29,6 +30,48 @@ const searchText = (each: OfferingChoice) =>
   [each.title, `${each.namespace}/${each.name}`, each.protocol, ...each.apis, each.description ?? ""]
     .join(" ")
     .toLowerCase();
+
+/**
+ * A service's description in the drawer: what it is, then the
+ * endpoints it names as a list, each one a line that can be found.
+ *
+ * @param props
+ * @param props.description as its offering has it
+ * @returns
+ */
+function ServiceDescription({ description }: { description: string }) {
+  const { prose, endpoints, points } = describeService(description);
+  return (
+    <>
+      {(prose !== "" || points.length > 0) && (
+        <InfoDrawerEntry title="What it does">
+          {prose !== "" && <p>{prose}</p>}
+          {points.length > 0 && (
+            <ul className={styles.described}>
+              {points.map((point) => (
+                <li key={point}>{point}</li>
+              ))}
+            </ul>
+          )}
+        </InfoDrawerEntry>
+      )}
+      {endpoints.length > 0 && (
+        <InfoDrawerEntry title="Endpoints">
+          <ul className={styles.described}>
+            {endpoints.map(({ method, path, note }) => (
+              <li key={`${method} ${path}`}>
+                <code>
+                  {method} {path}
+                </code>
+                {note !== "" && <> {note}</>}
+              </li>
+            ))}
+          </ul>
+        </InfoDrawerEntry>
+      )}
+    </>
+  );
+}
 
 /**
  * @param props
@@ -118,11 +161,7 @@ export function ServiceConnections({
                             <code>{key}</code>, over {choice.protocol}.
                           </p>
                         </InfoDrawerEntry>
-                        {choice.description && (
-                          <InfoDrawerEntry title="What it does">
-                            <p>{choice.description}</p>
-                          </InfoDrawerEntry>
-                        )}
+                        <ServiceDescription description={choice.description} />
                         {choice.apis.length > 0 && (
                           <InfoDrawerEntry title="Speaks">
                             <p>{choice.apis.map(apiTitle).join(", ")}.</p>
@@ -261,7 +300,7 @@ export function ServiceConnections({
           <TextField
             label="What it does"
             placeholder="Full-text search over the catalogue. POST /query with a JSON body."
-            hint="Shown to whoever's choosing what to connect to: what it's for, and how to use it."
+            hint="Shown to whoever's choosing what to connect to: what it's for, and how to use it. A sentence that starts with a method and a path, such as GET /health, is listed as an endpoint."
             value={form.offerDescription}
             onChange={(event) => set("offerDescription", event.target.value)}
           />
