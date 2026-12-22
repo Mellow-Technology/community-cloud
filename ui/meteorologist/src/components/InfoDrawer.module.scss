@@ -34,3 +34,14 @@
   font-size: var(--gm-text-base, 1rem);
   color: var(--gm-color-heading);
 }
+
+// In a heading, the icon is centred on the heading's line rather than
+// set on its baseline, where it reads as sitting low beside capitals.
+// Done from here, for every heading that holds one, so each page
+// doesn't have to remember to.
+:is(h1, h2, h3, h4):has(> .icon) {
+  display: flex;
+  align-items: center;
+  // The space the heading's own text would have left before it
+  gap: 0.4em;
+}

@@ -131,6 +131,7 @@ import {
   type NewUserForm,
   type UserForm,
 } from "./storage/userForm";
+import { connectionSecretName, isConnectionSecretKind } from "./webapp/connectionSecrets";
 import { confirmsDeletion } from "./webapp/deletion";
 import { fromForm, validateForm, type WebApplicationForm } from "./webapp/form";
 import { promotionCandidates, withPromoted, withReleasePolicy, type ReleasePolicy } from "./webapp/release";
@@ -1837,6 +1838,35 @@ export async function revealEnvironmentValue(
     return { ok: false, error: "Only environment values can be shown here." };
   }
   return run(async () => {
+    const value = await (await getKube()).readSecretValue(namespace, secret, key);
+    if (value === undefined) throw new Error(`${key} isn't in ${secret}.`);
+    return value;
+  });
+}
+
+/**
+ * One value from a Secret Cirrus made for an application's database,
+ * bucket or queue, read on request as the person asking, so only
+ * someone who may read Secrets in the namespace sees it. The Secret is
+ * named here from the application and the kind, never by the caller.
+ *
+ * @param namespace
+ * @param app the application's name
+ * @param kind postgres, bucket or rabbitmq
+ * @param key
+ * @returns
+ */
+export async function revealConnectionValue(
+  namespace: string,
+  app: string,
+  kind: string,
+  key: string,
+): Promise<ActionResult<string>> {
+  if (!isConnectionSecretKind(kind)) {
+    return { ok: false, error: "Only an application's connection Secrets can be shown here." };
+  }
+  return run(async () => {
+    const secret = connectionSecretName(app, kind);
     const value = await (await getKube()).readSecretValue(namespace, secret, key);
     if (value === undefined) throw new Error(`${key} isn't in ${secret}.`);
     return value;

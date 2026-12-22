@@ -212,7 +212,14 @@ know about:
   on says that saving moves it, stopping the application while its
   data is copied, and the application's page shows the move as it goes
   and, if it failed, why, with **Try again** (`VolumeMoves`). See
-  Cirrus's README, "Moving a volume". Connections (`spec.connections`) are picked
+  Cirrus's README, "Moving a volume". Its page lists the Secrets Cirrus made for its own database, bucket
+  and queue (`<app>-postgres`, `<app>-s3`, `<app>-rabbitmq`), each with
+  the names in it or that it isn't made yet. Values aren't read with
+  the page: "Show" reads one on request, as the person, so only someone
+  who may read Secrets there sees it (`src/lib/webapp/connectionSecrets.ts`,
+  which names the Secret from the application and the kind, so no
+  other Secret can be asked for).
+  Connections (`spec.connections`) are picked
   from the ServiceOfferings the namespace may use, its own and those
   shared with it, by title, and say which variables they'll set and
   whether credentials come too. What a service does is behind its
