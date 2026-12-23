@@ -171,7 +171,7 @@ for it.
 | `token` | — | The cluster token. The server and every agent need the same one. Required. |
 | `version` / `channel` | current stable | Pin the K3s release. The doctor reports any node whose kubelet is on a different `version`, such as one the k3s bundle never reached. |
 | `clusterCidr` | `10.42.0.0/16` | The pod network. Wants to agree with the Cilium values. |
-| `disable` | — | Packaged components to leave out, e.g. `metrics-server`. `traefik`, `servicelb` and `local-storage` are *always* left out whatever this says — Cilium's Envoy serves the Gateway API, Cilium's own IP management hands out load balancer addresses, and TopoLVM provisions local volumes. K3s's local-path provisioner also claims to be the default storage class, and Kubernetes allows only one. |
+| `disable` | — | Packaged components to leave out, e.g. `metrics-server`. `traefik`, `servicelb`, `local-storage` and `coredns` are *always* left out whatever this says — Cilium's Envoy serves the Gateway API, Cilium's own IP management hands out load balancer addresses, TopoLVM provisions local volumes, and the installer runs a CoreDNS in every zone ([DNS inside the cluster](#dns-inside-the-cluster)). K3s's local-path provisioner also claims to be the default storage class, and Kubernetes allows only one. |
 | `extraServerArgs`, `extraAgentArgs` | — | Anything else to pass through. |
 | `podSecurityExemptions` | — | Namespaces Pod Security leaves alone, besides the ones that are always exempt. See [Pod Security](#pod-security). |
 | `branding` | — | What Authentik, and the emails the cluster's [mailer](../operators/cirrus/README.md#the-mailer) sends, are called and shown with: `{ "title", "logo", "favicon", "background" }`, each optional. The title is "Community Cloud" unless given. The other three are addresses of images, and one left out is left as Authentik has it. |
@@ -1485,6 +1485,66 @@ readable by every user (`644`); to tighten it, remove
 `K3S_KUBECONFIG_MODE` from `/etc/systemd/system/k3s.service.env` on the
 server and restart K3s.
 
+### DNS inside the cluster
+
+K3s runs one CoreDNS pod, wherever it lands. In a cluster across
+regions every lookup from another region pays the distance, and four
+times over for a name outside the cluster, since a pod tries the
+cluster's three search suffixes first. With the pod 200 ms away,
+looking up an outside name took over 800 ms.
+
+So the installer starts K3s without its CoreDNS and the `cluster-dns`
+bundle applies its own (`k8s/networking/coredns/CoreDNS.yaml`):
+
+- **A CoreDNS in every zone.** As many replicas as the nodes have
+  zones, held to one a zone. A zone whose only node has the `build`
+  role isn't counted, since nothing but builds runs there. Nodes with
+  no `zone` get a single CoreDNS, as before.
+- **Lookups answered in their own zone.** The `kube-dns` Service asks
+  for the asker's zone first (`trafficDistribution`), and Cilium is
+  set to follow that (`loadBalancer.serviceTopology`). It takes both:
+  with either alone, a lookup goes to any CoreDNS. When a zone's
+  CoreDNS is away, its lookups go to the others.
+- **The nodes' names.** K3s kept a list of every node's name and
+  address for CoreDNS, and stops once its CoreDNS is disabled. The
+  `node-names` bundle writes it instead, to the ConfigMap
+  `coredns-nodes`, as part of `cluster-dns` and whenever `add-node` or
+  `uninstall` changes which nodes there are.
+
+It keeps K3s's names and address, so nothing that asks for `kube-dns`
+changes, and a `coredns-custom` ConfigMap is still read.
+
+Two values can be set under `values` where the defaults don't fit:
+`dnsReplicas`, and `dnsTrafficDistribution`, which is `PreferSameZone`
+and wants Kubernetes 1.34 or later (`PreferClose` is the older name).
+The address and domain are taken from `--cluster-dns` and
+`--cluster-domain` in `k3s.extraServerArgs` when they're there.
+
+**A node in a new zone.** `add-node` lists the node's name but leaves
+the number of CoreDNS pods alone, so the new zone's lookups go to
+another zone until `run-bundle cluster-dns` is run. `doctor` says so.
+
+**A cluster that has K3s's CoreDNS.** K3s deletes its CoreDNS when it's
+restarted with it disabled, which on a running cluster is every pod
+without DNS. The `k3s` bundle prevents that on the server: before the
+restart, `release-k3s-coredns` takes K3s's marks off the Deployment,
+Service and the rest, so K3s finds nothing of its own to delete and
+they go on running until `cluster-dns` applies the installer's over
+them. So move a cluster across with the bundles in this order, which
+is the order `install` runs them in:
+
+```bash
+community-cloud run-bundle k3s server-1 cc.config.json     # releases, then restarts K3s without it
+community-cloud run-bundle cluster-dns server-1 cc.config.json
+community-cloud run-bundle cilium server-1 cc.config.json  # turns on routing by zone
+```
+
+`cluster-dns` refuses to run while K3s still manages CoreDNS, since
+K3s would undo it at its next upgrade. If K3s isn't answering when the
+`k3s` bundle runs, there's nothing to release and K3s's CoreDNS is
+deleted by the restart; `cluster-dns` then makes the installer's from
+nothing, and the cluster has no DNS in between.
+
 ### NVIDIA GPUs
 
 The `nvidia` bundle is everything NVIDIA hardware needs, and it's part
@@ -1801,9 +1861,14 @@ one machine a member:
 
 ```
 cluster-online → preflight → base → network → nebula → gpu
-              → registries → lvm → k3s → nodeLabels → build-node
-              → gateway-addresses → nvidia → amd → node-joined
+              → registries → lvm → k3s → nodeLabels → node-names
+              → build-node → gateway-addresses → nvidia → amd
+              → node-joined
 ```
+
+`node-names` lists the cluster's nodes for CoreDNS again, so the new
+one can be found by name
+([DNS inside the cluster](#dns-inside-the-cluster)).
 
 `build-node` does nothing unless the node has the `build` role, and
 then gives it the AppArmor profile builds run under, straight after
@@ -1955,10 +2020,12 @@ This is the install read backwards, and only the part of it that
 belongs to one machine:
 
 ```
-cluster-online → drain → k3s-uninstall → node-removed
+cluster-online → drain → k3s-uninstall → node-removed → node-names
 ```
 
-Nothing here touches Cilium, the Gateway, Helm or the charts. Those
+`node-names` lists the remaining nodes for CoreDNS again, so the one
+that's gone stops being answered for. Nothing else here touches what
+the cluster shares: Cilium, the Gateway, Helm and the charts. Those
 are the cluster rather than the node, and removing them because one
 machine is leaving would take the cluster down in order to shrink it.
 

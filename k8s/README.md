@@ -83,12 +83,14 @@ k8s/
 | File | What it is |
 |---|---|
 | `cilium/Cilium.values.yaml` | Cilium's Helm values. The CNI, the kube-proxy replacement, the Gateway API implementation and the load balancer IP management all come from here. |
+| `coredns/CoreDNS.yaml` | The cluster's DNS, in place of K3s's: a CoreDNS for each zone the nodes are in, held to one a zone, behind the `kube-dns` Service on the address K3s gives pods. The Service asks for lookups to stay in the asker's zone, which `loadBalancer.serviceTopology` in Cilium's values makes Cilium follow. Applied by the `cluster-dns` bundle. |
 | `cilium/gateway/Gateway.namespace.yaml` | `community-cloud`, for what runs the cluster: the Gateway, operators without a namespace of their own, and Headlamp. Labelled so Headlamp's ListenerSet may attach. |
 | `cilium/gateway/Gateway.yaml` | The cluster's Gateway, `cc-letsencrypt-web-gateway`, served by Cilium's Envoy. Made by the `gateway` bundle, after its namespace. Uses `allowedListeners` so only namespaces labelled `whereWereGoing=weDontNeedRoads` may attach listeners. |
 | `tailscale/Tailscale.proxy.yaml` | A Tailscale ingress ProxyGroup, for reaching cluster services over a tailnet. Needs the `tailscale-operator` package, and is applied by hand. |
 
 Cilium replaces a good deal of what K3s ships with. The installer
-starts K3s with `--disable=traefik --disable=servicelb`, installs the
+starts K3s with `--disable=traefik --disable=servicelb`, and without
+its CoreDNS, which `coredns/CoreDNS.yaml` replaces. It installs the
 Gateway API resources itself at a pinned version, and then installs
 Cilium — in that order, because Cilium's operator builds its Gateway
 API controller once at startup from whatever it finds then.

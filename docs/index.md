@@ -101,6 +101,8 @@ cluster in service.
 | `os-upgrade-check`, `os-upgrade-prepare`, `os-upgrade`, `os-upgrade-finish` | The pieces of `upgrade-os`, which runs them in order. Not for running by hand |
 | `network` | Kernel networking — BBR congestion control, fair queueing |
 | `k3s` | K3s, as a server or an agent depending on the node |
+| `cluster-dns` | CoreDNS in every zone, in place of K3s's one, each answering its own zone's lookups |
+| `node-names` | Every node's name and address, listed for CoreDNS. Part of `cluster-dns`, and run on its own when a node is added or removed |
 | `cilium` | The Gateway API resources, then Cilium as the CNI |
 | `gateway` | A way into the cluster from outside |
 | `gateway-addresses` | The address pool and the cluster Gateway brought up to date, run by add-node |
@@ -538,7 +540,8 @@ Enabled under `packages` in the configuration: `cert-manager`,
 
 `community-cloud install` runs all of it, as one pipeline: `preflight`,
 `base`, `network`, `gpu`, `registries`, `lvm`, `k3s`, `nodeLabels`,
-`build-node`, `placement`, `cilium`, `gateway`, `helm`, `nvidia`, `amd`,
+`build-node`, `placement`, `cluster-dns`, `cilium`, `gateway`, `helm`,
+`nvidia`, `amd`,
 `helm-charts`, `dns`, `cluster`.
 In stages:
 

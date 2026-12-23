@@ -14,6 +14,7 @@
  *  2. drain           — move the workloads off before stopping them
  *  3. k3s-uninstall   — stop K3s and remove it, keeping the data
  *  4. node-removed    — tell the cluster the machine has gone
+ *  5. node-names      — take its name off the list CoreDNS answers with
  *
  * Draining first is the whole reason this is a pipeline rather than a
  * single command. Stopping K3s on a node kills whatever is on it and
@@ -49,6 +50,7 @@ export const UNINSTALL_PIPELINE = [
   "drain",
   "k3s-uninstall",
   "node-removed",
+  "node-names",
 ];
 
 /**

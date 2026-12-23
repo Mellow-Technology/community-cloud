@@ -50,6 +50,8 @@ import CloudConfig from "../../util/CloudConfig.ts";
 import { K3SInstallationType } from "../../util/types.ts";
 import { NEBULA_INTERFACE_PREFIX } from "../../util/interfaces.ts";
 import { buildKubeEnv } from "../../util/kube.ts";
+import { ReleaseK3sCoreDnsCommands } from "./ClusterDns.ts";
+import { K3S_COMPONENT } from "../../util/clusterDns.ts";
 import { getWaitSeconds, quoteForShell, waitUntil, writeFileCommand } from "../../util/shell.ts";
 import {
   AUTHENTICATION_CONFIG_PATH,
@@ -82,7 +84,8 @@ const NODE_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 /**
  * K3s components Community Cloud always leaves out.
  *
- * Both are replaced by Cilium, and neither is a matter of taste:
+ * Each is replaced by something of Community Cloud's own, and none is
+ * a matter of taste:
  *
  * - traefik: Community Cloud serves everything through the Gateway API
  *   and Cilium's own Envoy. K3s's Traefik brings its own Gateway API
@@ -99,11 +102,17 @@ const NODE_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
  *   local-path provisioner also marks itself the default, and
  *   Kubernetes allows exactly one — with two, a claim that names no
  *   class gets neither and waits forever.
+ * - coredns: K3s runs one CoreDNS pod, and puts its manifest back
+ *   whenever it changes, so there's no having one in every zone with
+ *   it on. The cluster-dns bundle applies the installer's instead. On
+ *   a cluster that has K3s's, a restart with it newly disabled would
+ *   delete it and take DNS with it: release-k3s-coredns, just before
+ *   the install below, is what stops that. See ClusterDns.ts.
  *
  * Anything a configuration disables is added to these rather than
  * replacing them.
  */
-const ALWAYS_DISABLED = ["traefik", "servicelb", "local-storage"];
+const ALWAYS_DISABLED = ["traefik", "servicelb", "local-storage", K3S_COMPONENT];
 
 // How long the API server keeps Events, which is an hour unless told.
 // Cirrus records what happens to an application as Events (rollouts,
@@ -699,6 +708,10 @@ export const K3sCommands: CommandSpec[] = [
     stdin: () => KUBELET_CONFIG,
     output: OutputType.Raw,
   },
+
+  // Before the server is restarted with K3s's CoreDNS disabled, so
+  // that K3s leaves it running. See ClusterDns.ts.
+  ...ReleaseK3sCoreDnsCommands,
 
   /**
    * Install the servers.

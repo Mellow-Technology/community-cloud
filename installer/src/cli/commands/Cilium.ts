@@ -513,6 +513,12 @@ export const CiliumCommands: CommandSpec[] = [
         'case "$envoyLog" in debug|trace) echo "Cilium\'s Envoy logs at $envoyLog, which writes request headers, credentials included, to its log" >&2; exit 1 ;; esac',
       );
 
+      // What keeps a DNS lookup in its own zone. See clusterDns.ts.
+      checks.push(
+        'topology=$(cilium config view | awk \'$1 == "enable-service-topology" {print $2}\')',
+        '[ "$topology" = "true" ] || { echo "Cilium isn\'t routing by zone, so DNS lookups go to a CoreDNS in any region: run the cilium bundle" >&2; exit 1; }',
+      );
+
       if (getCiliumConfig(config).kubeProxyReplacement !== false) {
         checks.push(
           'replacement=$(cilium config view | awk \'$1 == "kube-proxy-replacement" {print $2}\')',
