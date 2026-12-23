@@ -13,6 +13,7 @@ import CloudConfig from "../../util/CloudConfig.ts";
 import { ClusterSignInCommands, K3sCommands } from "./K3s.ts";
 import { ClusterOnlineCommands, NodeJoinedCommands } from "./AddNode.ts";
 import { BasePackageCommands } from "./BasePackages.ts";
+import { CertificateReissueCommands } from "./CertificateReissue.ts";
 import { DevicePluginCommands, NvidiaCommands, NvidiaNodeCommands } from "./Nvidia.ts";
 import { AmdCommands, AmdDevicePluginCommands, AmdNodeCommands } from "./Amd.ts";
 import { NodeLabelCommands } from "./NodeLabels.ts";
@@ -436,6 +437,15 @@ const builtInBundles: BundleDefinition[] = [
     name: "registries",
     description: "Give K3s the credentials for the configured private registries",
     commands: RegistryCommands,
+  },
+  // What "reissue-certificate" runs. Optional, because it's about one
+  // certificate the command line names, and a check-up of everything
+  // has no certificate to ask about.
+  {
+    name: "reissue-certificate",
+    description: "Have cert-manager start one certificate again. Not for running by hand: use the reissue-certificate command",
+    commands: CertificateReissueCommands,
+    optional: true,
   },
   {
     name: "network",

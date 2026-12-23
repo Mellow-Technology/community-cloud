@@ -35,6 +35,7 @@ import { preflight } from "../runners/preflight.ts";
 import { uninstall } from "../runners/uninstall.ts";
 import { clean } from "../runners/clean.ts";
 import { upgradeOs } from "../runners/upgradeOs.ts";
+import { reissueCertificate } from "../runners/reissueCertificate.ts";
 import { COMMAND_NAME } from "./name.ts";
 
 /**
@@ -64,6 +65,7 @@ enum CliOperation {
   Clean = "clean",
   AddNode = "add-node",
   UpgradeOs = "upgrade-os",
+  ReissueCertificate = "reissue-certificate",
   RunBundle = "run-bundle",
   ListBundles = "list-bundles",
   ListEmbedded = "list-embedded",
@@ -183,6 +185,19 @@ program
   .option("--timeout <seconds>", "How long to give a node to answer when connecting")
   .option("--verbose", "Print each command's output as well as the report")
   .action(upgradeOs);
+
+// Start a stuck certificate again
+program
+  .command(CliOperation.ReissueCertificate)
+  .description("Have cert-manager start a certificate again, when its challenge is stuck on a name that didn't resolve yet")
+  .argument("<certificate>", "The Certificate's name, as kubectl shows it")
+  .argument("<ccFilePath>", "Path to the Community Cloud configuration file")
+  .requiredOption("-n, --namespace <namespace>", "The namespace the Certificate is in")
+  .option("--wait <seconds>", "How long to give the certificate to be issued, 300 unless given")
+  .option("--dry-run", "Work out every step and print it, changing nothing")
+  .option("--timeout <seconds>", "How long to give the node to answer when connecting")
+  .option("--verbose", "Print each command's output as well as the report")
+  .action(reissueCertificate);
 
 // Run one bundle
 program

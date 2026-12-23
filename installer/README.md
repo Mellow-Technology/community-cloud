@@ -2027,6 +2027,40 @@ and use `do-release-upgrade`, or take it out and add it back. Nor does it
 upgrade K3s, which the `k3s` bundle does. It won't restart the machine
 it's run from.
 
+## A certificate that won't issue
+
+A certificate is asked for as soon as an application's route exists,
+which is usually before its hostname's DNS record does. cert-manager
+looks the name up itself before it asks Let's Encrypt for anything, and
+that first lookup is told the name doesn't exist. Resolvers remember a
+"no" for as long as the zone says to, often half an hour, so the
+certificate can sit unissued long after the record is there, its
+challenge saying `no such host`.
+
+Once the record resolves, start the certificate again:
+
+```bash
+community-cloud reissue-certificate methods-tls cc.config.json --namespace cc-office
+community-cloud reissue-certificate methods-tls cc.config.json -n cc-office --dry-run  # every step, nothing run
+```
+
+It prints what the certificate was waiting on, deletes its unfinished
+requests, and waits for cert-manager to make a new one and issue it,
+five minutes unless `--wait` says otherwise. The certificate itself and
+its Secret aren't touched, and one that is already issued is left
+alone.
+
+If it ends with the challenge still saying `no such host`, the
+resolvers cert-manager asks (`1.1.1.1` and `8.8.8.8`; see
+`k8s/certs/CertManager.values.yaml`) are still remembering the earlier
+answer. Check with `dig +short <hostname> @1.1.1.1`, and run it again
+once that answers.
+
+A certificate that failed outright, with Let's Encrypt having refused
+it, is a different case: cert-manager holds it back for a while before
+trying again, and deleting its request doesn't shorten that.
+`cmctl renew <certificate> -n <namespace>` asks for it now.
+
 ## Taking a node out
 
 ```bash
