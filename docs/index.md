@@ -25,6 +25,7 @@ How much memory each node needs: [What you need](../installer/README.md#what-you
 | `configure` | Build or edit a configuration, interactively. The default when no command is given. |
 | `preflight <config>` | Say whether a configuration could be installed, before installing it. Changes nothing. |
 | `doctor <config>` | Ask a running cluster how it's doing, every node at once. Changes nothing. |
+| `hubble-ui <config>` | Start Hubble UI, which is installed stopped, and say how to reach it. `--stop` stops it. |
 | `install <config>` | Build the whole cluster, every node in lock step. |
 | `add-node <node> <config>` | Add an agent to a cluster that already exists. |
 | `uninstall <node> <config>` | Take one node out of the cluster and K3s off it, keeping its data. |
@@ -105,6 +106,7 @@ cluster in service.
 | `node-names` | Every node's name and address, listed for CoreDNS. Part of `cluster-dns`, and run on its own when a node is added or removed |
 | `cilium` | The Gateway API resources, then Cilium as the CNI |
 | `gateway` | A way into the cluster from outside |
+| `hubble-ui` | What the `hubble-ui` command runs: starts Hubble UI, which Cilium's values install stopped |
 | `gateway-addresses` | The address pool and the cluster Gateway brought up to date, run by add-node |
 | `lvm` | Volume groups for TopoLVM to carve volumes from |
 | `gpu` | What video hardware a node has, and whether its tooling is installed |

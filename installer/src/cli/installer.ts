@@ -30,6 +30,7 @@ import { install } from "../runners/install.ts";
 import { configure } from "../runners/configure.ts";
 import { listEmbedded } from "../runners/listEmbedded.ts";
 import { doctor } from "../runners/doctor.ts";
+import { hubbleUi } from "../runners/hubbleUi.ts";
 import { preflight } from "../runners/preflight.ts";
 import { uninstall } from "../runners/uninstall.ts";
 import { clean } from "../runners/clean.ts";
@@ -67,6 +68,7 @@ enum CliOperation {
   ListBundles = "list-bundles",
   ListEmbedded = "list-embedded",
   Doctor = "doctor",
+  HubbleUi = "hubble-ui",
   Preflight = "preflight",
   RunPipeline = "run-pipeline",
   RunTemplate = "run-template"
@@ -240,6 +242,17 @@ program
   .option("--wait", "Also run the checks that wait for something to settle, which are slow when anything is wrong")
   .option("--verbose", "Print each command's output as well as the report")
   .action(doctor);
+
+// Start or stop Hubble UI
+program
+  .command(CliOperation.HubbleUi)
+  .description("Start Hubble UI, which is installed stopped, and say how to reach it")
+  .argument("<ccFilePath>", "Path to the Community Cloud configuration file")
+  .option("--stop", "Stop it again")
+  .option("--dry-run", "Work out every step and print it, changing nothing")
+  .option("--timeout <seconds>", "How long to give the node to answer when connecting")
+  .option("--verbose", "Print each command's output as well as the report")
+  .action(hubbleUi);
 
 // List embedded manifests
 program
