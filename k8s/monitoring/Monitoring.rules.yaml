@@ -54,3 +54,34 @@ spec:
           annotations:
             summary: A node's volume group is more than 90% allocated
             description: New volumes on this node will soon have nowhere to go, and volumes here can't use space on another node.
+
+    - name: prometheus
+      rules:
+        # Prometheus's memory follows how many series it's holding, and
+        # one that reaches its limit is killed and loses the last two
+        # hours, the part not yet written to its volume. Four fifths is
+        # early enough to find out what grew.
+        - alert: PrometheusMemoryNearLimit
+          expr: |
+            max by (namespace, pod) (container_memory_working_set_bytes{container="prometheus"})
+              / on (namespace, pod)
+            max by (namespace, pod) (kube_pod_container_resource_limits{container="prometheus", resource="memory"})
+              > 0.8
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: Prometheus is using more than 80% of its memory limit
+            description: At the limit it is killed and loses its most recent data. Find what added series (Status, then TSDB Status, in Prometheus) and drop what isn't used, or raise the limit in the monitoring package's values.
+
+        # More than the memory limit was sized for. A scrape that
+        # starts carrying a label with many values is how this is
+        # usually passed, and this says so before the memory does.
+        - alert: PrometheusManySeries
+          expr: prometheus_tsdb_head_series > 200000
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: Prometheus is holding more than 200,000 series
+            description: Its memory limit was sized for fewer. Find the largest metrics (Status, then TSDB Status, in Prometheus) and whether something new is being scraped.

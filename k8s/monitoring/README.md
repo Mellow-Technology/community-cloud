@@ -55,6 +55,19 @@ What Prometheus scrapes, and where the monitor for it comes from:
 | The Redis in cc-office, through an exporter beside it | `Monitoring.monitors.yaml` | Redis |
 | SeaweedFS's masters, volume servers, filer and S3 gateway | its operator | its operator's chart |
 
+K3s runs the API server, its datastore, the scheduler and the kubelet
+in one process, which answers with all of their metrics wherever it's
+asked, and the chart asks twice: once as the `apiserver` job and again
+as the `kubelet` job on every node. `Monitoring.values.yaml` has the
+kubelet job drop the control plane's metrics, so they come from the
+`apiserver` job alone, and has that job drop the histograms no rule or
+dashboard reads. On one cluster those two were over a third of every
+series Prometheus held. Their `_sum` and `_count` are kept. To get one
+back, take its name out of the `regex` under `kubeApiServer`.
+
+Two alerts in `Monitoring.rules.yaml` watch Prometheus itself: memory
+past 80% of its limit, and more than 200,000 series.
+
 Monitors are written here, not switched on in each component's own
 chart or resource, because most of those are installed before this
 package and its CRDs. SeaweedFS is the exception: its operator makes
