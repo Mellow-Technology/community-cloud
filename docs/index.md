@@ -30,6 +30,7 @@ How much memory each node needs: [What you need](../installer/README.md#what-you
 | `uninstall <node> <config>` | Take one node out of the cluster and K3s off it, keeping its data. |
 | `clean <node\|all> <config>` | Remove the configuration and data an uninstall kept. |
 | `upgrade-os <node\|all> <config>` | Upgrade and restart nodes one at a time, checking each before the next. |
+| `reissue-certificate <certificate> <config> -n <namespace>` | Have cert-manager start a certificate again, when its challenge is stuck on a name that didn't resolve yet. |
 | `run-bundle <bundle> <node\|all> <config>` | Run one bundle against one node or every node. |
 | `run-pipeline <pipeline> <node\|all> <config>` | Run several bundles in order, passing findings along. |
 | `run-template <manifest> <config>` | Render a manifest and apply or delete it with kubectl. |
@@ -99,6 +100,7 @@ cluster in service.
 | `base` | The packages every node needs |
 | `os-updates` | Ubuntu's security updates, installing themselves, all but the kernel and drivers |
 | `os-upgrade-check`, `os-upgrade-prepare`, `os-upgrade`, `os-upgrade-finish` | The pieces of `upgrade-os`, which runs them in order. Not for running by hand |
+| `reissue-certificate` | What the `reissue-certificate` command runs, for the certificate it's given. Not for running by hand |
 | `network` | Kernel networking — BBR congestion control, fair queueing |
 | `k3s` | K3s, as a server or an agent depending on the node |
 | `cluster-dns` | CoreDNS in every zone, in place of K3s's one, each answering its own zone's lookups |
