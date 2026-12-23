@@ -34,6 +34,7 @@ import { DEFAULT_CLUSTER_ADMIN_GROUP } from "../cli/commands/ClusterSignIn.ts";
 import { getExemptNamespaces } from "../cli/commands/PodSecurity.ts";
 import {
   STORAGE_NODE_SELECTOR,
+  buildCompleteOrUnlabelledAffinity,
   buildShape,
   buildShapeSelector,
   getStorageShapes,
@@ -601,18 +602,30 @@ function buildPluginValues(built: any): Record<string, unknown> {
  * labelled with what they serve once their volume groups exist, and
  * an earlier command reads those labels back.
  *
- * Two values come out of this, both as JSON. YAML is a superset of
+ * Three values come out of this, all as JSON. YAML is a superset of
  * JSON, so a flow mapping or sequence drops into the values file on
  * one line and there is no indentation to get wrong:
  *
  * - lvmdBaseSelector: the nodeSelector for the configuration already
- *   written in the values file, which names every class
+ *   written in the values file, which names every class. Every
+ *   storage node, always.
+ * - lvmdBaseAffinity: what narrows that configuration once there's
+ *   something to divide: the nodes labelled as having every class,
+ *   and the nodes with no label at all
  * - lvmdAdditionalConfigs: one configuration per other shape found,
  *   each naming only the classes that shape has
  *
  * Nothing found means nothing to divide, and every node is offered
  * every class — which is what happened before any of this existed,
  * and what a first install does.
+ *
+ * A node nothing has labelled stays with the configuration that names
+ * every class, however many of the others have been labelled. It used
+ * not to: the base configuration was narrowed with a nodeSelector for
+ * the complete shape, which a node with no label doesn't match, so
+ * labelling one node took lvmd, and the volumes it serves, away from
+ * every node still waiting to be. A nodeSelector can't say "or has no
+ * such label"; a node affinity can, which is why the narrowing is one.
  *
  * @param built the values so far, used to render the TopoLVM values
  * @param context
@@ -621,6 +634,7 @@ function buildPluginValues(built: any): Record<string, unknown> {
 function buildLvmdValues(built: any, context?: any): Record<string, string> {
   const everyNode = {
     lvmdBaseSelector: JSON.stringify(STORAGE_NODE_SELECTOR),
+    lvmdBaseAffinity: "{}",
     lvmdAdditionalConfigs: "[]",
   };
 
@@ -662,7 +676,8 @@ function buildLvmdValues(built: any, context?: any): Record<string, string> {
     .filter((entry) => entry.deviceClasses.length > 0);
 
   return {
-    lvmdBaseSelector: JSON.stringify(buildShapeSelector(complete)),
+    lvmdBaseSelector: JSON.stringify(STORAGE_NODE_SELECTOR),
+    lvmdBaseAffinity: JSON.stringify(buildCompleteOrUnlabelledAffinity(complete)),
     lvmdAdditionalConfigs: JSON.stringify(additional),
   };
 }

@@ -6,7 +6,9 @@
  * and never checks: the nodeSelectors have to be non-overlapping, or
  * two lvmd DaemonSets land on one node and fight over a single socket.
  * Everything else here is about not offering a node a volume group it
- * hasn't got, which is the thing that crashes it.
+ * hasn't got, which is the thing that crashes it, and about not taking
+ * lvmd away from a node nothing has labelled yet, which takes its
+ * volumes with it.
  */
 import { describe, it, before } from "node:test";
 import assert from "node:assert/strict";
@@ -45,9 +47,72 @@ function render(shapes: Record<string, string>): any[] {
   const { lvmd } = values;
 
   return [
-    { nodeSelector: lvmd.nodeSelector, deviceClasses: lvmd.deviceClasses },
+    { nodeSelector: lvmd.nodeSelector, affinity: lvmd.affinity, deviceClasses: lvmd.deviceClasses },
     ...(lvmd.additionalConfigs ?? []),
   ];
+}
+
+// What marks a storage node, which every configuration selects on
+const STORAGE_LABELS = { "node-role.kubernetes.io/storage-local": "storage-local" };
+
+/**
+ * Whether a configuration's lvmd would be scheduled onto a node with
+ * these labels, as the scheduler decides it: every nodeSelector label
+ * present, and, where there's an affinity, at least one of its terms
+ * matching in full.
+ *
+ * @param entry a configuration from render()
+ * @param labels the node's labels
+ * @returns
+ */
+function lands(entry: any, labels: Record<string, string>): boolean {
+  for (const [key, value] of Object.entries(entry.nodeSelector ?? {})) {
+    if (labels[key] !== value) {
+      return false;
+    }
+  }
+
+  const terms =
+    entry.affinity?.nodeAffinity?.requiredDuringSchedulingIgnoredDuringExecution?.nodeSelectorTerms;
+
+  if (terms === undefined) {
+    return true;
+  }
+
+  return terms.some((term: any) =>
+    term.matchExpressions.every((expression: any) => {
+      const value = labels[expression.key];
+
+      switch (expression.operator) {
+        case "In":
+          return value !== undefined && expression.values.includes(value);
+        case "DoesNotExist":
+          return value === undefined;
+        default:
+          throw new Error(`an operator this test doesn't know: ${expression.operator}`);
+      }
+    }),
+  );
+}
+
+/**
+ * A storage node's labels, with its shape when it has been given one.
+ *
+ * @param shape
+ * @returns
+ */
+function nodeLabels(shape?: string): Record<string, string> {
+  return shape === undefined ? { ...STORAGE_LABELS } : { ...STORAGE_LABELS, [CLASSES_LABEL]: shape };
+}
+
+/**
+ * The classes a configuration offers, sorted.
+ *
+ * @param entry
+ * @returns
+ */
+function offered(entry: any): string[] {
+  return entry.deviceClasses.map((one: any) => String(one.name)).sort();
 }
 
 /**
@@ -69,6 +134,8 @@ describe("a cluster nothing has looked at yet", () => {
     // Which is the behaviour from before any of this existed, and what
     // a first install does
     assert.equal(render({})[0]!.nodeSelector[CLASSES_LABEL], undefined);
+    assert.deepEqual(render({})[0]!.affinity, {});
+    assert.ok(lands(render({})[0], nodeLabels()));
   });
 });
 
@@ -94,8 +161,10 @@ describe("a cluster of unlike machines", () => {
     assert.equal(render(shapes).length, new Set(Object.values(shapes)).size);
   });
 
-  it("gives no two configurations the same nodeSelector", () => {
-    const selectors = render(shapes).map((entry) => JSON.stringify(entry.nodeSelector));
+  it("gives no two configurations the same selection", () => {
+    const selectors = render(shapes).map((entry) =>
+      JSON.stringify([entry.nodeSelector, entry.affinity]),
+    );
 
     assert.equal(
       new Set(selectors).size,
@@ -104,25 +173,19 @@ describe("a cluster of unlike machines", () => {
     );
   });
 
-  it("offers each lvmd only the classes those nodes have", () => {
-    for (const entry of render(shapes)) {
-      const shape = entry.nodeSelector[CLASSES_LABEL];
-      const offered = entry.deviceClasses.map((one: any) => String(one.name)).sort();
-      const has = shape !== undefined ? readShape(shape).sort() : catalogue().sort();
+  it("serves every node with exactly one configuration, offering only what the node has", () => {
+    for (const [node, shape] of Object.entries(shapes)) {
+      const matching = render(shapes).filter((entry) => lands(entry, nodeLabels(shape)));
 
-      assert.deepEqual(offered, has, `the ${shape ?? "(every node)"} lvmd`);
+      assert.equal(matching.length, 1, `node ${node} matched ${matching.length}`);
+      assert.deepEqual(offered(matching[0]), readShape(shape).sort(), `node ${node}`);
     }
   });
 
-  it("serves every node with exactly one configuration", () => {
-    for (const [node, shape] of Object.entries(shapes)) {
-      const matching = render(shapes).filter(
-        (entry) =>
-          entry.nodeSelector[CLASSES_LABEL] === undefined ||
-          entry.nodeSelector[CLASSES_LABEL] === shape,
-      );
-
-      assert.equal(matching.length, 1, `node ${node} matched ${matching.length}`);
+  it("puts no lvmd on a node that isn't a storage node", () => {
+    for (const entry of render(shapes)) {
+      assert.equal(lands(entry, {}), false);
+      assert.equal(lands(entry, { [CLASSES_LABEL]: "hdd.ssd" }), false);
     }
   });
 
@@ -146,6 +209,36 @@ describe("a cluster of unlike machines", () => {
         assert.ok(groups.has(String(one["volume-group"])), String(one["volume-group"]));
       }
     }
+  });
+});
+
+describe("a cluster where only some nodes have been labelled", () => {
+  // What adding one unlike machine to a cluster installed before the
+  // labels existed looks like: the new node is labelled by the bundles
+  // run against it, and the rest are still waiting for theirs
+  const shapes: Record<string, string> = { new: "hdd.ssd" };
+
+  it("keeps a node with no label on the lvmd that offers every class", () => {
+    const matching = render(shapes).filter((entry) => lands(entry, nodeLabels()));
+
+    assert.equal(matching.length, 1, "exactly one lvmd, or the node loses its volumes or fights over a socket");
+    assert.deepEqual(offered(matching[0]), catalogue().sort());
+  });
+
+  it("still gives the labelled node only what it has", () => {
+    const matching = render(shapes).filter((entry) => lands(entry, nodeLabels("hdd.ssd")));
+
+    assert.equal(matching.length, 1);
+    assert.deepEqual(offered(matching[0]), ["hdd", "ssd"]);
+  });
+
+  it("does the same when the labelled node is one with every class", () => {
+    const complete = buildShape(catalogue());
+    const configurations = render({ new: complete });
+
+    assert.equal(configurations.length, 1);
+    assert.ok(lands(configurations[0], nodeLabels()));
+    assert.ok(lands(configurations[0], nodeLabels(complete)));
   });
 });
 
