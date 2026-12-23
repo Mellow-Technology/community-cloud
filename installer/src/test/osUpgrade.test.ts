@@ -205,6 +205,51 @@ describe("a kernel that stops containers signalling", () => {
     assert.equal(on("7.0.0-48-generic", "2.4.3"), 0);
   });
 
+  it("says when a profile written by hand has outlived the fix, without failing", () => {
+    const profile = makeTempDirectory("own-profile");
+
+    try {
+      const path = join(profile.path, "cri-containerd.apparmor.d");
+      writeFileSync(path, "signal (send,receive) peer=cri-containerd.apparmor.d//&unconfined,\n");
+
+      const withOwnProfile = shellOf(find(ContainerSignalsCommands, "verify-container-signals"))
+        .replace("$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_unconfined 2>/dev/null)", "1")
+        .replaceAll("/etc/apparmor.d/cri-containerd.apparmor.d", path);
+      const said = (kernel: string, containerd: string) =>
+        runWith(
+          { uname: `echo ${kernel}`, sudo: `echo 'containerd github.com/k3s-io/containerd/v2 v${containerd}-k3s1 abc'` },
+          withOwnProfile,
+        );
+
+      // A containerd with the fix: the file is only in the way
+      for (const fixed of ["2.3.8", "2.3.10", "2.4.3"]) {
+        const result = said("7.0.0-48-generic", fixed);
+        assert.equal(result.status, 0, fixed);
+        assert.match(result.stdout, /is still here from before/, fixed);
+        assert.match(result.stdout, /sudo rm /, fixed);
+      }
+
+      // One without: the file is what's keeping Postgres running
+      for (const unfixed of ["2.3.7", "2.4.2", "2.2.10"]) {
+        const result = said("7.0.0-48-generic", unfixed);
+        assert.equal(result.status, 0, unfixed);
+        assert.match(result.stdout, /Nothing known to be wrong/, unfixed);
+      }
+    } finally {
+      profile.remove();
+    }
+  });
+
+  it("says nothing about a profile on a node that has none of its own", () => {
+    const result = runWith(
+      { uname: "echo 7.0.0-48-generic", sudo: "echo 'containerd github.com/k3s-io/containerd/v2 v2.3.8-k3s1 abc'" },
+      verify,
+    );
+
+    assert.equal(result.status, 0);
+    assert.match(result.stdout, /Nothing known to be wrong/);
+  });
+
   it("is checked once K3s has been installed, so the upgrade that fixes it is reached", () => {
     // install and add-node run os-updates first. A node failing it
     // there would stop before the k3s bundle could put it right

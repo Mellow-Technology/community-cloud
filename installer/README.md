@@ -2018,7 +2018,10 @@ a node that has the problem, and stop there if it still does.
 A node with a corrected profile of its own at
 `/etc/apparmor.d/cri-containerd.apparmor.d` is let through, and should
 have that file removed once its K3s is upgraded, or it goes on being used
-in place of containerd's.
+in place of containerd's. `doctor` and the `k3s` bundle say so when they
+find one on a node whose containerd has the fix, without failing on it.
+Removing the file is enough: containerd's own profile takes over the
+next time the node restarts.
 
 ### What it doesn't do
 
