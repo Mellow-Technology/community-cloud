@@ -37,7 +37,17 @@ const CONFIG = configFrom({
 
 // What the install does to build the cluster itself, as opposed to
 // what it does to a machine
-const CLUSTER_WIDE = ["nebula-network", "placement", "cilium", "gateway", "helm", "helm-charts", "dns", "cluster"];
+const CLUSTER_WIDE = [
+  "nebula-network",
+  "placement",
+  "cluster-dns",
+  "cilium",
+  "gateway",
+  "helm",
+  "helm-charts",
+  "dns",
+  "cluster",
+];
 
 // The bundles whose install also sets something up for the whole
 // cluster, and the part of each that's about one node

@@ -35,6 +35,7 @@ import { DrainCommands } from "./Drain.ts";
 import { K3sUninstallCommands, NodeRemovedCommands } from "./Uninstall.ts";
 import { CleanCommands, StorageRemoveCommands } from "./Clean.ts";
 import { DnsCommands } from "./Dns.ts";
+import { ClusterDnsCommands, NodeNamesCommands } from "./ClusterDns.ts";
 import { PlacementCommands } from "./Placement.ts";
 import {
   ContainerSignalsCommands,
@@ -203,6 +204,11 @@ const builtInBundles: BundleDefinition[] = [
     name: "cluster",
     description: "Record this cluster's configuration in the cluster itself",
     commands: ClusterConfigCommands,
+  },
+  {
+    name: "cluster-dns",
+    description: "Run CoreDNS in every zone, each answering its own zone's lookups, from the control plane",
+    commands: ClusterDnsCommands,
   },
   {
     name: "cluster-online",
@@ -424,6 +430,14 @@ const builtInBundles: BundleDefinition[] = [
     name: "network",
     description: "Set kernel networking properties, including BBR congestion control",
     commands: NetworkingCommands,
+  },
+  {
+    name: "node-names",
+    description: "List every node's name and address for CoreDNS to answer with, from the control plane",
+    commands: NodeNamesCommands,
+    // Its one check is cluster-dns's, which asks whether any node is
+    // missing from the list
+    checkedBy: "cluster-dns",
   },
   {
     name: "node-joined",

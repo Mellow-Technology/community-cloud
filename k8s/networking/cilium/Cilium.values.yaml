@@ -30,6 +30,15 @@ MTU: {{ .Values.meshMtu }}
 # and the gateway's ARP announcements can't drift apart.
 devices: {{ .Values.networkDevices | quote }}
 
+# Send a Service's traffic to the endpoints Kubernetes marks for the
+# asker's zone, where the Service asks for that with
+# trafficDistribution. Only the cluster's DNS does (see
+# networking/coredns/CoreDNS.yaml), and it's what keeps a lookup from
+# crossing between regions. Without it Cilium picks any endpoint,
+# whatever the Service says. Every other Service is unaffected.
+loadBalancer:
+  serviceTopology: true
+
 bpf:
   masquerade: true
 externalIPs:

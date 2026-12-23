@@ -48,13 +48,17 @@ import { loadPlugins } from "../plugins/registry.ts";
  *  9. lvm            — volume groups, before anything wants storage
  * 10. k3s            — the agent joins, on its mesh address if it has one
  * 11. nodeLabels     — the node described to the cluster
+ * 11a. node-names    — the cluster's nodes listed for CoreDNS again,
+ *                      so the new one can be found by name. Shared by
+ *                      the cluster, and written whole from the nodes
+ *                      there are.
  * 12. build-node     — on a node with the build role, the AppArmor
  *                      profile builds run under. After nodeLabels has
  *                      tainted it, and with it, so a build node is
  *                      never left running builds with AppArmor off
  * 13. gateway-addresses — the pool and the cluster Gateway brought up
  *                     to date, for a gateway node with an address of
- *                     its own. The one cluster-wide step, and only
+ *                     its own. Cluster-wide like node-names, and only
  *                     the part of "gateway" that is about addresses.
  * 14. nvidia-node    — the runtime, which restarts K3s on a node with
  *                      NVIDIA hardware, and the label the cluster's
@@ -84,6 +88,7 @@ export const ADD_NODE_PIPELINE = [
   "lvm",
   "k3s",
   "nodeLabels",
+  "node-names",
   "build-node",
   "gateway-addresses",
   "nvidia-node",
@@ -95,7 +100,11 @@ export const ADD_NODE_PIPELINE = [
 // than the node being added. gateway-addresses has to: a gateway
 // node's address is no use until the pool and the Gateway have it. A
 // test holds the pipeline to this list.
-export const SHARED = ["gateway-addresses"];
+//
+// node-names is the list of nodes CoreDNS answers with, written whole
+// from the nodes there are: the new node can't be found by name until
+// it's on it, and K3s, which used to add it, no longer does.
+export const SHARED = ["gateway-addresses", "node-names"];
 
 /**
  * Options for adding a node.

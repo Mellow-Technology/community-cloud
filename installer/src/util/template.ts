@@ -19,6 +19,7 @@ import { parse } from "@ctrl/golang-template";
 import { parse as parseYaml } from "yaml";
 
 import CloudConfig from "./CloudConfig.ts";
+import { getClusterDnsValues } from "./clusterDns.ts";
 import { GatewayMode, NodeRole } from "./types.ts";
 import { asCiliumDevices } from "./interfaces.ts";
 import { getListenAddresses } from "./gateway.ts";
@@ -379,6 +380,15 @@ export function buildTemplateValues(config: CloudConfig, context?: any) {
 
   if (values.k8sApiPort === undefined) {
     values.k8sApiPort = DEFAULT_K8S_API_PORT;
+  }
+
+  // CoreDNS: how many, how they're spread, and the address and domain
+  // K3s was told. From the nodes' zones unless the configuration's
+  // values say otherwise. See clusterDns.ts.
+  for (const [key, value] of Object.entries(getClusterDnsValues(config))) {
+    if (values[key] === undefined) {
+      values[key] = value;
+    }
   }
 
   // Cilium only answers for a load balancer address on the LAN when
