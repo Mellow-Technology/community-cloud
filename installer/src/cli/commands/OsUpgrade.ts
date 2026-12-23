@@ -125,6 +125,11 @@ const DENIALS =
 // own processes that way, hangs while its pod says it's running.
 const SIGNALS_DENIED_SINCE = "7.0.0-41";
 
+// Where somebody puts a corrected profile of their own. AppArmor loads
+// what's in this directory at boot, ahead of containerd, and the name
+// is the one containerd's own profile goes by.
+const OWN_PROFILE = "/etc/apparmor.d/cri-containerd.apparmor.d";
+
 /**
  * The shell that sets "unfixed" to the version of containerd a node
  * has, when that version's profile has the problem above and nobody has
@@ -138,11 +143,36 @@ const SIGNALS_DENIED_SINCE = "7.0.0-41";
 const FIND_UNFIXED = [
   `at_least() { [ "$(printf '%s\\n%s\\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]; }`,
   "unfixed=",
-  'if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_unconfined 2>/dev/null)" = 1 ] && ! grep -qs "//&unconfined" /etc/apparmor.d/cri-containerd.apparmor.d; then',
+  `if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_unconfined 2>/dev/null)" = 1 ] && ! grep -qs "//&unconfined" ${OWN_PROFILE}; then`,
   "  unfixed=$(sudo /var/lib/rancher/k3s/data/current/bin/containerd --version 2>/dev/null | sed -n 's/.* v\\([0-9][0-9.]*\\).*/\\1/p')",
   '  if [ -n "$unfixed" ] && at_least 2.3.8 "$unfixed"; then case "$unfixed" in 2.4.[012]) ;; *) unfixed= ;; esac; fi',
   "fi",
 ];
+
+/**
+ * The shell that sets "leftover" to the version of containerd a node
+ * has, when that version has the fix and a profile written by hand is
+ * still on the node. Run after FIND_UNFIXED, for at_least.
+ *
+ * The hand-written one was the way round the problem before K3s had a
+ * containerd with the fix, and it goes on being loaded in place of
+ * containerd's own for as long as the file is there: nothing breaks,
+ * but the node is on a copy of a profile from an older containerd that
+ * nothing will ever update.
+ */
+const FIND_LEFTOVER = [
+  "leftover=",
+  `if [ -z "$unfixed" ] && grep -qs "//&unconfined" ${OWN_PROFILE}; then`,
+  "  leftover=$(sudo /var/lib/rancher/k3s/data/current/bin/containerd --version 2>/dev/null | sed -n 's/.* v\\([0-9][0-9.]*\\).*/\\1/p')",
+  '  if [ -n "$leftover" ]; then if at_least 2.3.8 "$leftover"; then case "$leftover" in 2.4.[012]) leftover= ;; esac; else leftover=; fi; fi',
+  "fi",
+];
+
+// How to take the hand-written profile away. Only the file: the copy
+// the kernel has loaded stays until the node restarts, which is when
+// containerd, finding none, loads its own. Unloading it by hand would
+// be pulling a profile out from under every container on the node.
+const LEFTOVER_REMEDY = `Remove the file (sudo rm ${OWN_PROFILE}) and containerd's own takes over the next time the node restarts.`;
 
 // What to do about it, for a message
 const SIGNALS_ADVICE = "Upgrade K3s first, to 1.36.8, 1.37.4 or later.";
@@ -398,6 +428,10 @@ export const ContainerSignalsCommands: CommandSpec[] = [
       ...FIND_UNFIXED,
       "running=$(uname -r)",
       `if [ -n "$unfixed" ] && at_least ${SIGNALS_DENIED_SINCE} "\${running%-*}"; then echo "On kernel $running, AppArmor stops processes in a container signalling each other with K3s's containerd $unfixed, and Postgres hangs. ${SIGNALS_REMEDY}" >&2; exit 1; fi`,
+      ...FIND_LEFTOVER,
+      // Said, not failed on: the hand-written profile works, and a
+      // doctor that fails on a tidy-up is one people stop reading
+      `if [ -n "$leftover" ]; then echo "K3s's containerd $leftover has the fix for containers signalling each other, and ${OWN_PROFILE} is still here from before it did, being used in place of containerd's own. ${LEFTOVER_REMEDY}"; exit 0; fi`,
       'echo "Nothing known to be wrong with this kernel and containerd"',
     ],
     remedy: false,
