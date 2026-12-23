@@ -1,0 +1,20 @@
+# The SeaweedFS operator's Helm values.
+#
+# It runs the cluster in SeaweedFS.yaml, and makes the buckets and
+# keys applications ask for.
+
+# Beside an API server when there's room. The operator holds a lease
+# there, renewed every few seconds, and stops and starts again when it
+# can't reach it, which on a cluster with nodes far apart is every
+# blip in the link for one that landed a long way off. Only the
+# operator: where SeaweedFS itself runs is SeaweedFS.yaml's business.
+# Preferred, not required, so a control plane with no room doesn't
+# leave it unscheduled.
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists

@@ -1,0 +1,15 @@
+# The Tailscale operator's Helm values.
+
+operatorConfig:
+  # Beside an API server when there's room: the operator watches it
+  # for the Services and ProxyGroups it serves, and on a cluster with
+  # nodes far apart one a long way off restarts when the link drops.
+  # Preferred, not required.
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists

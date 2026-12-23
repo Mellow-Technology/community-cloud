@@ -52,3 +52,37 @@ config:
 crds:
   enabled: true
   keep: true
+
+# Beside an API server when there's room. The controller and the CA
+# injector hold a lease there that they renew every few seconds, and
+# stop and start again when they can't; the webhook is asked by the
+# API server before a Certificate is let in. On a cluster with nodes
+# far apart, a slow or dropped link to the API server is restarts for
+# the first two and a wait for the third. Preferred, not required, so
+# a control plane with no room doesn't leave them unscheduled.
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+webhook:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists
+cainjector:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists

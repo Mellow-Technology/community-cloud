@@ -524,7 +524,8 @@ const builtInPackages: PackageDefinition[] = [
     requires: ["cert-manager", "topolvm"],
 
     // No chart: the RabbitMQ team publishes the operators as plain
-    // manifests, vendored here at pinned versions
+    // manifests, vendored here at pinned versions, with one addition
+    // each that their headers describe
     manifests: {
       // cc-office, for the shared cluster, which goes in it
       before: ["embed://apps/office/Office.namespace.yaml"],
@@ -553,6 +554,7 @@ const builtInPackages: PackageDefinition[] = [
     // also upgrade the operator under every Redis in the cluster
     version: "0.24.0",
     namespace: CLUSTER_NAMESPACE,
+    valuesFile: "embed://database/Redis/RedisOperator.values.yaml",
 
     // The Redis asks for "cc-local-ssd-fast", as the databases do
     requires: ["topolvm"],
@@ -599,6 +601,7 @@ const builtInPackages: PackageDefinition[] = [
     // also upgrade the operator under the database it's about to use
     version: "26.10.2",
     namespace: CLUSTER_NAMESPACE,
+    valuesFile: "embed://database/MariaDB/MariaDBOperator.values.yaml",
 
     // Community Cloud's databases are Postgres, through CloudNativePG.
     // This is for the applications that only speak MySQL — ProjectSend
@@ -1321,6 +1324,7 @@ const builtInPackages: PackageDefinition[] = [
     // buckets, and the keys to them — are among the newest.
     version: "0.1.43",
     namespace: "seaweedfs",
+    valuesFile: "embed://storage/SeaweedFS/SeaweedFSOperator.values.yaml",
 
     // Not "seaweedfs", which is what the SeaweedFS chart this replaced
     // was installed as. Upgrading that release to this chart would have
@@ -1573,6 +1577,7 @@ const builtInPackages: PackageDefinition[] = [
     description: "Exposes cluster services on a tailnet",
     chart: { repo: "https://pkgs.tailscale.com/helmcharts", name: "tailscale-operator" },
     namespace: "tailscale",
+    valuesFile: "embed://networking/tailscale/Tailscale.values.yaml",
   },
 ];
 

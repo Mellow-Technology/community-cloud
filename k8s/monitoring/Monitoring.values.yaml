@@ -233,6 +233,19 @@ grafana:
 prometheusOperator:
   nodeSelector:
     node-role.kubernetes.io/worker: worker
+  # Beside an API server when there's room, among the workers the
+  # selector above allows: the operator watches the API server for
+  # everything it does, and on a cluster with nodes far apart one a
+  # long way from it restarts when the link drops. Preferred, so a
+  # control plane that isn't a worker changes nothing.
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists
   admissionWebhooks:
     deployment:
       nodeSelector:
