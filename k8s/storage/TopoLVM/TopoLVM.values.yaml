@@ -44,9 +44,15 @@ lvmd:
   #
   # Every storage node, until the cluster knows better. Once nodes are
   # labelled with the classes they actually have volume groups for,
-  # this narrows to the nodes that have all of them and the rest are
-  # served by additionalConfigs.
+  # the affinity narrows this to the nodes that have all of them, and
+  # the rest are served by additionalConfigs.
+  #
+  # A node with no label yet stays here too. Nothing knows what it has
+  # until the lvm and nodeLabels bundles have been run against it, and
+  # leaving it out would take lvmd, and every volume on the node, away
+  # the moment some other node was labelled.
   nodeSelector: {{ .Values.lvmdBaseSelector }}
+  affinity: {{ .Values.lvmdBaseAffinity }}
 
   # One extra lvmd per combination of device classes found in the
   # cluster, each naming only the classes those nodes can serve.

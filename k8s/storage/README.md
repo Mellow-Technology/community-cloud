@@ -425,6 +425,9 @@ community-cloud run-bundle helm-charts <node> cc.config.json
 
 A cluster where nothing has been labelled yet — a first install —
 offers every node every class, which is the behaviour from before this
-existed. When a node's shape does change it moves between lvmd
+existed. So does a node nothing has labelled in a cluster where others
+have been: it stays on the lvmd that names every class until the
+bundles above are run against it, so labelling one node never takes
+lvmd, and the volumes it serves, away from the rest. When a node's shape does change it moves between lvmd
 DaemonSets, and `topolvm-node` will crash once or twice while the
 socket is absent before reconnecting on its own.

@@ -110,6 +110,38 @@ export function buildShapeSelector(shape: string): Record<string, string> {
 }
 
 /**
+ * The node affinity for the lvmd that names every class: the nodes
+ * labelled as having them all, and the nodes with no label yet.
+ *
+ * The second half is what a nodeSelector can't say. A node is only
+ * labelled once the lvm and nodeLabels bundles have been run against
+ * it, and until then nothing knows what it has, so it keeps the
+ * configuration it has had since before there were labels. Without
+ * it, the first node to be labelled would take lvmd away from all the
+ * others.
+ *
+ * Neither half matches a node labelled with some other shape, so this
+ * and the selectors from buildShapeSelector never pick the same node,
+ * which the TopoLVM chart requires and doesn't check.
+ *
+ * @param complete the shape of a node with every class
+ * @returns
+ */
+export function buildCompleteOrUnlabelledAffinity(complete: string): Record<string, unknown> {
+  return {
+    nodeAffinity: {
+      requiredDuringSchedulingIgnoredDuringExecution: {
+        // Terms are alternatives: a node matching either is taken
+        nodeSelectorTerms: [
+          { matchExpressions: [{ key: CLASSES_LABEL, operator: "In", values: [complete] }] },
+          { matchExpressions: [{ key: CLASSES_LABEL, operator: "DoesNotExist" }] },
+        ],
+      },
+    },
+  };
+}
+
+/**
  * The shape of each storage node in the cluster, as an earlier
  * command found it.
  *
