@@ -43,6 +43,54 @@ defaultRules:
     kubeSchedulerRecording: false
 
 # -------------------------------------------------------------------
+# K3s's one process, scraped once
+# -------------------------------------------------------------------
+# K3s runs the API server, its datastore, the scheduler and the kubelet
+# in one process, and that process answers with all of their metrics
+# wherever it's asked. The chart asks twice: the "apiserver" job
+# through the kubernetes Service, and the "kubelet" job on every node.
+# On a server the second is a copy of the first, tens of thousands of
+# series that no rule or dashboard reads from the kubelet job, and
+# they were half of what Prometheus held in memory.
+#
+# So the kubelet job drops the control plane's metrics and keeps the
+# kubelet's own, and the "apiserver" job is where the control plane's
+# come from, which is where the chart's rules and dashboards look.
+#
+# Setting either list replaces the chart's, so each starts with the
+# chart's own entry, word for word.
+kubelet:
+  serviceMonitor:
+    metricRelabelings:
+      # The chart's: fewer buckets for the kubelet's storage operations
+      - action: drop
+        sourceLabels: [__name__, le]
+        regex: (csi_operations|storage_operation_duration)_seconds_bucket;(0.25|2.5|15|25|120|600)(\.0)?
+      # Ours: what belongs to the API server, its datastore (etcd's
+      # client metrics, and kine's where the datastore is SQLite), the
+      # scheduler and the API extensions server
+      - action: drop
+        sourceLabels: [__name__]
+        regex: (apiserver|etcd|scheduler|kine|apiextensions)_.*
+
+kubeApiServer:
+  serviceMonitor:
+    metricRelabelings:
+      # The chart's: fewer buckets for the request durations
+      - action: drop
+        sourceLabels: [__name__, le]
+        regex: (etcd_request|apiserver_request_slo|apiserver_request_sli|apiserver_request)_duration_seconds_bucket;(0\.15|0\.2|0\.3|0\.35|0\.4|0\.45|0\.6|0\.7|0\.8|0\.9|1\.25|1\.5|1\.75|2|3|3\.5|4|4\.5|6|7|8|9|15|20|40|45|50)(\.0)?
+      # Ours: the histograms nothing reads. Each is a series for every
+      # bucket of every resource and verb, and none of the chart's
+      # rules or dashboards, or ours, uses one. Their _sum and _count
+      # stay, so a rate or an average latency still works.
+      # apiserver_request_sli_duration_seconds_bucket is not here:
+      # the chart's API server availability rules are built on it.
+      - action: drop
+        sourceLabels: [__name__]
+        regex: (etcd_request_duration_seconds|apiserver_request_duration_seconds|apiserver_watch_list_duration_seconds|apiserver_request_body_size_bytes|apiserver_watch_cache_read_wait_seconds|apiserver_response_sizes|apiserver_watch_events_sizes|scheduler_plugin_execution_duration_seconds)_bucket
+
+# -------------------------------------------------------------------
 # Prometheus
 # -------------------------------------------------------------------
 prometheus:

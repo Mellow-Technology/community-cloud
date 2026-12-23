@@ -234,6 +234,92 @@ describe("what Prometheus does", async () => {
     }
   });
 
+  it("takes the control plane's metrics from the apiserver job, and not again from every kubelet", () => {
+    // K3s answers with all of them on both. The kubelet job's copy is
+    // the one nothing reads.
+    const drops = values.kubelet.serviceMonitor.metricRelabelings.filter((each: any) => each.action === "drop");
+    const dropped = (name: string) =>
+      drops.some(
+        (each: any) => each.sourceLabels.length === 1 && new RegExp(`^(?:${each.regex})$`).test(name),
+      );
+
+    for (const name of [
+      "apiserver_request_total",
+      "apiserver_request_duration_seconds_bucket",
+      "etcd_request_duration_seconds_bucket",
+      "scheduler_plugin_execution_duration_seconds_bucket",
+      "kine_sql_time_seconds_bucket",
+      "apiextensions_openapi_v3_regeneration_count",
+    ]) {
+      assert.ok(dropped(name), name);
+    }
+
+    // The kubelet's own, which the chart's rules and dashboards read
+    // from this job
+    for (const name of [
+      "kubelet_running_pods",
+      "kubelet_pleg_relist_duration_seconds_bucket",
+      "kubelet_volume_stats_used_bytes",
+      "storage_operation_duration_seconds_bucket",
+      "rest_client_requests_total",
+      "up",
+    ]) {
+      assert.ok(!dropped(name), name);
+    }
+  });
+
+  it("drops the API server's unread histograms and keeps what the chart's rules are built on", () => {
+    const drops = values.kubeApiServer.serviceMonitor.metricRelabelings.filter(
+      (each: any) => each.action === "drop" && each.sourceLabels.length === 1,
+    );
+    const dropped = (name: string) => drops.some((each: any) => new RegExp(`^(?:${each.regex})$`).test(name));
+
+    for (const name of [
+      "etcd_request_duration_seconds_bucket",
+      "apiserver_request_duration_seconds_bucket",
+      "apiserver_watch_list_duration_seconds_bucket",
+      "apiserver_response_sizes_bucket",
+    ]) {
+      assert.ok(dropped(name), name);
+    }
+
+    for (const name of [
+      // The API server availability and burn rate rules
+      "apiserver_request_sli_duration_seconds_bucket",
+      "apiserver_request_sli_duration_seconds_count",
+      "apiserver_request_total",
+      // Rates and averages of the dropped ones
+      "apiserver_request_duration_seconds_sum",
+      "apiserver_request_duration_seconds_count",
+      "etcd_request_duration_seconds_count",
+      // The API server dashboard
+      "workqueue_depth",
+      "workqueue_queue_duration_seconds_bucket",
+    ]) {
+      assert.ok(!dropped(name), name);
+    }
+  });
+
+  it("keeps the chart's own relabelling, which setting a list replaces", () => {
+    // Each of ours starts with the chart's entry: the one that thins
+    // buckets by their "le"
+    for (const job of ["kubelet", "kubeApiServer"]) {
+      const [first] = values[job].serviceMonitor.metricRelabelings;
+      assert.deepEqual(first.sourceLabels, ["__name__", "le"], job);
+      assert.equal(first.action, "drop", job);
+    }
+  });
+
+  it("is watched for running out of memory, and for the series that get it there", () => {
+    const [rules] = render(config, "embed://monitoring/Monitoring.rules.yaml");
+    const group = rules.spec.groups.find((each: any) => each.name === "prometheus");
+    const alerts: any = Object.fromEntries(group.rules.map((rule: any) => [rule.alert, rule.expr]));
+
+    assert.match(alerts.PrometheusMemoryNearLimit, /container_memory_working_set_bytes\{container="prometheus"\}/);
+    assert.match(alerts.PrometheusMemoryNearLimit, /kube_pod_container_resource_limits/);
+    assert.match(alerts.PrometheusManySeries, /prometheus_tsdb_head_series > 200000/);
+  });
+
   it("keeps node-exporter off public addresses", () => {
     assert.equal(values["prometheus-node-exporter"].service.listenOnAllInterfaces, false);
   });
