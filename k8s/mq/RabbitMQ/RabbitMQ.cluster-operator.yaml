@@ -1,13 +1,19 @@
 # The RabbitMQ Cluster Operator, v2.23.1, from the RabbitMQ team.
 #
-# Vendored unchanged from the release's cluster-operator.yml:
+# Vendored from the release's cluster-operator.yml:
 # https://github.com/rabbitmq/cluster-operator/releases/tag/v2.23.1
 # The project publishes no Helm chart of its own, so this is how it's
 # installed. Applied server-side by the rabbitmq-operator package: its
 # CRD is too large for the annotation a client-side apply keeps.
 #
+# One addition: the operator's Deployment prefers a node with an API
+# server, under a comment saying it was added here. Nothing else
+# differs from the release's file.
+#
 # To upgrade, replace everything below this comment with a newer
-# release's file and change the version above.
+# release's file, change the version above, and put that affinity
+# back. A test in installer/src/test/operatorPlacement.test.ts fails
+# while it's missing.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -6025,6 +6031,19 @@ spec:
         - mountPath: /tmp/k8s-webhook-server/serving-certs
           name: cluster-operator-webhook-certs
           readOnly: true
+      # Added here, not upstream's: beside an API server when there's
+      # room. The operator holds a lease there and stops and starts
+      # again when it can't renew it, which on a cluster with nodes
+      # far apart is every blip in the link for one that landed a
+      # long way off. Preferred, not required.
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            preference:
+              matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists
       securityContext:
         runAsNonRoot: true
         seccompProfile:

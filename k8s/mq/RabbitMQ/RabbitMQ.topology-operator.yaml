@@ -1,7 +1,7 @@
 # The RabbitMQ Messaging Topology Operator, v1.20.4, from the RabbitMQ
 # team.
 #
-# Vendored unchanged from the release's
+# Vendored from the release's
 # messaging-topology-operator-with-certmanager.yaml:
 # https://github.com/rabbitmq/messaging-topology-operator/releases/tag/v1.20.4
 # The cert-manager variant, since cert-manager is in every cluster and
@@ -10,8 +10,14 @@
 # runs, so an application asks for its own vhost and credentials the
 # way it asks for a bucket.
 #
+# One addition: the operator's Deployment prefers a node with an API
+# server, under a comment saying it was added here. Nothing else
+# differs from the release's file.
+#
 # To upgrade, replace everything below this comment with a newer
-# release's file and change the version above.
+# release's file, change the version above, and put that affinity
+# back. A test in installer/src/test/operatorPlacement.test.ts fails
+# while it's missing.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -2511,6 +2517,19 @@ spec:
         - mountPath: /tmp/k8s-metrics-server/metrics-certs
           name: metrics-certs
           readOnly: true
+      # Added here, not upstream's: beside an API server when there's
+      # room. The operator holds a lease there and stops and starts
+      # again when it can't renew it, which on a cluster with nodes
+      # far apart is every blip in the link for one that landed a
+      # long way off. Preferred, not required.
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            preference:
+              matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists
       securityContext:
         runAsNonRoot: true
         seccompProfile:

@@ -106,6 +106,7 @@ tidying up by hand.
 
 | File | What it is |
 |---|---|
+| `SeaweedFS/SeaweedFSOperator.values.yaml` | The operator's Helm values: it prefers a node with an API server. |
 | `SeaweedFS/SeaweedFS.namespace.yaml` | Its namespace, labelled so the cluster Gateway takes its listeners. |
 | `SeaweedFS/SeaweedFS.yaml` | The cluster, as a `Seaweed` resource, and the grant saying which namespaces may keep buckets in it. |
 | `SeaweedFS/SeaweedFS.network.yaml` | S3 on `values.domain.storage`, through the cluster Gateway. |

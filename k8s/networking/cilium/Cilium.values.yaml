@@ -51,6 +51,19 @@ operator:
   # Restart the operator when the configuration it reads changes, as
   # rollOutCiliumPods below does for the agents
   rollOutPods: true
+  # Beside an API server when there's room. The operator holds a lease
+  # there and hands out pod addresses by watching it, and on a cluster
+  # with nodes far apart one a long way from it restarts when the link
+  # drops. Preferred, not required. Helm adds this to the chart's own
+  # rule against two operators on a node, and doesn't replace it.
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists
   prometheus:
     enabled: true
   dashboards:

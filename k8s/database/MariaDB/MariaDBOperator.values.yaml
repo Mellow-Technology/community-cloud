@@ -1,0 +1,35 @@
+# The MariaDB operator's Helm values.
+#
+# It runs the one MariaDB in cc-office (apps/office/MariaDB.yaml).
+
+# Beside an API server when there's room, as CloudNativePG's operator
+# is and for the same reason; see Postgres/CloudNativePG.values.yaml.
+# Its webhook is asked by the API server before a MariaDB is let in,
+# and its certificate controller holds a lease there too, so they go
+# with it.
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+webhook:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists
+certController:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists

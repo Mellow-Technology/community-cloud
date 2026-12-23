@@ -8,3 +8,19 @@
 monitoring:
   grafanaDashboard:
     create: true
+
+# Beside an API server when there's room. The operator holds a lease
+# there, renewed every few seconds, and stops and starts again when it
+# can't reach it. On a cluster with nodes far apart, one that landed
+# a long way from the API server restarted with every blip in the
+# link, and while it's down no Postgres is failed over or reconciled.
+# Preferred, not required, so a control plane with no room doesn't
+# leave it unscheduled.
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists

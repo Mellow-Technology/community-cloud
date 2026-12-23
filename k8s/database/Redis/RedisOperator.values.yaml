@@ -1,0 +1,14 @@
+# The Redis operator's Helm values.
+#
+# It runs the one Redis in cc-office (apps/office/RedisStandalone.yaml).
+
+# Beside an API server when there's room, as CloudNativePG's operator
+# is and for the same reason; see Postgres/CloudNativePG.values.yaml
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists

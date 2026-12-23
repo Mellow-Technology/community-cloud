@@ -204,8 +204,13 @@ k8s/
 │   └── sites.crd.yaml           # Meant for sites; currently a copy of the old Webapp draft
 ├── database/ClickHouse/
 │   └── ClickHouseOperator.values.yaml  # The ClickHouse operator
+├── database/MariaDB/
+│   └── MariaDBOperator.values.yaml     # The MariaDB operator
 ├── database/Postgres/
+│   ├── CloudNativePG.values.yaml       # The Postgres operator
 │   └── PostGISCluster.yaml      # PostGIS cluster (30Gi), applied by hand
+├── database/Redis/
+│   └── RedisOperator.values.yaml       # The Redis operator
 ├── k3s-config/README.md         # Placeholder: the installer generates K3s's configuration
 ├── operators/cirrus/            # Cirrus: the WebApplication CRD, its RBAC, Deployment and webhook route
 ├── mq/
@@ -215,12 +220,13 @@ k8s/
 │   ├── cilium/
 │   │   ├── Cilium.values.yaml   # Cilium Helm values
 │   │   └── gateway/             # The community-cloud namespace and cc-letsencrypt-web-gateway, made by the gateway bundle
-│   └── tailscale/               # A Tailscale proxy, applied by hand; the operator is the tailscale-operator package
+│   └── tailscale/               # The tailscale-operator package's values, and a Tailscale proxy applied by hand
 ├── storage/                     # Storage infrastructure
 │   ├── StorageClass/            # cc-local-ssd-fast (default) and cc-local-ssd-sata
 │   ├── TopoLVM/
 │   │   └── TopoLVM.values.yaml  # TopoLVM values, and the device classes
 │   ├── SeaweedFS/
+│   │   ├── SeaweedFSOperator.values.yaml  # The SeaweedFS operator's Helm values
 │   │   ├── SeaweedFS.namespace.yaml  # Its namespace, labelled for the cluster Gateway
 │   │   ├── SeaweedFS.yaml            # The SeaweedFS cluster, and which namespaces may keep buckets
 │   │   └── SeaweedFS.network.yaml    # S3 on values.domain.storage

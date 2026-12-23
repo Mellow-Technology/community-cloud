@@ -62,7 +62,7 @@ k8s/
 │   └── twenty/        # Twenty CRM
 ├── certs/             # cert-manager and the cluster's issuer
 ├── crd/               # Community Cloud's own custom resources
-├── database/          # The operators' values: Postgres/ for CloudNativePG, ClickHouse/
+├── database/          # The operators' values: Postgres/ for CloudNativePG, ClickHouse/, MariaDB/, Redis/
 ├── k3s-config/        # Placeholder: the installer generates K3s's configuration
 ├── nodes/             # Files written onto nodes as they are: apparmor/ for build nodes
 ├── operators/         # Community Cloud's own operators: Cirrus
@@ -86,6 +86,7 @@ k8s/
 | `coredns/CoreDNS.yaml` | The cluster's DNS, in place of K3s's: a CoreDNS for each zone the nodes are in, held to one a zone, behind the `kube-dns` Service on the address K3s gives pods. The Service asks for lookups to stay in the asker's zone, which `loadBalancer.serviceTopology` in Cilium's values makes Cilium follow. Applied by the `cluster-dns` bundle. |
 | `cilium/gateway/Gateway.namespace.yaml` | `community-cloud`, for what runs the cluster: the Gateway, operators without a namespace of their own, and Headlamp. Labelled so Headlamp's ListenerSet may attach. |
 | `cilium/gateway/Gateway.yaml` | The cluster's Gateway, `cc-letsencrypt-web-gateway`, served by Cilium's Envoy. Made by the `gateway` bundle, after its namespace. Uses `allowedListeners` so only namespaces labelled `whereWereGoing=weDontNeedRoads` may attach listeners. |
+| `tailscale/Tailscale.values.yaml` | The Tailscale operator's Helm values, for the `tailscale-operator` package. |
 | `tailscale/Tailscale.proxy.yaml` | A Tailscale ingress ProxyGroup, for reaching cluster services over a tailnet. Needs the `tailscale-operator` package, and is applied by hand. |
 
 Cilium replaces a good deal of what K3s ships with. The installer
@@ -143,7 +144,21 @@ Community Cloud's own operators, as the installer applies them.
 
 | File | What it is |
 |---|---|
+| `Postgres/CloudNativePG.values.yaml` | CloudNativePG's Helm values. |
+| `ClickHouse/ClickHouseOperator.values.yaml` | The ClickHouse operator's Helm values. |
+| `MariaDB/MariaDBOperator.values.yaml` | The MariaDB operator's Helm values. |
+| `Redis/RedisOperator.values.yaml` | The Redis operator's Helm values. |
 | `Postgres/PostGISCluster.yaml` | A CloudNativePG cluster with PostGIS, in `default`. Applied by hand; the applications' `cc-postgres` is in `apps/office/`. |
+
+Every operator the installer runs prefers a node with an API server:
+these four, cert-manager, the RabbitMQ and SeaweedFS operators, the
+Prometheus operator, Cilium's, Tailscale's and Cirrus. An operator
+holds a lease in the API server and restarts when it can't renew it,
+so on a cluster with nodes far apart one that lands a long way from
+the API server restarts with every blip in the link. It's a
+preference, so a control plane with no room changes nothing. The
+Mattermost operator is the exception: its chart has no setting for
+it.
 
 CloudNativePG is used for every Postgres in the cluster, including the
 ones charts would otherwise bundle themselves. One way of running
