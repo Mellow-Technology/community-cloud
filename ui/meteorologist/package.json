@@ -1,6 +1,6 @@
 {
   "name": "meteorologist",
-  "version": "0.32.0",
+  "version": "0.33.0",
   "private": true,
   "description": "Community Cloud's web interface",
   "license": "AGPL-3.0-or-later",
