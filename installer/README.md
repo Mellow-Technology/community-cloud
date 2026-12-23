@@ -1485,6 +1485,25 @@ readable by every user (`644`); to tighten it, remove
 `K3S_KUBECONFIG_MODE` from `/etc/systemd/system/k3s.service.env` on the
 server and restart K3s.
 
+### Hubble UI
+
+Cilium's values install Hubble UI with no replicas. It's a tool for
+looking into a problem, its backend holds several hundred megabytes
+while it runs, and nothing depends on it: Meteorologist's network map
+and `hubble observe` both use Hubble Relay, which stays running.
+
+```bash
+community-cloud hubble-ui cc.config.json          # start it, and say how to reach it
+community-cloud hubble-ui cc.config.json --stop   # stop it again
+```
+
+Starting it scales its Deployment to one and prints the
+`kubectl port-forward` that reaches it. It has no sign-in of its own
+and shows every connection in the cluster, so it isn't given a route.
+
+It stays up until it's stopped, or until the `cilium` bundle is next
+run, which puts it back to none. It doesn't stop itself on a timer.
+
 ### DNS inside the cluster
 
 K3s runs one CoreDNS pod, wherever it lands. In a cluster across

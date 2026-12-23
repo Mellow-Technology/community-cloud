@@ -27,6 +27,7 @@ import { PreflightCommands } from "./Preflight.ts";
 import { ClusterConfigCommands } from "./ClusterConfig.ts";
 import { HelmInstallCommands } from "./Helm.install.ts";
 import { HelmCommands, buildPackagesBundle, buildSinglePackageBundle } from "./Helm.ts";
+import { HubbleUiCommands } from "./HubbleUi.ts";
 import { PackageRecordCommands } from "./PackageRecord.ts";
 import { RegistryCommands } from "./Registries.ts";
 import { NebulaCommands } from "./Nebula.ts";
@@ -248,6 +249,16 @@ const builtInBundles: BundleDefinition[] = [
     name: "gateway",
     description: "Give the cluster a way in from outside, from the control plane",
     commands: GatewayCommands,
+  },
+  // What the "hubble-ui" command runs. Run by name it starts Hubble
+  // UI; the command is what can also stop it. Optional, because its
+  // check is that Hubble UI is installed, and a cluster whose Cilium
+  // values turn it off is a fine cluster.
+  {
+    name: "hubble-ui",
+    description: "Start Hubble UI, which is installed stopped. The hubble-ui command also stops it and says how to reach it",
+    commands: HubbleUiCommands,
+    optional: true,
   },
   {
     name: "gateway-addresses",

@@ -133,8 +133,18 @@ envoy:
 # Enable Hubble
 hubble:
   enabled: true
+  # Installed, and not running. Hubble UI is for looking into a
+  # problem, and its backend holds several hundred megabytes for as
+  # long as it's up, more than anything in kube-system but an agent.
+  # Nothing depends on it: Meteorologist's network map and "hubble
+  # observe" both talk to the relay below. With no replicas its
+  # Deployment, Service and permissions stay in place, so starting it
+  # is scaling it up and nothing has to be installed: the hubble-ui
+  # command does that and says how to reach it. Running the cilium
+  # bundle puts it back to none, so one left on doesn't stay on.
   ui:
     enabled: true
+    replicas: 0
   relay:
     enabled: true
 ipam:
