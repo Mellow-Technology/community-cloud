@@ -31,7 +31,7 @@ import { HelmCommands, buildPackagesBundle, buildSinglePackageBundle } from "./H
 import { HubbleUiCommands } from "./HubbleUi.ts";
 import { PackageRecordCommands } from "./PackageRecord.ts";
 import { RegistryCommands } from "./Registries.ts";
-import { NebulaCommands, NebulaRelayCommands } from "./Nebula.ts";
+import { NebulaCommands, NebulaMeshMachineCommands } from "./Nebula.ts";
 import { NebulaNetworkCommands, usesNebula } from "./NebulaNetwork.ts";
 import { DrainCommands } from "./Drain.ts";
 import { K3sUninstallCommands, NodeRemovedCommands } from "./Uninstall.ts";
@@ -101,11 +101,12 @@ export interface BundleDefinition {
 
   // Which machines this runs on, when they aren't the cluster's nodes.
   //
-  // The mesh's relays are machines of their own, listed under
-  // "network.nebula.relays". A run of a bundle for them is given those
-  // machines in place of the nodes (util/relays.ts), so "all" is every
-  // relay and a name is a relay's name.
-  machines?: "relays";
+  // The mesh's relays and lighthouses are machines of their own,
+  // listed under "network.nebula.relays" and "network.nebula.lighthouses".
+  // A run of a bundle for either is given those machines in place of
+  // the nodes (util/relays.ts), so "all" is every relay and a name is
+  // a relay's name.
+  machines?: "relays" | "lighthouses";
 
   // Whether running this can destroy something that's already there.
   //
@@ -362,8 +363,15 @@ const builtInBundles: BundleDefinition[] = [
   {
     name: "nebula-relay",
     description: "Enrol the mesh's relay machines, which are not nodes of the cluster",
-    commands: NebulaRelayCommands,
+    commands: NebulaMeshMachineCommands,
     machines: "relays",
+    optional: true,
+  },
+  {
+    name: "nebula-lighthouse",
+    description: "Enrol the mesh's own lighthouse machines, which are not nodes of the cluster",
+    commands: NebulaMeshMachineCommands,
+    machines: "lighthouses",
     optional: true,
   },
   {

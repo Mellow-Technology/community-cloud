@@ -24,7 +24,7 @@ import { ALL_NODES, resolveTarget } from "../pipeline/fleet.ts";
 import { describeStop, executePipeline, printPlan } from "../pipeline/execute.ts";
 import { getConfiguredPipelines, resolvePipeline } from "../pipeline/plan.ts";
 import { loadPlugins } from "../plugins/registry.ts";
-import { asRelayFleet } from "../util/relays.ts";
+import { asMeshFleet } from "../util/relays.ts";
 
 export { getConfiguredPipelines, resolvePipeline };
 
@@ -109,10 +109,11 @@ export async function runBundle(
 /**
  * The configuration whose nodes a pipeline runs on.
  *
- * Nearly always the cluster's own. A bundle for the mesh's relays runs
- * on those machines instead, which aren't nodes, so it's given the
- * configuration with the relays standing in for them. A pipeline can't
- * mix the two: its steps run in lock step across one set of machines.
+ * Nearly always the cluster's own. A bundle for the mesh's relays or
+ * its lighthouses runs on those machines instead, which aren't nodes,
+ * so it's given the configuration with them standing in for the
+ * nodes. A pipeline can't mix them: its steps run in lock step across
+ * one set of machines.
  *
  * @param config
  * @param pipelineName
@@ -120,19 +121,21 @@ export async function runBundle(
  */
 export function getMachines(config: CloudConfig, pipelineName: string): CloudConfig {
   const bundles = resolvePipeline(config, pipelineName);
-  const forRelays = bundles.filter((bundle) => bundle.machines === "relays");
+  const elsewhere = bundles.filter((bundle) => bundle.machines !== undefined);
 
-  if (forRelays.length === 0) {
+  if (elsewhere.length === 0) {
     return config;
   }
 
-  if (forRelays.length !== bundles.length) {
+  const machines = elsewhere[0]!.machines!;
+  const other = bundles.find((bundle) => bundle.machines !== machines);
+  if (other !== undefined) {
     throw new Error(
-      `"${forRelays[0]!.name}" runs on the mesh's relays, not the cluster's nodes, so it can't share a pipeline with bundles that run on nodes. Run it on its own.`,
+      `"${elsewhere[0]!.name}" runs on the mesh's ${machines}, and "${other.name}" on ${other.machines === undefined ? "the cluster's nodes" : `its ${other.machines}`}, so they can't share a pipeline. Run it on its own.`,
     );
   }
 
-  return asRelayFleet(config);
+  return asMeshFleet(config, machines === "relays" ? "relay" : "lighthouse");
 }
 
 /**
@@ -164,7 +167,7 @@ async function run(
       `--packages picks which packages "${HELM_CHARTS_BUNDLE}" installs, and "${pipelineName}" doesn't include it. Run "${HELM_CHARTS_BUNDLE}", or a pipeline with it in.`,
     );
   }
-  const kind = machines === config ? "node" : "relay";
+  const kind = machines === config ? "node" : (machines.getConfig().nodes[0]?.meshMachine ?? "machine");
   const where = target === ALL_NODES ? `${names.length} ${kind}${names.length === 1 ? "" : "s"}` : target;
 
   const outcome = await executePipeline(machines, {

@@ -66,7 +66,7 @@ import { APT_LOCK_TIMEOUT_SECONDS } from "./BasePackages.ts";
 import { getWaitSeconds, quoteForShell, waitUntil } from "../../util/shell.ts";
 import { asRegularExpressions, InterfaceKind } from "../../util/interfaces.ts";
 import { getClusterCidr, SERVICE_CIDR } from "../../util/clusterNetwork.ts";
-import { isRelay } from "../../util/relays.ts";
+import { getMeshMachineKind } from "../../util/relays.ts";
 import {
   DEFINED_API_URL,
   usesNebula,
@@ -263,13 +263,14 @@ const createHostCommand: WebCommandSpec = {
     // An IPv6 address comes regardless; an IPv4 one only if asked for
     const ipv4Cidr = getIPv4Cidr(context);
 
-    // A relay machine is no part of the cluster: no role, so the
+    // A relay or lighthouse is no part of the cluster: no role, so the
     // mesh's firewall lets it reach nothing, and not the cluster's tag
-    if (isRelay(context)) {
+    const kind = getMeshMachineKind(context);
+    if (kind !== undefined) {
       return {
         name: getHostName(context),
         networkID: context.nebulaNetworkID,
-        isRelay: true,
+        ...(kind === "relay" ? { isRelay: true } : { isLighthouse: true }),
         listenPort,
         ...(ipv4Cidr !== undefined ? { ipAddresses: [ipv4Cidr] } : {}),
         ...(staticAddresses !== undefined ? { staticAddresses } : {}),
@@ -836,7 +837,7 @@ function onlyOnNebula(spec: CommandSpec): CommandSpec {
  */
 export const NebulaCommands: CommandSpec[] = ENROLMENT_COMMANDS.map(onlyOnNebula);
 
-// The enrolment steps a relay takes as they are: find the network and
+// The enrolment steps a relay or lighthouse takes as they are: find the network and
 // any registration, get a code, install dnclient, enrol, and wait for
 // the mesh. What's left out is everything about being a node of the
 // cluster: its role, its tag, and the LANs it shares with other nodes.
@@ -852,53 +853,58 @@ const RELAY_STEPS = [
 ];
 
 /**
- * Check a host already registered under a relay's name is a relay, on
- * the port the configuration gives.
+ * Check a host already registered under a relay's or lighthouse's name
+ * is that kind of host, on the port the configuration gives.
  *
- * Both are fixed when a host is made. A host that isn't a relay can't
- * be turned into one, and enrolling the machine as it would put an
- * ordinary host on the mesh that relays nothing, with nothing to say
- * so until a link failed and stayed failed.
+ * The kind is fixed when a host is made. A host that isn't a relay
+ * can't be turned into one, and enrolling the machine as it is would
+ * put an ordinary host on the mesh that relays nothing, with nothing
+ * to say so until a link failed and stayed failed. The same goes for
+ * a lighthouse nobody asks.
  *
  * @param host
  * @param context
  */
-export function assertIsRelay(host: any, context: any): void {
-  if (host === undefined || host === null) {
+export function assertRegisteredAsItsKind(host: any, context: any): void {
+  const kind = getMeshMachineKind(context);
+  if (host === undefined || host === null || kind === undefined) {
     return;
   }
 
   const name = host.name;
-  if (host.isRelay !== true) {
+  const is = kind === "relay" ? host.isRelay === true : host.isLighthouse === true;
+  if (!is) {
     throw new Error(
-      `The host "${name}" is registered on the network and isn't a relay, and a host can't be made one after it's created. Delete it at https://admin.defined.net and run this again, or give the relay another "name".`,
+      `The host "${name}" is registered on the network and isn't a ${kind}, and a host can't be made one after it's created. Delete it at https://admin.defined.net and run this again, or give the ${kind} another "name".`,
     );
   }
 
   const { listenPort } = getNodeNebulaConfig(context);
   if (host.listenPort !== undefined && host.listenPort !== listenPort) {
     throw new Error(
-      `The relay "${name}" is registered on UDP port ${host.listenPort}, and the configuration says ${listenPort}. Set its "listenPort" to ${host.listenPort}, or change the port at https://admin.defined.net.`,
+      `The ${kind} "${name}" is registered on UDP port ${host.listenPort}, and the configuration says ${listenPort}. Set its "listenPort" to ${host.listenPort}, or change the port at https://admin.defined.net.`,
     );
   }
 }
 
 /**
- * Check dnclient is listening on the relay's port.
+ * Check dnclient is listening on the machine's port.
  *
  * Whether the port is open from outside can't be seen from the
- * machine, and a relay nobody can reach relays nothing. This at least
- * says dnclient took the port, and names the thing left to check.
+ * machine, and a relay or lighthouse nobody can reach does nothing.
+ * This at least says dnclient took the port, and names the thing left
+ * to check.
  */
-const verifyRelayPortCommand: CommandSpec = {
-  name: "verify-nebula-relay-port",
+const verifyListenPortCommand: CommandSpec = {
+  name: "verify-nebula-listen-port",
   purpose: CommandPurpose.Verify,
-  description: "Verify the relay is listening on its port",
+  description: "Verify the machine is listening on its port",
   command: (_config: CloudConfig, context: any) => {
     const { listenPort } = getNodeNebulaConfig(context);
+    const doing = getMeshMachineKind(context) === "lighthouse" ? "answering as a lighthouse" : "relaying";
 
     return [
-      `sudo ss -ulnH 2> /dev/null | awk '{ print $4 }' | grep -qE ':${listenPort}$' || { echo "Nothing is listening on UDP port ${listenPort}, so this machine isn't relaying. Check ${SERVICE} is running (sudo systemctl status ${SERVICE})." >&2; exit 1; }`,
+      `sudo ss -ulnH 2> /dev/null | awk '{ print $4 }' | grep -qE ':${listenPort}$' || { echo "Nothing is listening on UDP port ${listenPort}, so this machine isn't ${doing}. Check ${SERVICE} is running (sudo systemctl status ${SERVICE})." >&2; exit 1; }`,
       `echo "listening on UDP ${listenPort}. It has to be open to the internet in the machine's firewall and its provider's as well, which can't be seen from here."`,
     ];
   },
@@ -906,27 +912,30 @@ const verifyRelayPortCommand: CommandSpec = {
 };
 
 /**
- * A step that only does anything on one of the relays, so the bundle
- * can't enrol a node of the cluster as something it isn't.
+ * A step that only does anything on a relay or a lighthouse, so
+ * neither bundle can enrol a node of the cluster as something it
+ * isn't.
  *
  * @param spec
  * @returns
  */
-function onlyOnRelay(spec: CommandSpec): CommandSpec {
+function onlyOnMeshMachine(spec: CommandSpec): CommandSpec {
   const { skipWhen } = spec;
   return {
     ...spec,
     skipWhen: (config: CloudConfig, context: any, results: any) =>
-      !isRelay(context) || (skipWhen !== undefined && skipWhen(config, context, results) === true),
+      getMeshMachineKind(context) === undefined || (skipWhen !== undefined && skipWhen(config, context, results) === true),
   };
 }
 
 /**
- * Enrolling a relay: the steps a node takes to join the mesh, less the
- * ones about being a node, with a check that a host found under its
- * name is a relay and one that it ends up listening.
+ * Enrolling a relay or a lighthouse: the steps a node takes to join
+ * the mesh, less the ones about being a node, with a check that a
+ * host found under its name is the kind it should be and one that it
+ * ends up listening. The same steps serve both: which kind a machine
+ * is registered as comes from the list it was read from.
  */
-export const NebulaRelayCommands: CommandSpec[] = [
+export const NebulaMeshMachineCommands: CommandSpec[] = [
   ...RELAY_STEPS.map((name) => {
     const step = [findNetworkCommand, findHostCommand, createHostCommand, createEnrollmentCodeCommand, ...ENROLMENT_COMMANDS].find(
       (each) => each.name === name,
@@ -941,10 +950,10 @@ export const NebulaRelayCommands: CommandSpec[] = [
       ...step,
       saveToContext: (output: any, context: any, config: CloudConfig) => {
         const saved = found(output, context, config);
-        assertIsRelay(saved.nebulaHost, context);
+        assertRegisteredAsItsKind(saved.nebulaHost, context);
         return saved;
       },
     } as CommandSpec;
   }),
-  verifyRelayPortCommand,
-].map(onlyOnRelay).map(onlyOnNebula);
+  verifyListenPortCommand,
+].map(onlyOnMeshMachine).map(onlyOnNebula);
