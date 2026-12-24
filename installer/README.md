@@ -473,6 +473,24 @@ two share. Nodes at other sites have no address there and are reached
 as before. The host's other settings are kept. A node's
 `nebula.preferredRanges` says which ranges instead, and `[]` none.
 
+**Links between nodes.** Every node can be on the mesh and Ready
+while one pair can't talk: the path between their two providers has
+dropped, or a tunnel between them never comes up. Only what crosses
+that link fails, and Kubernetes shows none of it. So on a node already
+on the mesh, `nebula` (and so the doctor) checks two things on the node
+itself:
+
+- `verify-nebula-links` pings every other node of the cluster on its
+  mesh address. For one that doesn't answer it says how often dnclient
+  gave up on the tunnel in the last 15 minutes and whether handshakes
+  came through a relay. When both nodes are up and reach the rest, the
+  path between them is down: test it between their public addresses
+  before restarting dnclient, which hides the evidence.
+- `verify-nebula-underlay` reads the last day of dnclient's log for a
+  handshake with an address in the pod or Service range. One means the
+  tag's settings above aren't in effect on that node, whatever the API
+  says about its tag.
+
 On a cluster that names no network, both Nebula bundles have no steps
 at all. Preflight stops a configuration that names a network with no
 key to enrol nodes with, or has Nebula settings and no network.
