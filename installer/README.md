@@ -1963,7 +1963,8 @@ One node goes through all of this before the next is touched:
    CloudNativePG's maintenance first, since their disruption budget
    otherwise never lets them be moved.
 4. **Install and restart.** It's always restarted, so a node that can't
-   come back is found out now.
+   come back is found out now. On a node with NVIDIA's driver, the new
+   kernel is given its module first; see below.
 5. **Back into service, and checked:** everything that was working is
    again, Cilium reaches every node, each Postgres on it takes a write,
    the NVIDIA driver still works if it did, and AppArmor isn't denying
@@ -1971,7 +1972,25 @@ One node goes through all of this before the next is touched:
 
 The first node to fail stops the run, so with `all` the first one tries
 a new kernel for the rest. To choose which that is, upgrade it by name
-first. A node with nothing to install and no restart due is left alone.
+first. A node with nothing to install and no restart due is left alone,
+unless its kernel has no module for its NVIDIA card.
+
+**NVIDIA's driver is built for one kernel.** Ubuntu ships its module
+for each kernel as a package of its own
+(`linux-modules-nvidia-<driver>-<kernel>`), and a new kernel only brings
+its module along when the package that follows the kernels
+(`linux-modules-nvidia-<driver>-generic`) is installed, which
+installing a driver by name doesn't always do. Without it a node
+restarts into the new kernel, goes Ready and offers no GPU. So before
+the restart, a node with the driver gets, in this order: that following
+package, so later kernels look after themselves; failing that, the one
+package for the new kernel; and where the driver is DKMS's, the
+kernel's headers and a build. The driver stays the one it was, at the
+same version. A node no module can be found for isn't restarted: it
+stays drained, on the kernel its card works with, and says so.
+
+`doctor` reports a node whose kernel has no NVIDIA module, and running
+`upgrade-os` on it puts that right, restart included.
 
 **Something on the node is down while it restarts.** A volume on a
 node's disks can't go elsewhere, so whatever has one waits for its node:
@@ -1990,6 +2009,10 @@ databases in maintenance.
 - **The drain didn't finish.** It names what stayed. `--skip-drain`
   stops the workloads with the node, and `--drain-timeout <seconds>`
   gives them longer.
+- **No NVIDIA module for the new kernel.** The node is drained and
+  hasn't restarted. Install a driver that has one for that kernel
+  (`sudo ubuntu-drivers install` puts in Ubuntu's choice, which may be
+  a newer driver), then run the command again.
 - **It didn't come back.** Look at its console. An earlier kernel is
   under "Advanced options" in GRUB's menu. `--restart-timeout <seconds>`
   is for a machine that's slow to start.

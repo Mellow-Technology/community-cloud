@@ -20,6 +20,7 @@ import {
   ContainerSignalsCommands,
   OsUpdatesCommands,
   OsUpgradeCheckCommands,
+  OsUpgradeCommands,
   OsUpgradeFinishCommands,
   OsUpgradePrepareCommands,
   UPGRADE_ANNOTATION,
@@ -110,6 +111,7 @@ describe("the order an upgrade goes in", () => {
       "start-database-maintenance",
       "drain-node",
       "install-updates",
+      "install-gpu-module",
       "restart-node",
       "wait-for-node",
       "put-back-in-service",
@@ -155,6 +157,7 @@ describe("what a node says about its operating system", () => {
       held: ["docker.io"],
       restartNeeded: true,
       nvidia: false,
+      driverless: "",
       denials: ["ptrace cri-containerd.apparmor.d"],
     });
   });
@@ -376,6 +379,109 @@ describe("the checks afterwards", () => {
     const result = runWith(log("signal"), shell);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /denied signal cri-containerd.apparmor.d/);
+  });
+});
+
+describe("a new kernel and the NVIDIA driver", () => {
+  const shell = shellOf(find(OsUpgradeCommands, "install-gpu-module"));
+
+  // A node on 7.0.0-48 with 7.0.0-56 installed beside it. A kernel
+  // has its module once a file named for it is in the stand-ins'
+  // directory, which is what installing or building one leaves there.
+  const here = '"$(dirname "$0")"';
+  const node = (
+    packages: { drivers?: string[]; images?: string[]; available?: string[]; dkms?: boolean; built?: boolean } = {},
+  ) => {
+    const listed = (names: string[] = []) => names.map((name) => `ii  ${name}\\n`).join("");
+    const bringsModule = "linux-modules-nvidia-580-open-generic|linux-modules-nvidia-580-open-7.0.0-56-generic";
+
+    return {
+      "nvidia-smi": "exit 0",
+      uname: "echo 7.0.0-48-generic",
+      "linux-version": 'case "$1" in list) printf "7.0.0-48-generic\\n7.0.0-56-generic\\n" ;; sort) cat ;; esac',
+      modinfo: packages.built === true ? "exit 0" : `[ -e ${here}/module-"$2" ]`,
+      "dpkg-query": `case "$4" in "nvidia-driver-*") printf '${listed(packages.drivers)}' ;; "linux-image-*") printf '${listed(packages.images)}' ;; esac`,
+      "apt-cache": `case "$2" in ${[...(packages.available ?? []), "nothing"].join("|")}) exit 0 ;; *) exit 1 ;; esac`,
+      sudo: 'exec env "$@"',
+      "apt-get": `for last; do :; done; case "$last" in ${bringsModule}) touch ${here}/module-7.0.0-56-generic ;; esac`,
+      dkms:
+        packages.dkms === true
+          ? `case "$1" in status) echo "nvidia/580.196.07, 7.0.0-48-generic, x86_64: installed" ;; autoinstall) touch ${here}/module-"$3" ;; esac`
+          : "exit 0",
+    };
+  };
+
+  it("is installed between the updates and the restart", () => {
+    const names = OsUpgradeCommands.map((command) => command.name);
+    assert.deepEqual(names, ["install-updates", "install-gpu-module", "restart-node"]);
+  });
+
+  it("is left alone on a node with no NVIDIA driver", () => {
+    const { "nvidia-smi": _, ...without } = node();
+    const result = runWith(without, shell);
+
+    assert.equal(result.status, 0);
+    assert.match(result.stdout, /No NVIDIA driver/);
+  });
+
+  it("is left alone when the kernel already has its module", () => {
+    const result = runWith(node({ built: true }), shell);
+
+    assert.equal(result.status, 0);
+    assert.doesNotMatch(result.stdout, /Installed|Built/);
+    assert.match(result.stdout, /7\.0\.0-56-generic has its NVIDIA module/);
+  });
+
+  it("installs the package that follows the kernels, of the driver the node has", () => {
+    const result = runWith(
+      node({
+        drivers: ["nvidia-driver-580-open"],
+        images: ["linux-image-generic", "linux-image-7.0.0-48-generic"],
+        available: ["linux-modules-nvidia-580-open-generic", "linux-modules-nvidia-580-open-7.0.0-56-generic"],
+      }),
+      shell,
+    );
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Installed linux-modules-nvidia-580-open-generic/);
+    // The follower brought it, so the one for this kernel isn't asked for by name
+    assert.doesNotMatch(result.stdout, /Installed linux-modules-nvidia-580-open-7\.0\.0-56-generic/);
+  });
+
+  it("installs the one for this kernel where nothing follows them", () => {
+    const result = runWith(
+      node({
+        drivers: ["nvidia-driver-580-open"],
+        images: ["linux-image-7.0.0-48-generic", "linux-image-7.0.0-56-generic"],
+        available: ["linux-modules-nvidia-580-open-7.0.0-56-generic"],
+      }),
+      shell,
+    );
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Installed linux-modules-nvidia-580-open-7\.0\.0-56-generic/);
+  });
+
+  it("builds it where the driver is DKMS's", () => {
+    const result = runWith(node({ drivers: ["nvidia-driver-580-open"], dkms: true }), shell);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Built the NVIDIA module for 7\.0\.0-56-generic/);
+  });
+
+  it("stops before the restart when there's no module to be had", () => {
+    const result = runWith(node({ drivers: ["nvidia-driver-580-open"] }), shell);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /hasn't been restarted/);
+    assert.match(result.stderr, /linux-modules-nvidia-580-open-7\.0\.0-56-generic/);
+  });
+
+  it("is a reason to upgrade a node with nothing else to install", () => {
+    const state = parseOsState(["kernel 7.0.0-48-generic", "driverless 7.0.0-48-generic"].join("\n"));
+
+    assert.equal(state.driverless, "7.0.0-48-generic");
+    assert.match(describeOsState(state), /kernel 7\.0\.0-48-generic has no NVIDIA module/);
   });
 });
 
