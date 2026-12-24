@@ -24,6 +24,7 @@ import { ALL_NODES, resolveTarget } from "../pipeline/fleet.ts";
 import { describeStop, executePipeline, printPlan } from "../pipeline/execute.ts";
 import { getConfiguredPipelines, resolvePipeline } from "../pipeline/plan.ts";
 import { loadPlugins } from "../plugins/registry.ts";
+import { asRelayFleet } from "../util/relays.ts";
 
 export { getConfiguredPipelines, resolvePipeline };
 
@@ -106,6 +107,35 @@ export async function runBundle(
 }
 
 /**
+ * The configuration whose nodes a pipeline runs on.
+ *
+ * Nearly always the cluster's own. A bundle for the mesh's relays runs
+ * on those machines instead, which aren't nodes, so it's given the
+ * configuration with the relays standing in for them. A pipeline can't
+ * mix the two: its steps run in lock step across one set of machines.
+ *
+ * @param config
+ * @param pipelineName
+ * @returns
+ */
+export function getMachines(config: CloudConfig, pipelineName: string): CloudConfig {
+  const bundles = resolvePipeline(config, pipelineName);
+  const forRelays = bundles.filter((bundle) => bundle.machines === "relays");
+
+  if (forRelays.length === 0) {
+    return config;
+  }
+
+  if (forRelays.length !== bundles.length) {
+    throw new Error(
+      `"${forRelays[0]!.name}" runs on the mesh's relays, not the cluster's nodes, so it can't share a pipeline with bundles that run on nodes. Run it on its own.`,
+    );
+  }
+
+  return asRelayFleet(config);
+}
+
+/**
  * Run whatever was asked for.
  *
  * @param label what to call it in the heading and the failure
@@ -125,7 +155,8 @@ async function run(
   await config.loadConfigFromFile(configPath);
   loadPlugins(config);
 
-  const names = resolveTarget(config, target);
+  const machines = getMachines(config, pipelineName);
+  const names = resolveTarget(machines, target);
   const packages = readPackageList(options.packages);
 
   if (packages !== undefined && !resolvePipeline(config, pipelineName).some((bundle) => bundle.name === HELM_CHARTS_BUNDLE)) {
@@ -133,9 +164,10 @@ async function run(
       `--packages picks which packages "${HELM_CHARTS_BUNDLE}" installs, and "${pipelineName}" doesn't include it. Run "${HELM_CHARTS_BUNDLE}", or a pipeline with it in.`,
     );
   }
-  const where = target === ALL_NODES ? `${names.length} nodes` : target;
+  const kind = machines === config ? "node" : "relay";
+  const where = target === ALL_NODES ? `${names.length} ${kind}${names.length === 1 ? "" : "s"}` : target;
 
-  const outcome = await executePipeline(config, {
+  const outcome = await executePipeline(machines, {
     pipeline: pipelineName,
     nodes: names,
     what: "run",

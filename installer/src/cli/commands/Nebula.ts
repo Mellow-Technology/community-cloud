@@ -40,6 +40,11 @@
  * fails over to the next address: Nebula checks every peer's
  * certificate, so it can't end up talking to the wrong machine.
  *
+ * The mesh's relays are enrolled from here too, by a bundle of their
+ * own. They are machines apart from the cluster (util/relays.ts), so
+ * they take the steps for joining the mesh and none of the ones about
+ * being a node: no role, no tag, no LAN ranges.
+ *
  * Setting the network up in the first place is NebulaNetwork.ts, and
  * the network and role lookups from there are reused so both bundles
  * agree on what they're pointing at.
@@ -61,6 +66,7 @@ import { APT_LOCK_TIMEOUT_SECONDS } from "./BasePackages.ts";
 import { getWaitSeconds, quoteForShell, waitUntil } from "../../util/shell.ts";
 import { asRegularExpressions, InterfaceKind } from "../../util/interfaces.ts";
 import { getClusterCidr, SERVICE_CIDR } from "../../util/clusterNetwork.ts";
+import { isRelay } from "../../util/relays.ts";
 import {
   DEFINED_API_URL,
   usesNebula,
@@ -252,6 +258,24 @@ const createHostCommand: WebCommandSpec = {
     context.dnclientEnrolled === true || context.nebulaHostID !== undefined,
 
   body: (config: CloudConfig, context: any) => {
+    const { listenPort, staticAddresses, isLighthouse, isRelay: asRelay } = getNodeNebulaConfig(context);
+
+    // An IPv6 address comes regardless; an IPv4 one only if asked for
+    const ipv4Cidr = getIPv4Cidr(context);
+
+    // A relay machine is no part of the cluster: no role, so the
+    // mesh's firewall lets it reach nothing, and not the cluster's tag
+    if (isRelay(context)) {
+      return {
+        name: getHostName(context),
+        networkID: context.nebulaNetworkID,
+        isRelay: true,
+        listenPort,
+        ...(ipv4Cidr !== undefined ? { ipAddresses: [ipv4Cidr] } : {}),
+        ...(staticAddresses !== undefined ? { staticAddresses } : {}),
+      };
+    }
+
     const roleName = getNodeRoleName(config, context);
     const roleID = getRoleID(context, roleName);
 
@@ -260,11 +284,6 @@ const createHostCommand: WebCommandSpec = {
         `There's no Nebula role named "${roleName}" on the network. Run the "nebula-network" bundle first, or point "network.nebula.defaultRole" at a role that exists.`,
       );
     }
-
-    const { listenPort, staticAddresses, isLighthouse, isRelay } = getNodeNebulaConfig(context);
-
-    // An IPv6 address comes regardless; an IPv4 one only if asked for
-    const ipv4Cidr = getIPv4Cidr(context);
 
     // Only send what the node actually asked for, so the API keeps
     // applying its own defaults to the rest
@@ -277,7 +296,7 @@ const createHostCommand: WebCommandSpec = {
       ...(listenPort !== undefined ? { listenPort } : {}),
       ...(staticAddresses !== undefined ? { staticAddresses } : {}),
       ...(isLighthouse !== undefined ? { isLighthouse } : {}),
-      ...(isRelay !== undefined ? { isRelay } : {}),
+      ...(asRelay !== undefined ? { isRelay: asRelay } : {}),
     };
   },
 
@@ -816,3 +835,116 @@ function onlyOnNebula(spec: CommandSpec): CommandSpec {
  * and no dnclient.
  */
 export const NebulaCommands: CommandSpec[] = ENROLMENT_COMMANDS.map(onlyOnNebula);
+
+// The enrolment steps a relay takes as they are: find the network and
+// any registration, get a code, install dnclient, enrol, and wait for
+// the mesh. What's left out is everything about being a node of the
+// cluster: its role, its tag, and the LANs it shares with other nodes.
+const RELAY_STEPS = [
+  "check-nebula-enrollment",
+  "find-nebula-network",
+  "find-nebula-host",
+  "create-nebula-host",
+  "create-nebula-enrollment-code",
+  "install-dnclient",
+  "enroll-nebula-host",
+  "verify-nebula-host",
+];
+
+/**
+ * Check a host already registered under a relay's name is a relay, on
+ * the port the configuration gives.
+ *
+ * Both are fixed when a host is made. A host that isn't a relay can't
+ * be turned into one, and enrolling the machine as it would put an
+ * ordinary host on the mesh that relays nothing, with nothing to say
+ * so until a link failed and stayed failed.
+ *
+ * @param host
+ * @param context
+ */
+export function assertIsRelay(host: any, context: any): void {
+  if (host === undefined || host === null) {
+    return;
+  }
+
+  const name = host.name;
+  if (host.isRelay !== true) {
+    throw new Error(
+      `The host "${name}" is registered on the network and isn't a relay, and a host can't be made one after it's created. Delete it at https://admin.defined.net and run this again, or give the relay another "name".`,
+    );
+  }
+
+  const { listenPort } = getNodeNebulaConfig(context);
+  if (host.listenPort !== undefined && host.listenPort !== listenPort) {
+    throw new Error(
+      `The relay "${name}" is registered on UDP port ${host.listenPort}, and the configuration says ${listenPort}. Set its "listenPort" to ${host.listenPort}, or change the port at https://admin.defined.net.`,
+    );
+  }
+}
+
+/**
+ * Check dnclient is listening on the relay's port.
+ *
+ * Whether the port is open from outside can't be seen from the
+ * machine, and a relay nobody can reach relays nothing. This at least
+ * says dnclient took the port, and names the thing left to check.
+ */
+const verifyRelayPortCommand: CommandSpec = {
+  name: "verify-nebula-relay-port",
+  purpose: CommandPurpose.Verify,
+  description: "Verify the relay is listening on its port",
+  command: (_config: CloudConfig, context: any) => {
+    const { listenPort } = getNodeNebulaConfig(context);
+
+    return [
+      `sudo ss -ulnH 2> /dev/null | awk '{ print $4 }' | grep -qE ':${listenPort}$' || { echo "Nothing is listening on UDP port ${listenPort}, so this machine isn't relaying. Check ${SERVICE} is running (sudo systemctl status ${SERVICE})." >&2; exit 1; }`,
+      `echo "listening on UDP ${listenPort}. It has to be open to the internet in the machine's firewall and its provider's as well, which can't be seen from here."`,
+    ];
+  },
+  output: OutputType.Raw,
+};
+
+/**
+ * A step that only does anything on one of the relays, so the bundle
+ * can't enrol a node of the cluster as something it isn't.
+ *
+ * @param spec
+ * @returns
+ */
+function onlyOnRelay(spec: CommandSpec): CommandSpec {
+  const { skipWhen } = spec;
+  return {
+    ...spec,
+    skipWhen: (config: CloudConfig, context: any, results: any) =>
+      !isRelay(context) || (skipWhen !== undefined && skipWhen(config, context, results) === true),
+  };
+}
+
+/**
+ * Enrolling a relay: the steps a node takes to join the mesh, less the
+ * ones about being a node, with a check that a host found under its
+ * name is a relay and one that it ends up listening.
+ */
+export const NebulaRelayCommands: CommandSpec[] = [
+  ...RELAY_STEPS.map((name) => {
+    const step = [findNetworkCommand, findHostCommand, createHostCommand, createEnrollmentCodeCommand, ...ENROLMENT_COMMANDS].find(
+      (each) => each.name === name,
+    ) as CommandSpec;
+
+    if (name !== "find-nebula-host") {
+      return step;
+    }
+
+    const found = (step as WebCommandSpec).saveToContext as Function;
+    return {
+      ...step,
+      saveToContext: (output: any, context: any, config: CloudConfig) => {
+        const saved = found(output, context, config);
+        assertIsRelay(saved.nebulaHost, context);
+        return saved;
+      },
+    } as CommandSpec;
+  }),
+  verifyRelayPortCommand,
+].map(onlyOnRelay).map(onlyOnNebula);

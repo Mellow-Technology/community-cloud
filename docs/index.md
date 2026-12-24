@@ -130,7 +130,7 @@ cluster in service.
 | `meteorologist` | Meteorologist, the web interface, signed into through Authentik |
 | `cluster-sign-in` | The API server's sign in settings on each server, without reinstalling K3s |
 | `postgres`, `redis`, `rabbitmq`, `mariadb`, `clickhouse` | One shared service on its own: its operator, and what cc-office shares from it |
-| `nebula`, `nebula-network` | A Defined Networking mesh |
+| `nebula`, `nebula-network`, `nebula-relay` | A Defined Networking mesh, and its relay machines |
 | `cluster` | Records the configuration in the cluster itself |
 | `package-records` | Records every enabled package as installed, for Meteorologist's Office page, without installing anything |
 

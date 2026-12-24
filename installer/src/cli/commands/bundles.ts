@@ -31,7 +31,7 @@ import { HelmCommands, buildPackagesBundle, buildSinglePackageBundle } from "./H
 import { HubbleUiCommands } from "./HubbleUi.ts";
 import { PackageRecordCommands } from "./PackageRecord.ts";
 import { RegistryCommands } from "./Registries.ts";
-import { NebulaCommands } from "./Nebula.ts";
+import { NebulaCommands, NebulaRelayCommands } from "./Nebula.ts";
 import { NebulaNetworkCommands, usesNebula } from "./NebulaNetwork.ts";
 import { DrainCommands } from "./Drain.ts";
 import { K3sUninstallCommands, NodeRemovedCommands } from "./Uninstall.ts";
@@ -98,6 +98,14 @@ export interface BundleDefinition {
   // Left out of a check-up of everything, and run as normal when asked
   // for by name.
   optional?: boolean;
+
+  // Which machines this runs on, when they aren't the cluster's nodes.
+  //
+  // The mesh's relays are machines of their own, listed under
+  // "network.nebula.relays". A run of a bundle for them is given those
+  // machines in place of the nodes (util/relays.ts), so "all" is every
+  // relay and a name is a relay's name.
+  machines?: "relays";
 
   // Whether running this can destroy something that's already there.
   //
@@ -350,6 +358,13 @@ const builtInBundles: BundleDefinition[] = [
     // Nothing at all without a network, so a plan for a cluster without
     // a mesh doesn't list steps it would only skip
     commands: (config: CloudConfig) => (usesNebula(config) ? NebulaCommands : []),
+  },
+  {
+    name: "nebula-relay",
+    description: "Enrol the mesh's relay machines, which are not nodes of the cluster",
+    commands: NebulaRelayCommands,
+    machines: "relays",
+    optional: true,
   },
   {
     name: "nebula-network",
