@@ -26,7 +26,7 @@ kubectl -n community-cloud port-forward svc/monitoring-kube-prometheus-alertmana
 | `Monitoring.blueprint.yaml` | Grafana's client in Authentik — a blueprint, not a manifest. |
 | `Monitoring.network.yaml` | The ListenerSet and routes for Grafana. |
 | `Monitoring.monitors.yaml` | What's scraped beyond the chart's own; see below. |
-| `Monitoring.rules.yaml` | Alerts of our own, for certificates and node storage. |
+| `Monitoring.rules.yaml` | Alerts of our own, for certificates, node storage, Prometheus itself and links between nodes. |
 | `Monitoring.dashboards.yaml` | Dashboards for what doesn't ship its own: certificates, node storage, RabbitMQ, Authentik, MariaDB, ClickHouse and Redis. |
 
 ## Alerts
@@ -67,6 +67,11 @@ back, take its name out of the `regex` under `kubeApiServer`.
 
 Two alerts in `Monitoring.rules.yaml` watch Prometheus itself: memory
 past 80% of its limit, and more than 200,000 series.
+
+One watches the links between nodes: `NodeCannotReachNode` fires when
+a node's Cilium has had another node unreachable for 15 minutes. Every
+node can be Ready while one pair can't talk, and then only what
+crosses that link fails. Shorter drops are common and aren't reported.
 
 Monitors are written here, not switched on in each component's own
 chart or resource, because most of those are installed before this
