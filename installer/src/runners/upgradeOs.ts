@@ -20,10 +20,11 @@
  *  6. os-upgrade-finish  — back into service, and the checks
  *
  * A node with nothing to install and nothing waiting on a restart is
- * left alone. One with anything is always restarted, whether or not
- * the packages ask for it: everything's running what was installed,
- * and a node that can't come back is found out now and not at the next
- * power cut.
+ * left alone, unless its kernel has no module for its NVIDIA card,
+ * which the same steps put right. One with anything is always
+ * restarted, whether or not the packages ask for it: everything's
+ * running what was installed, and a node that can't come back is found
+ * out now and not at the next power cut.
  *
  * Servers go last, since the API is away while a lone one restarts.
  * What's running on other nodes keeps running.
@@ -191,7 +192,9 @@ async function upgradeNode(
 
   const before = context["osState"] as OsState;
   const resuming = context["osUpgradeResuming"] === true;
-  const needed = before.packages.length > 0 || before.restartNeeded;
+  // A kernel with no module for the node's card is put right by the
+  // same steps, though there's nothing new to install
+  const needed = before.packages.length > 0 || before.restartNeeded || before.driverless !== "";
 
   if (!needed && !resuming) {
     console.log(`${shown} is up to date.`);

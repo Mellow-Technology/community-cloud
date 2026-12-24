@@ -26,6 +26,15 @@
  * unwell. An upgrade that stops partway is carried on by running it
  * again, from any machine.
  *
+ * NVIDIA's driver is a kernel module, built for one kernel. Ubuntu
+ * ships it for each of its kernels as a package of its own, and a new
+ * kernel only brings its module with it when the package that follows
+ * the kernels is installed, which installing a driver by name doesn't
+ * always do. Without it the node restarts into a kernel its card has
+ * no driver for, goes Ready, and offers no GPU. So the module for the
+ * new kernel is installed before the restart, and a node it can't be
+ * found for isn't restarted. See GPU_MODULE.
+ *
  * The bundles here are the pieces; runners/upgradeOs.ts puts them in
  * order. Moving between Ubuntu releases isn't one of them.
  */
@@ -94,6 +103,9 @@ export interface UpgradeRecord {
 
 /**
  * What a node has to say about its own operating system.
+ *
+ * - driverless: the kernel the node would next start on, when it has
+ *   an NVIDIA driver and that kernel has no module for it
  */
 export interface OsState {
   release: string;
@@ -104,6 +116,7 @@ export interface OsState {
   held: string[];
   restartNeeded: boolean;
   nvidia: boolean;
+  driverless: string;
   denials: string[];
 }
 
@@ -201,7 +214,96 @@ const OS_STATE: string[] = [
   'newest=$(linux-version list 2>/dev/null | grep -- "-${running##*-}\\$" | linux-version sort 2>/dev/null | tail -n 1)',
   'if [ -e /var/run/reboot-required ] || { [ -n "$newest" ] && [ "$newest" != "$running" ]; }; then echo "restart needed"; fi',
   "if command -v nvidia-smi > /dev/null 2>&1 && nvidia-smi > /dev/null 2>&1; then echo 'nvidia working'; fi",
+  // The driver's programs are there and the kernel the node starts on
+  // next has nothing for them to talk to
+  'if command -v nvidia-smi > /dev/null 2>&1 && ! modinfo -k "${newest:-$running}" nvidia > /dev/null 2>&1; then echo "driverless ${newest:-$running}"; fi',
   DENIALS,
+];
+
+// How dpkg marks a package that's installed, in front of its name
+const INSTALLED = "^ii  *";
+
+/**
+ * The shell that lists the installed packages matching a pattern, as
+ * what a sed substitution makes of each name.
+ *
+ * @param pattern a dpkg name pattern
+ * @param match what sed is to find in the name
+ * @param replacement what sed is to print in its place
+ * @returns
+ */
+function installedPackages(pattern: string, match: string, replacement: string): string {
+  return `dpkg-query -W -f '\${db:Status-Abbrev} \${Package}\\n' '${pattern}' 2>/dev/null | sed -n 's/${INSTALLED}${match}/${replacement}/p'`;
+}
+
+// A kernel's version as it ends a package's name: "7.0.0-48-generic"
+const KERNEL_IN_NAME = "[0-9][0-9]*\\.[0-9][0-9]*\\.[0-9].*";
+
+// What's said when no module could be found, with the node drained
+// and still on the kernel its card works with
+const GPU_MODULE_MISSING =
+  "No NVIDIA module could be installed for kernel $target, so the node hasn't been restarted into it: " +
+  "it would come back with no GPU. It's drained, and still running $running. " +
+  "Install a driver for that kernel by hand (sudo ubuntu-drivers install puts in Ubuntu's, and 'dkms status' and " +
+  "'apt-cache policy linux-modules-nvidia-${variant:-<driver>}-$target' say what there is), then run this again.";
+
+/**
+ * The shell that gives the kernel a node is about to start on its
+ * NVIDIA module, on a node that has NVIDIA's driver.
+ *
+ * In the order that lasts longest:
+ *
+ * 1. The package that follows the kernels
+ *    (linux-modules-nvidia-<driver>-<flavour>), so that every later
+ *    kernel brings its module with it and this has nothing to do.
+ * 2. The one package for this kernel, where there's no such follower.
+ * 3. A build, where the driver is DKMS's: the kernel's headers, which
+ *    are what a build that didn't happen was usually missing.
+ *
+ * The driver itself is left as it is: the same one, of the same
+ * version, for another kernel. "ubuntu-drivers install" would do all
+ * of this, and may also choose a newer driver, which is somebody's
+ * decision to make and not an upgrade's.
+ */
+const GPU_MODULE: string[] = [
+  "export LC_ALL=C",
+  'command -v nvidia-smi > /dev/null 2>&1 || { echo "No NVIDIA driver on this node"; exit 0; }',
+  "running=$(uname -r)",
+  // The newest installed, of the kind that's running, as OS_STATE has it
+  'find_target() { target=$(linux-version list 2>/dev/null | grep -- "-${running##*-}\\$" | linux-version sort 2>/dev/null | tail -n 1); target=${target:-$running}; }',
+  'has_module() { modinfo -k "$target" nvidia > /dev/null 2>&1; }',
+  "find_target",
+  'if has_module; then echo "Kernel $target has its NVIDIA module"; exit 0; fi',
+  `install="sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=${APT_LOCK_TIMEOUT_SECONDS} -y install"`,
+
+  // Which driver: "570", "570-open", "570-server". From the driver's
+  // own package, or from the modules already here for another kernel.
+  `variant=$(${installedPackages("nvidia-driver-*", "nvidia-driver-\\(.*\\)$", "\\1")} | sort -V | tail -n 1)`,
+  `[ -n "$variant" ] || variant=$(${installedPackages("linux-modules-nvidia-*", `linux-modules-nvidia-\\(.*\\)-${KERNEL_IN_NAME}$`, "\\1")} | sort -V | tail -n 1)`,
+
+  'if [ -n "$variant" ]; then',
+  // A kernel's own followers are named linux-image-<flavour>; the
+  // kernels themselves have a version there, and match nothing
+  `  for flavour in $(${installedPackages("linux-image-*", "linux-image-\\([a-z].*\\)$", "\\1")}); do`,
+  '    follower="linux-modules-nvidia-$variant-$flavour"',
+  '    apt-cache show "$follower" > /dev/null 2>&1 || continue',
+  '    if said=$($install "$follower" 2>&1); then echo "Installed $follower, so each new kernel brings its NVIDIA module"; else echo "Couldn\'t install $follower:"; printf "%s\\n" "$said" | tail -n 5; fi',
+  "  done",
+  // It can have brought a newer kernel with it
+  "  find_target",
+  '  package="linux-modules-nvidia-$variant-$target"',
+  '  if ! has_module && apt-cache show "$package" > /dev/null 2>&1; then',
+  '    if said=$($install "$package" 2>&1); then echo "Installed $package"; else echo "Couldn\'t install $package:"; printf "%s\\n" "$said" | tail -n 5; fi',
+  "  fi",
+  "fi",
+
+  'if ! has_module && command -v dkms > /dev/null 2>&1 && dkms status 2>/dev/null | grep -qi "^nvidia"; then',
+  '  $install "linux-headers-$target" > /dev/null 2>&1 || echo "Couldn\'t install linux-headers-$target"',
+  '  if said=$(sudo dkms autoinstall -k "$target" 2>&1); then echo "Built the NVIDIA module for $target"; else echo "The NVIDIA module didn\'t build for $target:"; printf "%s\\n" "$said" | tail -n 10; fi',
+  "fi",
+
+  `has_module || { echo "${GPU_MODULE_MISSING}" >&2; exit 1; }`,
+  'echo "Kernel $target has its NVIDIA module"',
 ];
 
 /**
@@ -233,6 +335,7 @@ export function parseOsState(text: string): OsState {
     held: all("held"),
     restartNeeded: all("restart").length > 0,
     nvidia: all("nvidia").length > 0,
+    driverless: one("driverless"),
     denials: all("denied"),
   };
 }
@@ -253,6 +356,7 @@ export function describeOsState(state: OsState): string {
   return [
     `${state.release}, kernel ${state.kernel}: ${updates}`,
     ...(state.restartNeeded ? ["needs restarting for what's already installed"] : []),
+    ...(state.driverless !== "" ? [`kernel ${state.driverless} has no NVIDIA module`] : []),
     ...(state.held.length > 0 ? [`held back: ${state.held.join(", ")}`] : []),
   ].join("; ");
 }
@@ -647,6 +751,12 @@ export const OsUpgradeCommands: CommandSpec[] = [
     output: OutputType.Raw,
   },
   {
+    name: "install-gpu-module",
+    description: "Give the new kernel its NVIDIA module, where the node has NVIDIA's driver",
+    command: GPU_MODULE,
+    output: OutputType.Raw,
+  },
+  {
     name: "restart-node",
     description: "Restart the node",
     // In a few seconds rather than now, so this can be seen to work
@@ -690,7 +800,7 @@ export const OsUpgradeFinishCommands: CommandSpec[] = [
     description: "Verify the NVIDIA driver still works, where it did",
     skipWhen: (_config: CloudConfig, context: CommandContext) => !getRecord(context).nvidia,
     command:
-      'nvidia-smi > /dev/null 2>&1 || { echo "The NVIDIA driver worked before this upgrade and doesn\'t now, on kernel $(uname -r). Its module may not have been built for that kernel (dkms status), or may be refused by Secure Boot (mokutil --sb-state). It says:" >&2; nvidia-smi >&2; exit 1; }',
+      'nvidia-smi > /dev/null 2>&1 || { echo "The NVIDIA driver worked before this upgrade and doesn\'t now, on kernel $(uname -r). That kernel has a module for it, so it may be one Secure Boot refuses (mokutil --sb-state), or one that won\'t load (sudo modprobe nvidia; sudo dmesg | tail). It says:" >&2; nvidia-smi >&2; exit 1; }',
     output: OutputType.Raw,
   },
   aboutNode({
