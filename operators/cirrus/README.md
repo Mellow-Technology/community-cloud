@@ -395,6 +395,28 @@ A namespace's share of the cards is capped with a ResourceQuota on
 `requests.nvidia.com/gpu` or `requests.amd.com/gpu`, which
 Meteorologist's namespace settings set.
 
+### When one of its pods can't be reached
+
+An application with `replicas` of two or more has its reads tried
+again on another pod when one can't be reached: `GET`, `HEAD` and
+`OPTIONS` requests, up to two more times, when the Gateway can't
+connect or the connection is cut. A broken link between two nodes
+leaves a pod on the far side "ready" as far as Kubernetes knows, so
+the Gateway keeps choosing it; with retries those requests are slow
+(each failed try waits five seconds to connect) and answered, where
+before about half failed.
+
+Other methods aren't retried. Cilium retries a connection that's cut
+part-way as well as one that can't be made, and a `POST` cut part-way
+may already have been acted on. Those requests keep failing while the
+pod is unreachable.
+
+An application with one pod gets no retries, since there's nowhere
+else to try, and neither does an [environment](#environments) behind a
+sign-in. The route's `retry` is in the Gateway API's experimental
+channel, which the installer installs; a cluster without it serves the
+route as before, with no retries.
+
 ### Its region
 
 `spec.region` runs one application's pods in a region of its own, as a

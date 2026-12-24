@@ -320,6 +320,18 @@ describe("what Prometheus does", async () => {
     assert.match(alerts.PrometheusManySeries, /prometheus_tsdb_head_series > 200000/);
   });
 
+  it("says when a node has lost sight of another for longer than the daily blips", () => {
+    const [rules] = render(config, "embed://monitoring/Monitoring.rules.yaml");
+    const group = rules.spec.groups.find((each: any) => each.name === "network");
+    const [alert] = group.rules;
+
+    assert.equal(alert.alert, "NodeCannotReachNode");
+    // Nodes only, per reporting node: the endpoint probe fails with it
+    assert.match(alert.expr, /cilium_node_health_connectivity_status\{status="unreachable", type="node"\}/);
+    assert.match(alert.expr, /^max by \(node\)/);
+    assert.equal(alert.for, "15m");
+  });
+
   it("keeps node-exporter off public addresses", () => {
     assert.equal(values["prometheus-node-exporter"].service.listenOnAllInterfaces, false);
   });

@@ -40,10 +40,18 @@
  * fails over to the next address: Nebula checks every peer's
  * certificate, so it can't end up talking to the wrong machine.
  *
- * The mesh's relays are enrolled from here too, by a bundle of their
- * own. They are machines apart from the cluster (util/relays.ts), so
- * they take the steps for joining the mesh and none of the ones about
- * being a node: no role, no tag, no LAN ranges.
+ * The API can say a host is registered and tagged, and nothing about
+ * whether the node reaches the cluster's other nodes or which
+ * addresses dnclient has really been using. Those are what go wrong on
+ * a running cluster, so two checks at the end read them on the node:
+ * a ping of every other node over the mesh, and dnclient's log for
+ * handshakes with the cluster's own addresses.
+ *
+ * The mesh's relays and lighthouses are enrolled from here too, each
+ * by a bundle of its own. They are machines apart from the cluster
+ * (util/relays.ts), so they take the steps for joining the mesh and
+ * none of the ones about being a node: no role, no tag, no LAN ranges,
+ * and not the checks of links to the other nodes.
  *
  * Setting the network up in the first place is NebulaNetwork.ts, and
  * the network and role lookups from there are reused so both bundles
@@ -198,7 +206,7 @@ const findHostCommand: WebCommandSpec = {
   headers: buildApiHeaders,
   explainStatus: DEFINED_API_ERRORS,
 
-  saveToContext: (output: any, context: any) => {
+  saveToContext: (output: any, context: any, config: CloudConfig) => {
     const hosts = output.parsed !== undefined && output.parsed !== null
       ? output.parsed.data
       : undefined;
@@ -208,8 +216,11 @@ const findHostCommand: WebCommandSpec = {
       (host: any) => typeof host.name === "string" && host.name.toLowerCase() === wanted.toLowerCase(),
     );
 
+    // The cluster's other nodes, for checking this one reaches them
+    const nebulaClusterPeers = findClusterPeers(hosts, getClusterTag(config), wanted);
+
     if (existing === undefined) {
-      return {};
+      return { nebulaClusterPeers };
     }
 
     // A blocked host can't be enrolled at all, and the API says so
@@ -233,6 +244,7 @@ const findHostCommand: WebCommandSpec = {
       // All of it, for giving it the cluster's tag: editing a host
       // resets whatever the edit leaves out
       nebulaHost: existing,
+      nebulaClusterPeers,
     };
   },
 };
@@ -428,6 +440,125 @@ const verifyHostTagCommand: WebCommandSpec = {
     console.log(`${host.name} has ${tag}`);
     return {};
   },
+};
+
+/**
+ * A cluster node other than this one, as the mesh knows it.
+ */
+export interface NebulaPeer {
+  name: string;
+  address: string;
+}
+
+/**
+ * The network's other hosts that are this cluster's nodes: the ones
+ * with the cluster's tag and an IPv4 address, which is the address K3s
+ * registers a node on. A blocked host is left out, since nothing is
+ * meant to reach it.
+ *
+ * @param hosts
+ * @param tag
+ * @param self
+ * @returns
+ */
+export function findClusterPeers(hosts: unknown, tag: string, self: string): NebulaPeer[] {
+  return (Array.isArray(hosts) ? hosts : [])
+    .filter((host: any) => typeof host?.name === "string" && host.name.toLowerCase() !== self.toLowerCase())
+    .filter((host: any) => Array.isArray(host.tags) && host.tags.includes(tag) && host.isBlocked !== true)
+    .map((host: any) => ({
+      name: host.name as string,
+      address: (Array.isArray(host.ipAddresses) ? host.ipAddresses : []).find(
+        (address: unknown) => typeof address === "string" && /^\d+\.\d+\.\d+\.\d+$/.test(address),
+      ) as string | undefined,
+    }))
+    .filter((peer): peer is NebulaPeer => peer.address !== undefined)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// How far back to count a peer's dead tunnels when it can't be reached:
+// long enough to tell a link that keeps failing from one that has only
+// just dropped, and short enough to be about now
+const LINK_LOG_MINUTES = 15;
+
+// How far back to look for the cluster's own addresses in dnclient's
+// log. A link that loops comes and goes over hours, so a day catches
+// one that happens to be working at the moment.
+const UNDERLAY_LOG_HOURS = 24;
+
+/**
+ * Check this node reaches every other node over the mesh.
+ *
+ * Every node can be on the mesh and Ready while one pair can't talk:
+ * the path between their two providers is down, or a tunnel between
+ * them never comes up. Kubernetes shows none of that, and only what
+ * crosses the link fails. So each peer is pinged on its mesh address,
+ * and for one that doesn't answer dnclient's log is counted, to say
+ * whether it has been giving up on the tunnel and whether it tried a
+ * relay.
+ *
+ * Only on a node that was on the mesh before this run. During an
+ * install the other nodes are registered and not yet enrolled, and
+ * not answering is what they should do.
+ */
+const verifyLinksCommand: CommandSpec = {
+  name: "verify-nebula-links",
+  purpose: CommandPurpose.Verify,
+  description: "Verify the node reaches the cluster's other nodes over the mesh",
+  skipWhen: (_config: CloudConfig, context: any) =>
+    context.dnclientEnrolled !== true ||
+    !Array.isArray(context.nebulaClusterPeers) ||
+    context.nebulaClusterPeers.length === 0,
+  command: (_config: CloudConfig, context: any) => {
+    const peers: NebulaPeer[] = context.nebulaClusterPeers;
+
+    return [
+      'command -v ping > /dev/null 2>&1 || { echo "ping isn\'t installed, so the links to other nodes weren\'t tested"; exit 0; }',
+      "failed=0",
+      "check() {",
+      '  if ping -c 2 -W 3 -q "$2" > /dev/null 2>&1; then echo "reaches $1 at $2"; return 0; fi',
+      "  failed=1",
+      `  log=$(sudo journalctl -u ${SERVICE} --since "-${LINK_LOG_MINUTES} minutes" --no-pager -o cat 2> /dev/null | grep -E "vpnAddrs=\\"?\\[$2[] ]" || true)`,
+      '  dead=$(printf "%s\\n" "$log" | grep -c "state:dead" || true)',
+      '  relayed=$(printf "%s\\n" "$log" | grep -c "(relayed)" || true)',
+      `  echo "Can't reach $1 at $2 over the mesh. In the last ${LINK_LOG_MINUTES} minutes ${SERVICE} gave up on its tunnel to it $dead times, and $relayed handshakes came through a relay." >&2`,
+      "}",
+      ...peers.map((peer) => `check ${quoteForShell(peer.name)} ${quoteForShell(peer.address)}`),
+      `[ "$failed" = 0 ] || { echo "If the other node is up and reaches the rest, the path between the two is down: test it between their public addresses (ping, traceroute) before restarting ${SERVICE}, which hides the evidence." >&2; exit 1; }`,
+    ];
+  },
+  output: OutputType.Raw,
+};
+
+/**
+ * Check dnclient hasn't been using the cluster's own addresses.
+ *
+ * The cluster's tag tells Nebula never to advertise or try a pod or
+ * Service address (NebulaNetwork.ts), and the API says whether a host
+ * has the tag. Neither says the node is running with those settings.
+ * This reads what dnclient actually did: every address it handshook
+ * with or sent a handshake to, and whether any is the cluster's. One
+ * that is means the tunnel can end up carrying itself, which takes
+ * the link between two nodes down for as long as it lasts.
+ */
+const verifyUnderlayCommand: CommandSpec = {
+  name: "verify-nebula-underlay",
+  purpose: CommandPurpose.Verify,
+  description: "Verify Nebula hasn't been using the cluster's own addresses",
+  skipWhen: (_config: CloudConfig, context: any) => context.dnclientEnrolled !== true,
+  command: (config: CloudConfig) => [
+    `used=$(sudo journalctl -u ${SERVICE} --since "-${UNDERLAY_LOG_HOURS} hours" --no-pager -o cat 2> /dev/null | grep -i handshake | grep -oE "[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+:[0-9]+" | cut -d: -f1 | sort -u | awk -v cidrs=${quoteForShell([getClusterCidr(config), SERVICE_CIDR].join(" "))} '`,
+    "  function number(ip, part) { split(ip, part, \".\"); return ((part[1] * 256 + part[2]) * 256 + part[3]) * 256 + part[4] }",
+    '  BEGIN { count = split(cidrs, cidr, " ") }',
+    "  {",
+    "    for (i = 1; i <= count; i++) {",
+    '      split(cidr[i], range, "/"); size = 2 ^ (32 - range[2])',
+    "      if (int(number($1) / size) == int(number(range[1]) / size)) { print $1; next }",
+    "    }",
+    "  }' | tr '\\n' ' ')",
+    `[ -z "$used" ] || { echo "${SERVICE} has handshaken with the cluster's own addresses in the last ${UNDERLAY_LOG_HOURS} hours: $used. The cluster tag's allow lists aren't in effect on this node, so a tunnel can end up carrying itself. Run the nebula-network bundle, then restart ${SERVICE} here." >&2; exit 1; }`,
+    `echo "no pod or Service address in ${SERVICE}'s handshakes over the last ${UNDERLAY_LOG_HOURS} hours"`,
+  ],
+  output: OutputType.Raw,
 };
 
 // The private IPv4 ranges a LAN can be on
@@ -811,6 +942,11 @@ const ENROLMENT_COMMANDS: CommandSpec[] = [
     },
     output: OutputType.Raw,
   },
+
+  // What only shows on the node: the links to the other nodes, and
+  // the addresses dnclient has really been using
+  verifyLinksCommand,
+  verifyUnderlayCommand,
 ];
 
 /**

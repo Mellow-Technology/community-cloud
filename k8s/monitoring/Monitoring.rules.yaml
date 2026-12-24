@@ -85,3 +85,20 @@ spec:
           annotations:
             summary: Prometheus is holding more than 200,000 series
             description: Its memory limit was sized for fewer. Find the largest metrics (Status, then TSDB Status, in Prometheus) and whether something new is being scraped.
+
+    - name: network
+      rules:
+        # Each node's Cilium probes every other node and counts the
+        # ones that don't answer. A link between two nodes can be down
+        # while every node is Ready and reaches the rest, and then only
+        # what crosses that link fails: requests a gateway on one sends
+        # to pods on the other. Links drop for a few minutes most days
+        # and come back, so this waits longer than those do.
+        - alert: NodeCannotReachNode
+          expr: max by (node) (cilium_node_health_connectivity_status{status="unreachable", type="node"}) > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: A node hasn't been able to reach another node for 15 minutes
+            description: Run "cilium-health status" in the Cilium pod on the node this alert names to see which it can't reach. If both nodes are up and reach the rest, the path between the two is down. On a cluster using Nebula, look at the dnclient log on both, and test the path between their public addresses before restarting anything.
