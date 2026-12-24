@@ -369,6 +369,8 @@ directly.
 | `roles` | Roles to create: `name`, `description`, and `firewallRules` of `protocol` (`ANY`/`TCP`/`UDP`/`ICMP`), `allowedRole` or `allowedTags`, and `portRange`. |
 | `clusterTag` | The tag every node is given, as `key:value` (a key of up to 20 characters, a value of up to 50). `community-cloud:cluster` by default. |
 | `clusterAccess` | What machines outside the cluster may reach on its nodes: firewall rules (as in `roles`), each naming the `allowedRole` or `allowedTags` it lets in. |
+| `relays` | Machines that relay for the mesh and aren't nodes of the cluster: `name`, `address`, and optionally `username`, `keyFile`, `port`, `listenPort` (4242 when left out) and `staticAddresses`. See [Relays](#relays). |
+| `lighthouses` | Lighthouses of the cluster's own, which aren't nodes either: the same fields as `relays`. `staticAddresses` is where the others find it, and is its `address` on its `listenPort` when left out. See [Lighthouses](#lighthouses). |
 
 The API key needs the `networks:list`, `roles:list`, `roles:read`,
 `roles:create`, `hosts:list`, `hosts:create`, `hosts:enroll`,
@@ -490,6 +492,115 @@ itself:
   handshake with an address in the pod or Service range. One means the
   tag's settings above aren't in effect on that node, whatever the API
   says about its tag.
+
+#### Relays
+
+Two nodes that can't reach each other directly can still talk through
+a third machine both reach: a relay. Defined Networking's managed
+lighthouse relays for every network, from one place. When the path
+between two nodes fails and one of them can't reach that place either,
+their link is down though both are up and reach everything else, and
+only what crosses it fails. Relays of the cluster's own, elsewhere,
+are the way round.
+
+A relay is a machine apart from the cluster, not one of its nodes:
+
+- a host is made a relay when it's created and can't be turned into
+  one after;
+- a relay doesn't use relays itself, so a node that relayed would lose
+  its own way round a dead link.
+
+So relays are listed under `network.nebula.relays`, and the
+`nebula-relay` bundle runs on them in place of the nodes:
+
+```yaml
+network:
+  nebula:
+    network: home
+    relays:
+      - { name: relay-eu, address: relay-eu.example.org, username: root }
+      - { name: relay-us, address: relay-us.example.org, username: root }
+```
+
+```bash
+community-cloud run-bundle nebula-relay all cc.config.json            # every relay
+community-cloud run-bundle nebula-relay relay-eu cc.config.json       # one
+community-cloud run-bundle nebula-relay all cc.config.json --dry-run  # what it would do
+```
+
+It registers each as a relay on its `listenPort`, installs dnclient,
+enrols it and checks it's on the mesh and listening. A relay gets no
+role and not the cluster's tag, so the mesh's firewall lets it reach
+nothing on the nodes; it only forwards traffic it can't read. Running
+the bundle again on an enrolled relay changes nothing and repeats the
+checks. It isn't part of `install`, and the doctor doesn't run it.
+
+What each machine needs:
+
+- a public address, and its `listenPort` open to the internet for UDP,
+  in its own firewall and its provider's. The bundle checks dnclient
+  is listening and can't see whether the port is open from outside;
+- Debian or Ubuntu, and SSH with passwordless sudo, as for a node;
+- very little else: the smallest machine a provider sells. It carries
+  traffic only while a direct link is down.
+
+Put them close to the nodes they serve, at providers other than the
+nodes' own, since a fault on the route into one provider is what they
+are for. The managed lighthouse goes on relaying alongside them unless
+"Use lighthouses as relays" is switched off in the network's settings.
+
+A host already registered under a relay's name has to be a relay on
+the same port, or the bundle stops and says so: delete it in the admin
+panel, or give the relay another name. A node's own `nebula.isRelay`
+still exists for a mesh arranged by hand, and for the reason above it
+shouldn't be set on a node of a cluster that has relays to fall back
+on.
+
+#### Lighthouses
+
+A lighthouse is where hosts ask how to find each other. A node that
+can't reach one keeps the links it has and can't make new ones, to a
+relay included. Defined Networking's managed lighthouse is in one
+place, so a node cut off from that place is cut off from every
+lighthouse it has. Lighthouses of the cluster's own, elsewhere, run
+alongside the managed one: adding them doesn't remove it.
+
+They're listed and enrolled the same way as relays, by a bundle of
+their own:
+
+```yaml
+network:
+  nebula:
+    network: home
+    lighthouses:
+      - { name: lighthouse-eu, address: 198.51.100.4, username: root }
+      - { name: lighthouse-us, address: 203.0.113.9, username: root }
+```
+
+```bash
+community-cloud run-bundle nebula-lighthouse all cc.config.json
+community-cloud run-bundle nebula-lighthouse all cc.config.json --dry-run
+```
+
+What differs from a relay:
+
+- **It says where it's found.** The others can't ask a lighthouse
+  where a lighthouse is, so each is registered with a static address:
+  its `address` on its `listenPort`, unless `staticAddresses` says
+  otherwise (when the installer reaches it by a name or address the
+  nodes shouldn't use). That address has to be public and lasting.
+- **It relays too, by default.** A network's lighthouses also relay
+  unless "Use lighthouses as relays" is switched off in its settings,
+  so a lighthouse of the cluster's own covers both jobs. Defined
+  Networking calls that a stopgap, for until there are relays enough
+  to carry the traffic. A host can't be registered as both, so a
+  machine is one or the other, and a name can be in only one list.
+
+Everything else is as for a relay: no role and not the cluster's tag,
+a host already registered under the name has to be a lighthouse on the
+same port, the port has to be open to the internet for UDP, and the
+bundle is neither part of `install` nor run by the doctor. The two
+bundles can't share a pipeline, since each runs on its own machines.
 
 On a cluster that names no network, both Nebula bundles have no steps
 at all. Preflight stops a configuration that names a network with no
