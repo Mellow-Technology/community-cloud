@@ -18,6 +18,17 @@
 //! one its namespace doesn't hold, gets no listener, and so no
 //! certificate either, since cert-manager only asks for the names a
 //! ListenerSet carries. The rest are served as they were.
+//!
+//! An application with more than one pod has its reads tried again on
+//! another when one can't be reached. The Gateway doesn't know a pod
+//! is unreachable: Kubernetes calls a pod ready from the node it's on,
+//! so one behind a broken link between two nodes stays in rotation,
+//! and Cilium's Envoy can't put it aside either, since its limit on
+//! how many pods it may set aside rounds down to none for a small
+//! application. Without this, half the requests to a two-pod
+//! application fail for as long as the link is down. Sending requests
+//! to the pod nearest the Gateway would be better, and Cilium 1.20
+//! doesn't do that for a Gateway's routes.
 
 use k8s_openapi::api::core::v1::Namespace;
 use kube::Api;
@@ -36,6 +47,55 @@ use crate::settings::Settings;
 // k8s/networking/cilium/gateway/Gateway.yaml
 pub const GATEWAY_LABEL: &str = "whereWereGoing";
 pub const GATEWAY_LABEL_VALUE: &str = "weDontNeedRoads";
+
+// The methods whose requests are tried again: the ones HTTP says
+// change nothing. Cilium has Envoy retry when a connection is cut
+// part-way as well as when it can't be made, and a POST that's cut
+// part-way may already have been acted on, so sending it twice could
+// place an order twice. Those keep failing while a pod is unreachable.
+const RETRIED_METHODS: [&str; 3] = ["GET", "HEAD", "OPTIONS"];
+
+// Two more tries after the first. A retry isn't kept from the pod
+// that just failed, so with two pods one more try fails a quarter of
+// the time and two an eighth; each failed try costs Envoy's five
+// seconds of waiting to connect, which is the reason not to go higher.
+const RETRY_ATTEMPTS: i32 = 2;
+
+// How long Envoy waits before the first retry, doubling after. Short,
+// since the try before it has usually already waited to connect.
+const RETRY_BACKOFF: &str = "100ms";
+
+/// The rules of a public application's route: everything to its
+/// Service, and for an application with more than one pod, reads tried
+/// again when a pod can't be reached. With one pod there's nowhere
+/// else to try, and retries would only make a failure take longer.
+///
+/// `retry` is in Gateway API's experimental channel. An API server
+/// without it drops the field and the route serves as it did before.
+///
+/// @param name
+/// @param port
+/// @param replicas
+/// @returns
+fn rules(name: &str, port: i32, replicas: i32) -> Value {
+    let backends = json!([{ "name": name, "port": port }]);
+    if replicas < 2 {
+        return json!([{ "backendRefs": backends }]);
+    }
+    let reads: Vec<Value> = RETRIED_METHODS
+        .iter()
+        .map(|method| json!({ "method": method }))
+        .collect();
+    json!([
+        {
+            "matches": reads,
+            // 503 is what Envoy answers when it couldn't connect
+            "retry": { "attempts": RETRY_ATTEMPTS, "codes": [503], "backoff": RETRY_BACKOFF },
+            "backendRefs": backends,
+        },
+        { "backendRefs": backends },
+    ])
+}
 
 /// How an application is reached, and which of its hostnames it was
 /// given.
@@ -139,7 +199,7 @@ pub fn build(
     let rules = if gated {
         super::gate::rules(&name, port, &namespace, settings)
     } else {
-        json!([{ "backendRefs": [{ "name": name, "port": port }] }])
+        rules(&name, port, app.spec.replicas)
     };
     let metadata = |object_name: String, annotations: Value| {
         json!({
@@ -244,6 +304,53 @@ mod tests {
         assert_eq!(built[1].1["spec"]["parentRefs"][1]["sectionName"], "https-1");
         assert_eq!(built[2].1["spec"]["parentRefs"][0]["sectionName"], "http-0");
         assert_eq!(built[1].1["spec"]["rules"][0]["backendRefs"][0]["port"], 8080);
+    }
+
+    #[test]
+    fn one_pod_has_a_single_rule_and_no_retries() {
+        let app = app();
+        assert_eq!(app.spec.replicas, 1);
+        let built = build(&app, &Settings::default(), 8080, &app.spec.hostnames, false);
+        let rules = built[1].1["spec"]["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 1);
+        assert!(rules[0].get("retry").is_none());
+        assert!(rules[0].get("matches").is_none());
+    }
+
+    #[test]
+    fn several_pods_have_reads_retried_and_writes_left_alone() {
+        let mut app = app();
+        app.spec.replicas = 2;
+        let built = build(&app, &Settings::default(), 8080, &app.spec.hostnames, false);
+        let rules = built[1].1["spec"]["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 2);
+
+        let methods: Vec<&str> = rules[0]["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["method"].as_str().unwrap())
+            .collect();
+        assert_eq!(methods, ["GET", "HEAD", "OPTIONS"]);
+        assert_eq!(rules[0]["retry"]["attempts"], 2);
+        assert_eq!(rules[0]["retry"]["codes"], json!([503]));
+
+        // Everything else, POST included, falls to a rule with no retry
+        assert!(rules[1].get("matches").is_none());
+        assert!(rules[1].get("retry").is_none());
+        for rule in rules {
+            assert_eq!(rule["backendRefs"], json!([{ "name": "shop", "port": 8080 }]));
+        }
+    }
+
+    #[test]
+    fn a_route_behind_a_sign_in_keeps_its_own_rules() {
+        let mut app = app();
+        app.spec.replicas = 3;
+        let built = build(&app, &Settings::default(), 8080, &app.spec.hostnames, true);
+        let rules = built[1].1["spec"]["rules"].as_array().unwrap();
+        assert!(rules.iter().all(|rule| rule.get("retry").is_none()));
+        assert_eq!(rules[1]["filters"][0]["type"], "ExternalAuth");
     }
 
     #[test]
