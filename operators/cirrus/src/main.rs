@@ -49,11 +49,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = tokio::signal::ctrl_c().await;
     });
 
+    let metrics_listener = tokio::net::TcpListener::bind(&settings.metrics_address).await?;
+    tracing::info!(address = %settings.metrics_address, "serving metrics");
+    let metrics = axum::serve(metrics_listener, cirrus::metrics::router()).with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+    });
+
     // What each organization uses, which its controller keeps and the
     // admission webhook answers from
     let ledger = Arc::new(Ledger::default());
     tokio::select! {
         result = server => result?,
+        result = metrics => result?,
         () = reconcile::run(client.clone(), settings.clone()) => {}
         () = dns::controller::run(client.clone(), settings.clone()) => {}
         () = domains::controller::run(client.clone(), settings.clone()) => {}

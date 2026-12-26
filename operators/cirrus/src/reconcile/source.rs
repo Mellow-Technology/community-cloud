@@ -71,6 +71,8 @@ pub struct SourceResult {
     pub no_image: Option<String>,
     // Why the forge couldn't be asked, or didn't answer
     pub problem: Option<String>,
+    // What kind of problem it was, for the metrics
+    pub failing: Option<crate::metrics::Reason>,
     // When the forge may be asked again, while Cirrus is waiting out
     // a rate limit or a refused token (forge/pace.rs)
     pub waiting_until: Option<Timestamp>,
@@ -194,7 +196,10 @@ async fn sync_gitlab(ctx: &Context, app: &WebApplication, source: &GitLabSource)
                 result.release = release;
                 result.checked_at = Some(now.to_string());
             }
-            Err(error) => result.problem = Some(error.to_string()),
+            Err(error) => {
+                result.failing = Some(crate::metrics::Reason::of(&error));
+                result.problem = Some(error.to_string());
+            }
         }
     }
     result.waiting_until = gitlab.waiting_until();
@@ -283,7 +288,10 @@ async fn sync_forgejo(ctx: &Context, app: &WebApplication, source: &ForgejoSourc
                 result.release = release;
                 result.checked_at = Some(now.to_string());
             }
-            Err(error) => result.problem = Some(error.to_string()),
+            Err(error) => {
+                result.failing = Some(crate::metrics::Reason::of(&error));
+                result.problem = Some(error.to_string());
+            }
         }
     }
     result
@@ -341,7 +349,10 @@ async fn sync_github(ctx: &Context, app: &WebApplication, source: &GitHubSource)
                 result.release = newest.release;
                 result.checked_at = Some(now.to_string());
             }
-            Err(error) => result.problem = Some(error.to_string()),
+            Err(error) => {
+                result.failing = Some(crate::metrics::Reason::of(&error));
+                result.problem = Some(error.to_string());
+            }
         }
     }
     result

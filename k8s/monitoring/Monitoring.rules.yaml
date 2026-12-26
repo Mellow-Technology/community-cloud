@@ -102,3 +102,21 @@ spec:
           annotations:
             summary: A node hasn't been able to reach another node for 15 minutes
             description: Run "cilium-health status" in the Cilium pod on the node this alert names to see which it can't reach. If both nodes are up and reach the rest, the path between the two is down. On a cluster using Nebula, look at the dnclient log on both, and test the path between their public addresses before restarting anything.
+
+    - name: forges
+      rules:
+        # An application that can't ask its forge keeps running the
+        # release it has, so nothing breaks and nothing else says so:
+        # it just stops following its pipelines. One alert for each
+        # namespace, forge and reason, not one for each application,
+        # since a token is usually shared and they fail together. An
+        # hour, because a rate limit lasts up to that long and passes
+        # on its own.
+        - alert: ApplicationsCannotCheckForge
+          expr: count by (namespace, forge, reason) (cirrus_forge_check_failing == 1) > 0
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: Applications haven't been able to check their forge for new releases for an hour
+            description: The alert's value is how many applications in the namespace are affected, and its reason label says why. token_refused means the forge token expired or was revoked, so save a new one in the namespace's connection. rate_limited means the forge is limiting the token. forbidden means the token's scope or its user's role doesn't allow it. The ReleaseChecked condition on any of the applications has the forge's own words and when Cirrus asks again. Until it's fixed they keep running the release they have.

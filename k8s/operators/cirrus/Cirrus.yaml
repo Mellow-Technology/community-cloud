@@ -53,6 +53,10 @@ spec:
               containerPort: 8080
             - name: admission
               containerPort: 9443
+            # For Prometheus only (k8s/monitoring/Monitoring.monitors.yaml);
+            # no Service or route leads here
+            - name: metrics
+              containerPort: 9090
           env:
             # Where GitLab reaches the webhooks; Cirrus.network.yaml
             - name: CIRRUS_WEBHOOK_BASE_URL

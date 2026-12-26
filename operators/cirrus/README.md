@@ -133,6 +133,20 @@ are per minute and per hour:
 lists them. The waits are kept in memory, so a restarted Cirrus asks
 once per token and is told again.
 
+The same is published for Prometheus on port 9090, at `/metrics`
+(`CIRRUS_METRICS_ADDRESS`), which no Service or route leads to:
+
+| Metric | What it says |
+|---|---|
+| `cirrus_forge_check_failing{namespace, name, forge, reason}` | 1 while the last attempt to ask the forge failed. `reason` is `rate_limited`, `token_refused`, `forbidden` or `other`; only GitLab's failures are told apart, the others are `other` |
+| `cirrus_forge_last_checked_timestamp_seconds{namespace, name, forge}` | when the forge last answered |
+| `cirrus_forge_tokens_waiting{url, reason}` | how many tokens Cirrus is making no requests with, for a forge |
+
+The installer's monitoring package scrapes it and alerts when a
+namespace's applications have been failing for an hour
+(`ApplicationsCannotCheckForge`, in `k8s/monitoring`), with a "Forge
+checks" dashboard in Grafana.
+
 It's also false, with reason `NoImage`, when the newest successful
 pipeline's image can't be found (see [Finding the image](#finding-the-image)).
 That isn't retried, since asking again won't change it. Cirrus looks

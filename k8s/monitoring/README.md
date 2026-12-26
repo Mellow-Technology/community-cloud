@@ -26,8 +26,8 @@ kubectl -n community-cloud port-forward svc/monitoring-kube-prometheus-alertmana
 | `Monitoring.blueprint.yaml` | Grafana's client in Authentik — a blueprint, not a manifest. |
 | `Monitoring.network.yaml` | The ListenerSet and routes for Grafana. |
 | `Monitoring.monitors.yaml` | What's scraped beyond the chart's own; see below. |
-| `Monitoring.rules.yaml` | Alerts of our own, for certificates, node storage, Prometheus itself and links between nodes. |
-| `Monitoring.dashboards.yaml` | Dashboards for what doesn't ship its own: certificates, node storage, RabbitMQ, Authentik, MariaDB, ClickHouse and Redis. |
+| `Monitoring.rules.yaml` | Alerts of our own, for certificates, node storage, Prometheus itself, links between nodes and applications that can't reach their forge. |
+| `Monitoring.dashboards.yaml` | Dashboards for what doesn't ship its own: certificates, node storage, RabbitMQ, Authentik, MariaDB, ClickHouse, Redis and forge checks. |
 
 ## Alerts
 
@@ -48,6 +48,7 @@ What Prometheus scrapes, and where the monitor for it comes from:
 | cert-manager | `Monitoring.monitors.yaml` | Certificates |
 | CloudNativePG, and every Postgres it runs | `Monitoring.monitors.yaml` | CloudNativePG's chart |
 | TopoLVM's node pods | `Monitoring.monitors.yaml` | Node storage |
+| Cirrus, for whether applications can check their forge | `Monitoring.monitors.yaml` | Forge checks |
 | Every RabbitMQ the Cluster Operator runs | `Monitoring.monitors.yaml` | RabbitMQ |
 | Authentik's server and worker | `Monitoring.monitors.yaml` | Authentik |
 | cc-mariadb, through the exporter its operator runs | `Monitoring.monitors.yaml` | MariaDB |
@@ -72,6 +73,18 @@ One watches the links between nodes: `NodeCannotReachNode` fires when
 a node's Cilium has had another node unreachable for 15 minutes. Every
 node can be Ready while one pair can't talk, and then only what
 crosses that link fails. Shorter drops are common and aren't reported.
+
+One watches the forges: `ApplicationsCannotCheckForge` fires when
+applications in a namespace haven't been able to ask GitLab, Forgejo
+or GitHub for new releases for an hour. They keep running what they
+have, so nothing else notices. It fires once for each namespace, forge
+and reason (`token_refused`, `rate_limited`, `forbidden`, `other`),
+with the number of applications as its value, from
+`cirrus_forge_check_failing`, which Cirrus publishes on its `metrics`
+port. The "Forge checks" dashboard shows the same: which applications
+are failing and why, how long since each one's forge last answered,
+and how many tokens Cirrus is holding back. It can't warn before a
+token expires: Cirrus doesn't know a token's expiry date.
 
 Monitors are written here, not switched on in each component's own
 chart or resource, because most of those are installed before this
