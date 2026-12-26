@@ -263,7 +263,11 @@ async fn reconcile(app: Arc<WebApplication>, ctx: Arc<Context>) -> Result<Action
     finalizer(&api, FINALIZER, app, |event| async {
         match event {
             Finalizer::Apply(app) => apply(&ctx, &app).await,
-            Finalizer::Cleanup(app) => cleanup::run(&ctx, &app).await.map(|()| Action::await_change()),
+            Finalizer::Cleanup(app) => {
+                let (namespace, name) = identity(&app);
+                crate::metrics::forget(&namespace, &name);
+                cleanup::run(&ctx, &app).await.map(|()| Action::await_change())
+            }
         }
     })
     .await
@@ -318,6 +322,19 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
     // First, so what a new image asks for is provisioned before its
     // migrations run (labels.rs).
     let found = source::sync(ctx, original).await;
+    // How the check stands, for Prometheus (metrics.rs)
+    match original.forge_name() {
+        Some(forge) => crate::metrics::record(
+            &namespace,
+            &name,
+            forge,
+            found.checked_at.as_deref().or(previous.last_checked.as_deref()),
+            found
+                .failing
+                .or(found.problem.as_ref().map(|_| crate::metrics::Reason::Other)),
+        ),
+        None => crate::metrics::forget(&namespace, &name),
+    }
     let release = found.release.clone().or(previous.release.clone());
     let mut current = original.clone();
     current.status.get_or_insert_with(Default::default).release = release;

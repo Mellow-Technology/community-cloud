@@ -221,6 +221,20 @@ pub fn until(key: &Key, now: Timestamp) -> Option<Timestamp> {
         .filter(|until| now < *until)
 }
 
+/// Every wait in force: the forge's address and what it answered.
+/// For counting them (metrics.rs); the tokens themselves aren't told.
+///
+/// @param now
+/// @returns
+pub fn waiting(now: Timestamp) -> Vec<(String, StatusCode)> {
+    let holds = holds().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    holds
+        .iter()
+        .filter(|(_, entry)| now < entry.hold.until)
+        .map(|(key, entry)| (key.base.clone(), entry.hold.status))
+        .collect()
+}
+
 fn strike(key: &Key, make: impl FnOnce(u32) -> Hold) -> Hold {
     let mut holds = holds().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let strikes = holds.get(key).map_or(0, |entry| entry.strikes);

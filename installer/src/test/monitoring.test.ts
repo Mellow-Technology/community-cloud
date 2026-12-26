@@ -11,6 +11,7 @@
  * what's checked: that the pieces agree with each other, and that what
  * stays private stays out of what's rendered.
  */
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { parseAllDocuments } from "yaml";
@@ -412,6 +413,40 @@ describe("the shared services' metrics", async () => {
     const [authentikValues] = render(config, "embed://apps/authentik/Authentik.values.yaml");
     assert.equal(authentikValues.server.metrics, undefined);
     assert.equal(monitor("authentik").spec.podMetricsEndpoints[0].port, "metrics");
+  });
+
+  it("scrapes Cirrus on the port its pod names, keeping each application's own namespace", () => {
+    const cirrus = render(config, "embed://operators/cirrus/Cirrus.yaml").find(
+      (each) => each.kind === "Deployment" && each.metadata.name === "cirrus",
+    );
+    const spec = monitor("cirrus").spec;
+    assert.deepEqual(spec.namespaceSelector.matchNames, [cirrus.metadata.namespace]);
+    for (const [label, value] of Object.entries(spec.selector.matchLabels)) {
+      assert.equal(cirrus.spec.template.metadata.labels[label], value);
+    }
+    const [endpoint] = spec.podMetricsEndpoints;
+    const port = cirrus.spec.template.spec.containers[0].ports.find((each: any) => each.name === endpoint.port);
+    // What CIRRUS_METRICS_ADDRESS listens on unless told otherwise
+    const settings = readFileSync(new URL("../../../operators/cirrus/src/settings.rs", import.meta.url), "utf8");
+    assert.match(settings, new RegExp(`metrics_address: "0\\.0\\.0\\.0:${port.containerPort}"`));
+    // Without it the series' namespace would be Cirrus's own, and the
+    // alert couldn't say whose applications they are
+    assert.equal(endpoint.honorLabels, true);
+  });
+
+  it("alerts on the metric Cirrus publishes, once per namespace and reason", () => {
+    const rules = render(config, "embed://monitoring/Monitoring.rules.yaml")[0].spec.groups.flatMap(
+      (group: any) => group.rules,
+    );
+    const alert = rules.find((rule: any) => rule.alert === "ApplicationsCannotCheckForge");
+    const metrics = readFileSync(new URL("../../../operators/cirrus/src/metrics.rs", import.meta.url), "utf8");
+    const [, metric] = /\((\w+) == 1\)/.exec(alert.expr) ?? [];
+    assert.ok(metrics.includes(`${metric}{{namespace=`), `${metric} isn't what Cirrus publishes`);
+    assert.match(alert.expr, /^count by \(namespace, forge, reason\)/);
+    for (const reason of ["rate_limited", "token_refused", "forbidden"]) {
+      assert.ok(metrics.includes(`"${reason}"`), reason);
+      assert.ok(alert.annotations.description.includes(reason), reason);
+    }
   });
 
   it("leaves MariaDB's monitor to this package, so the operator doesn't wait on its CRDs", () => {

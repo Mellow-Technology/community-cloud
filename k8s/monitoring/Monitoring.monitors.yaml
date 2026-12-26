@@ -104,6 +104,27 @@ spec:
   podMetricsEndpoints:
     - port: metrics
 ---
+# Cirrus: whether each application can ask its forge for new releases
+# (operators/cirrus/src/metrics.rs). The pod's own labels are dropped
+# for the application's, which the series already carry: otherwise
+# every one would be in Cirrus's namespace as far as an alert can tell.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: cirrus
+  namespace: community-cloud
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  namespaceSelector:
+    matchNames: [community-cloud]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cirrus
+  podMetricsEndpoints:
+    - port: metrics
+      honorLabels: true
+---
 # Its node pods, which are what publish how full each volume group is
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
