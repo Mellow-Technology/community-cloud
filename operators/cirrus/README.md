@@ -110,6 +110,29 @@ it found, or `spec.image.tag` if it never found one. When GitLab
 refuses, the message says whether the token's scope or its user's role
 is what's missing.
 
+Two refusals are about the token rather than the project, and Cirrus
+waits them out for every application that uses the token instead of
+asking again for each:
+
+- **GitLab is limiting the token (429).** GitLab says when the limit
+  resets, and the message gives that time: "GitLab is limiting
+  requests made with this token (throttle_authenticated_api) until
+  02:14 UTC". Nothing is asked with the token until then. Some of
+  GitLab's limits don't say, and for those Cirrus waits a minute, then
+  two, doubling up to an hour, and the message says when it asks next.
+- **The token expired or was revoked (401).** Asking again won't
+  change the answer, and a token that keeps being refused gets the
+  cluster's address limited as well. Cirrus asks once more after five
+  minutes, then ten, doubling up to an hour. Put a new token in the
+  Secret and it's used on the next pass, with no wait.
+
+GitLab.com's limits are per user, so a personal token shares its
+allowance with everything else that person's account does, and they
+are per minute and per hour:
+[its rate limits](https://docs.gitlab.com/user/gitlab_com/rate_limits/)
+lists them. The waits are kept in memory, so a restarted Cirrus asks
+once per token and is told again.
+
 It's also false, with reason `NoImage`, when the newest successful
 pipeline's image can't be found (see [Finding the image](#finding-the-image)).
 That isn't retried, since asking again won't change it. Cirrus looks

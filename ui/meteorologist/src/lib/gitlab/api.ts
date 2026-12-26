@@ -12,7 +12,7 @@ import "server-only";
 
 import { getKubeMode } from "../config";
 import { PROJECT_PAGE, type GitLabProject } from "./connections";
-import { describeGitLabFailure, type GitLabAsk } from "./errors";
+import { describeGitLabFailure, gitLabLimit, type GitLabAsk } from "./errors";
 
 /**
  * What Meteorologist asks of a GitLab.
@@ -77,7 +77,9 @@ function realGitLab(url: string, token: string): GitLabApi {
       throw new Error(`${url} couldn't be reached: ${error instanceof Error ? error.message : String(error)}`);
     }
     if (!response.ok) {
-      throw new Error(describeGitLabFailure(response.status, await response.text(), ask));
+      throw new Error(
+        describeGitLabFailure(response.status, await response.text(), ask, gitLabLimit(response.headers)),
+      );
     }
     return (await response.json()) as T;
   };

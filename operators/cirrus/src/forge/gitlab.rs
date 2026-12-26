@@ -30,6 +30,7 @@ use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::json;
 
+use super::pace;
 use crate::error::{Error, Result};
 
 /// A GitLab instance, with a token for one project.
@@ -143,6 +144,9 @@ const HOOKS: Needs = Needs {
 // Thirty seconds is far longer than any of these requests takes, long
 // lists of tags and pipelines included, so it only ends one that has
 // stopped.
+// The forge's name in a sentence about waiting for it
+const FORGE: &str = "GitLab";
+
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -183,16 +187,70 @@ impl GitLab {
         format!("{}/api/v4/projects/{}{}", self.base, urlencoding::encode(project), rest)
     }
 
+    /// Whose wait a refusal of this client's token is (./pace.rs).
+    fn pace(&self) -> pace::Key {
+        pace::Key::new(&self.base, &self.token)
+    }
+
+    /// When requests with this token may be made again, if GitLab has
+    /// limited or refused it and Cirrus is waiting.
+    ///
+    /// @returns
+    pub fn waiting_until(&self) -> Option<Timestamp> {
+        pace::until(&self.pace(), Timestamp::now())
+    }
+
     /// Send a request, and turn anything but success into an error
     /// that says what was being done and why GitLab refused.
+    ///
+    /// A 429 or a 401 is about the token, not the project, so it
+    /// starts a wait every user of the token keeps (./pace.rs): while
+    /// it lasts no request is made, and the error says when one will
+    /// be.
     async fn send(&self, request: reqwest::RequestBuilder, what: &str, needs: &Needs) -> Result<reqwest::Response> {
+        let key = self.pace();
+        if let Some(hold) = pace::held(&key, Timestamp::now()) {
+            return Err(Error::GitLab {
+                status: hold.status,
+                message: format!("{what} is waiting: {}", hold.message),
+            });
+        }
         let response = crate::outbound::send(request.header("PRIVATE-TOKEN", &self.token)).await?;
         let status = response.status();
+        let said = pace::Said::from_headers(response.headers());
+        let now = Timestamp::now();
         if status.is_success() {
+            pace::answered(&key, FORGE, &said, now);
             return Ok(response);
         }
         let body = response.text().await.unwrap_or_default();
-        Err(refusal(what, needs, status, &body))
+        match status {
+            StatusCode::TOO_MANY_REQUESTS => {
+                let hold = pace::limited(&key, FORGE, &said, now);
+                Err(Error::GitLab {
+                    status,
+                    message: format!("{what} answered {status}: {}", hold.message),
+                })
+            }
+            StatusCode::UNAUTHORIZED => {
+                let Error::GitLab { message, .. } = refusal(what, needs, status, &body) else {
+                    unreachable!("a refusal is a GitLab error")
+                };
+                let hold = pace::token_refused(&key, &message, now);
+                Err(Error::GitLab {
+                    status,
+                    message: hold.message,
+                })
+            }
+            // GitLab's own trouble says nothing about the token
+            _ if status.is_server_error() => Err(refusal(what, needs, status, &body)),
+            // Anything else was an answer to this request, so the
+            // token is accepted and not limited
+            _ => {
+                pace::answered(&key, FORGE, &said, now);
+                Err(refusal(what, needs, status, &body))
+            }
+        }
     }
 
     async fn get<T: serde::de::DeserializeOwned>(&self, url: String, what: &str, needs: &Needs) -> Result<T> {
@@ -577,6 +635,101 @@ mod tests {
             "took {:?}",
             started.elapsed()
         );
+    }
+
+    #[tokio::test]
+    async fn a_rate_limit_is_waited_out_by_everyone_with_the_token() {
+        let server = MockServer::start().await;
+        // Once: nothing asks again while the wait lasts
+        Mock::given(method("GET"))
+            .and(path("/api/v4/projects/group%2Fone/pipelines"))
+            .respond_with(
+                ResponseTemplate::new(429)
+                    .insert_header("Retry-After", "600")
+                    .insert_header("RateLimit-Name", "throttle_authenticated_api")
+                    .set_body_string("Rate limit exceeded"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let gitlab = GitLab::new(&server.uri(), "limited");
+        assert_eq!(gitlab.waiting_until(), None);
+
+        let first = gitlab.successful_pipelines("group/one", "main", 1).await.unwrap_err();
+        let first = first.to_string();
+        assert!(first.contains("answered 429 Too Many Requests"), "{first}");
+        assert!(
+            first.contains("GitLab is limiting requests made with this token (throttle_authenticated_api) until"),
+            "{first}"
+        );
+        let until = gitlab.waiting_until().expect("a wait");
+        let wait = until.duration_since(Timestamp::now()).as_secs();
+        assert!((590..=600).contains(&wait), "{wait}");
+
+        // Another application, another project, the same token: told
+        // the same without GitLab being asked
+        let other = GitLab::new(&server.uri(), "limited");
+        let second = other.successful_pipelines("group/two", "main", 1).await.unwrap_err();
+        assert!(
+            matches!(&second, Error::GitLab { status, .. } if *status == StatusCode::TOO_MANY_REQUESTS),
+            "{second:?}"
+        );
+        let second = second.to_string();
+        assert!(
+            second.contains("looking up the pipelines on group/two is waiting: GitLab is limiting"),
+            "{second}"
+        );
+
+        // Another token isn't held up by it
+        assert_eq!(GitLab::new(&server.uri(), "another").waiting_until(), None);
+    }
+
+    #[tokio::test]
+    async fn an_expired_token_is_asked_about_once_not_by_every_application() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(401).set_body_string(
+                r#"{"error":"invalid_token","error_description":"Token is expired. You can either do re-authorization or token refresh."}"#,
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let gitlab = GitLab::new(&server.uri(), "expired");
+
+        let first = gitlab
+            .successful_pipelines("group/one", "main", 1)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(first.contains("was refused (401 Unauthorized)"), "{first}");
+        assert!(first.contains("Token is expired"), "{first}");
+        assert!(first.contains("Cirrus asks again at"), "{first}");
+        assert!(first.contains("at once when the Secret holds a new token"), "{first}");
+        assert!(gitlab.waiting_until().is_some());
+
+        let second = gitlab.successful_pipelines("group/two", "main", 1).await.unwrap_err();
+        assert!(
+            matches!(&second, Error::GitLab { status, .. } if *status == StatusCode::UNAUTHORIZED),
+            "{second:?}"
+        );
+
+        // The Secret's new token is used straight away
+        assert_eq!(GitLab::new(&server.uri(), "renewed").waiting_until(), None);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_about_the_project_holds_nothing_up() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(403).set_body_string(r#"{"message":"403 Forbidden"}"#))
+            .expect(2)
+            .mount(&server)
+            .await;
+        let gitlab = GitLab::new(&server.uri(), "wrong-role");
+        for project in ["group/one", "group/two"] {
+            assert!(gitlab.successful_pipelines(project, "main", 1).await.is_err());
+            assert_eq!(gitlab.waiting_until(), None);
+        }
     }
 
     #[test]

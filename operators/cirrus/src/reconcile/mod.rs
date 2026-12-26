@@ -98,6 +98,23 @@ const SETTLED_REQUEUE: Duration = Duration::from_secs(5 * 60);
 // seconds
 const BLOCKED_REQUEUE: Duration = Duration::from_secs(2 * 60);
 
+/// How long until a pass that waits on the forge: when the forge may
+/// be asked again, but no later than the pass an application gets
+/// anyway, and no sooner than one still rolling out is looked at.
+///
+/// @param until
+/// @param now
+/// @param ready
+/// @returns
+fn until_or_settled(until: Timestamp, now: Timestamp, ready: bool) -> Duration {
+    let wait = Duration::try_from(until.duration_since(now)).unwrap_or(Duration::ZERO);
+    if ready {
+        wait.clamp(PENDING_REQUEUE, SETTLED_REQUEUE)
+    } else {
+        PENDING_REQUEUE
+    }
+}
+
 pub struct Context {
     pub client: Client,
     pub settings: Settings,
@@ -564,16 +581,22 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
         }
     }
     if let Some(problem) = &found.problem {
-        tracing::warn!(%namespace, %name, %problem, "couldn't check the forge");
+        let forge = app.forge_name().unwrap_or("the forge");
+        // A wait is logged once where it starts (forge/pace.rs), not
+        // by every application keeping it on every pass
+        let message = if found.waiting_until.is_some() {
+            tracing::debug!(%namespace, %name, %problem, "waiting to check the forge");
+            format!("couldn't check {forge} for the newest release: {problem}")
+        } else {
+            tracing::warn!(%namespace, %name, %problem, "couldn't check the forge");
+            format!("couldn't check {forge} for the newest release, so it's tried again shortly: {problem}")
+        };
         conditions::set(
             &mut conditions,
             RELEASE_CHECKED,
             false,
             "CheckFailed",
-            format!(
-                "couldn't check {} for the newest release, so it's tried again shortly: {problem}",
-                app.forge_name().unwrap_or("the forge")
-            ),
+            message,
             generation,
         );
     } else if found.checked_at.is_some() {
@@ -897,20 +920,42 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
     // A failed forge check is tried again within minutes, not at the
     // settled pace, since the rollout may be on a stale tag until it
     // works
-    Ok(
-        if !problems.is_empty() || found.problem.is_some() || port_problem.is_some() || hostnames_refused {
-            Action::requeue(BLOCKED_REQUEUE)
-        } else if !ready {
-            Action::requeue(PENDING_REQUEUE)
-        } else {
-            Action::requeue(SETTLED_REQUEUE)
-        },
-    )
+    Ok(if !problems.is_empty() || port_problem.is_some() || hostnames_refused {
+        Action::requeue(BLOCKED_REQUEUE)
+    } else if let Some(until) = found.waiting_until {
+        // Nothing is asked of the forge before then, so there's
+        // nothing to come back sooner for
+        Action::requeue(until_or_settled(until, Timestamp::now(), ready))
+    } else if found.problem.is_some() {
+        Action::requeue(BLOCKED_REQUEUE)
+    } else if !ready {
+        Action::requeue(PENDING_REQUEUE)
+    } else {
+        Action::requeue(SETTLED_REQUEUE)
+    })
 }
 
 #[cfg(test)]
 pub mod tests {
+    use super::{PENDING_REQUEUE, SETTLED_REQUEUE, until_or_settled};
     use crate::crd::{ImageSpec, WebApplication, WebApplicationSpec};
+    use k8s_openapi::jiff::{SignedDuration, Timestamp};
+    use std::time::Duration;
+
+    #[test]
+    fn waits_for_the_forge_no_longer_than_a_settled_pass() {
+        let now: Timestamp = "2026-12-26T01:50:10Z".parse().unwrap();
+        let wait = |seconds: i64, ready| until_or_settled(now + SignedDuration::from_secs(seconds), now, ready);
+        // Comes back when the forge may be asked again
+        assert_eq!(wait(90, true), Duration::from_secs(90));
+        // An hour's wait doesn't put off everything else a pass does
+        assert_eq!(wait(3600, true), SETTLED_REQUEUE);
+        // One that has just ended, or ended a moment ago
+        assert_eq!(wait(1, true), PENDING_REQUEUE);
+        assert_eq!(wait(-5, true), PENDING_REQUEUE);
+        // A rollout under way is still watched closely
+        assert_eq!(wait(3600, false), PENDING_REQUEUE);
+    }
 
     /// An application as the API would hand it over, with a uid.
     pub fn app() -> WebApplication {

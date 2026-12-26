@@ -71,6 +71,9 @@ pub struct SourceResult {
     pub no_image: Option<String>,
     // Why the forge couldn't be asked, or didn't answer
     pub problem: Option<String>,
+    // When the forge may be asked again, while Cirrus is waiting out
+    // a rate limit or a refused token (forge/pace.rs)
+    pub waiting_until: Option<Timestamp>,
 }
 
 pub fn poll_due(last_checked: Option<&str>, now: Timestamp) -> bool {
@@ -194,6 +197,7 @@ async fn sync_gitlab(ctx: &Context, app: &WebApplication, source: &GitLabSource)
             Err(error) => result.problem = Some(error.to_string()),
         }
     }
+    result.waiting_until = gitlab.waiting_until();
     result
 }
 
