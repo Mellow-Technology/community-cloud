@@ -10,11 +10,18 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { parse, parseAllDocuments } from "yaml";
 
 import { buildPackageCommands } from "../cli/commands/Helm.ts";
-import { getPackage, packageCatalogue, resolveInstallOrder } from "../cli/commands/packages.ts";
-import { applicationGroup, AUTHENTIK_NAMESPACE, buildApplyBrandingCommand } from "../cli/commands/Authentik.ts";
+import { getPackage, packageCatalogue, resolveInstallOrder, resolvePackage } from "../cli/commands/packages.ts";
+import {
+  applicationGroup,
+  AUTHENTIK_NAMESPACE,
+  AUTHENTIK_UPGRADES_FROM,
+  buildApplyBrandingCommand,
+  buildRequireUpgradePathCommand,
+} from "../cli/commands/Authentik.ts";
 import { CLUSTER_GROUP_PREFIX, METEOROLOGIST_CLIENT_ID } from "../cli/commands/ClusterSignIn.ts";
 import { buildGateBlueprint } from "../cli/commands/OAuth2Proxy.ts";
 import { buildTemplateValues } from "../util/template.ts";
@@ -35,16 +42,86 @@ describe("the authentik package", () => {
 
   it("runs an Authentik that Cirrus's account is safe in, at least as new as its chart", async () => {
     // Older ones let an account with any rights over groups become a
-    // superuser; see CirrusAuthentik.ts
+    // superuser; see CirrusAuthentik.ts, whose rule this is
     const values = parse(
       renderInstallerFile(await loadFixtureConfig(), "embed://apps/authentik/Authentik.values.yaml"),
     );
-    const parts = (version: string) => version.split(".").map(Number);
-    const [year, month, patch] = parts(values.global.image.tag) as [number, number, number];
-    assert.deepEqual([year, month], [2026, 5]);
-    assert.ok(patch >= 9);
-    assert.deepEqual(parts(AUTHENTIK.version!).slice(0, 2), [year, month]);
-    assert.ok(parts(AUTHENTIK.version!)[2]! <= patch);
+    const parts = (version: string) => version.split(".").map(Number) as [number, number, number];
+    const chart = parts(AUTHENTIK.version!);
+    // The chart's own Authentik, unless the values name a later patch
+    const running = parts(values.global.image?.tag ?? AUTHENTIK.version!);
+    const number = ([year, month, patch]: [number, number, number]) => year * 10000 + month * 100 + patch;
+    const safe =
+      (number(running) >= 20260509 && number(running) < 20260600) || number(running) >= 20260807;
+    assert.ok(safe, running.join("."));
+    assert.deepEqual(running.slice(0, 2), chart.slice(0, 2));
+    assert.ok(chart[2] <= running[2]);
+  });
+
+  it("is told where people reach it, which Authentik won't start without", async () => {
+    const values = parse(
+      renderInstallerFile(await loadFixtureConfig(), "embed://apps/authentik/Authentik.values.yaml"),
+    );
+    assert.equal(values.authentik.web.base_url, "https://auth.example.test");
+  });
+
+  it("checks the Authentik that's running can be upgraded to this one, before touching anything", () => {
+    const commands = buildPackageCommands(AUTHENTIK);
+    const check = commands[0] as any;
+    assert.equal(check.name, "require-authentik-upgrade-path");
+    assert.equal(check.purpose, "require");
+
+    // The pinned line can be reached, and from one line only
+    const line = AUTHENTIK.version!.split(".").slice(0, 2).join(".");
+    const from = AUTHENTIK_UPGRADES_FROM[line];
+    assert.ok(from !== undefined, `${line} isn't in AUTHENTIK_UPGRADES_FROM`);
+
+    const text = check.command.join("\n");
+    assert.ok(text.includes(`can only be reached from ${from}`), text);
+    assert.ok(text.includes("packages.authentik.version"), text);
+    // Reads the Deployment and nothing else
+    assert.deepEqual(
+      text.match(/kubectl [^|;&>]*/g).map((call: string) => call.split(" ").slice(0, 5).join(" ")),
+      [`kubectl -n ${AUTHENTIK_NAMESPACE} get deployment`],
+    );
+  });
+
+  it("lets a configuration pin the line in between, and checks that step the same way", () => {
+    const stepped = resolvePackage("authentik", { version: "2026.8.7" });
+    const check = buildPackageCommands(stepped)[0] as any;
+    assert.equal(check.name, "require-authentik-upgrade-path");
+    assert.ok(check.command.join("\n").includes("can only be reached from 2026.5"));
+
+    // A line nobody has written down is installed without the check's
+    // second half, and still never downwards
+    const text = (buildRequireUpgradePathCommand("2031.2.0") as any).command as string[];
+    assert.ok(!text.join("\n").includes("can only be reached from"));
+    assert.ok(text.join("\n").includes("can't migrate its database back"));
+  });
+
+  it("answers the upgrade check for the versions a cluster could be on", () => {
+    const answer = (version: string, image: string) => {
+      const script = ((buildRequireUpgradePathCommand(version) as any).command as string[]).join("\n");
+      // kubectl stood in for by a function that prints the image, so
+      // nothing outside this process is asked
+      const result = spawnSync("sh", ["-c", `kubectl() { printf %s "$IMAGE"; }\n${script}`], {
+        env: { PATH: process.env["PATH"] ?? "", IMAGE: image },
+        encoding: "utf8",
+      });
+      return result.status;
+    };
+    const image = (tag: string) => `ghcr.io/goauthentik/server:${tag}`;
+
+    assert.equal(answer("2026.11.1", ""), 0);
+    assert.equal(answer("2026.11.1", image("2026.5.10")), 1);
+    assert.equal(answer("2026.11.1", image("2026.8.7")), 0);
+    assert.equal(answer("2026.11.1", image("2026.11.0")), 0);
+    assert.equal(answer("2026.11.1", image("2027.2.0")), 1);
+    assert.equal(answer("2026.8.7", image("2026.5.10")), 0);
+    assert.equal(answer("2026.8.7", image("2026.2.7")), 1);
+    assert.equal(answer("2026.8.7", image("2026.11.1")), 1);
+    // An image that doesn't say its version is somebody's choice
+    assert.equal(answer("2026.11.1", "registry.example.test:5000/server@sha256:0123"), 0);
   });
 
   it("has its database and bucket before the chart that reads them", () => {
@@ -150,6 +227,16 @@ describe("the authentik package", () => {
       const opens = new URL(application.attrs.meta_launch_url);
       assert.equal(new URL(application.attrs.meta_icon).host, opens.host, path);
       assert.match(application.attrs.group, /^(Office|Cluster)$/, path);
+    }
+  });
+
+  it("looks for the username setting where either Authentik keeps it, the newer first", () => {
+    const commands = buildPackageCommands(AUTHENTIK);
+    for (const name of ["authentik-fixed-usernames", "verify-authentik-fixed-usernames"]) {
+      const text = ((commands.find((command) => command.name === name) as any).command as string[]).join("\n");
+      const newer = text.indexOf("from authentik.admin.models import SystemSettings");
+      const older = text.indexOf("from authentik.tenants.models import Tenant");
+      assert.ok(newer >= 0 && older > newer, name);
     }
   });
 

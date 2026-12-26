@@ -790,6 +790,15 @@ All of it is described in
 The check-up fails if Authentik has a recovery flow other than the
 installer's, since one made by hand has none of its rules.
 
+The chart's version is pinned, 2026.11.1, and is the Authentik it
+runs. Authentik upgrades one release line at a time and can't migrate
+its database back, so before installing it the package reads the
+version that's running and stops when the pinned one can't be reached
+from it: a cluster on 2026.5 pins the newest 2026.8 in its
+configuration for one run first. Nothing takes a backup of its
+database for you. The steps, the backup and the way back are under
+[Upgrading Authentik](../k8s/apps/README.md#upgrading-authentik).
+
 `redis-operator` installs the OpsTree Redis operator into
 `community-cloud` and, through it, the one Redis the applications in
 `cc-office` share, with its password

@@ -8,10 +8,13 @@
 # background somebody chose in Authentik's own settings is left alone
 # unless the configuration names one.
 #
-# The stylesheet is checked against Authentik 2026.5. Authentik's
+# The stylesheet is checked against Authentik 2026.11. Authentik's
 # markup isn't a promise, so it's worth a look after an upgrade: it
 # leans on PatternFly's variables first, which are the steadier part,
-# and on class and part names only where a variable won't do.
+# and on class and part names only where a variable won't do. Since
+# 2026.8 Authentik's own styles are in cascade layers and this sheet
+# is in none, so a rule here wins over any of theirs whatever its
+# selector.
 version: 1
 metadata:
   name: Community Cloud - Branding
@@ -157,6 +160,15 @@ entries:
           --ak-dark-background-light: var(--cc-surface);
           --ak-dark-background-lighter: var(--cc-surface-hover);
           --ak-dark-foreground: var(--cc-text);
+        }
+
+        /* The page itself, behind the sign in card and wherever a
+           background image doesn't reach. Authentik's own rule for it
+           sits in a cascade layer that PatternFly's outranks from
+           2026.8, which leaves the page the colour of the card; a rule
+           here is in no layer, and wins over both */
+        body {
+          background-color: var(--cc-bg);
         }
 
         /* Headings in the display face, set tight. A title is named with

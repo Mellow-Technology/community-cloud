@@ -31,6 +31,11 @@ authentik:
   # reporting
   error_reporting:
     enabled: false
+  # The address people reach Authentik at. From 2026.11 it won't start
+  # without one. It only fills the setting in while that is empty, so
+  # an address somebody chose under System > Settings is left alone.
+  web:
+    base_url: {{ printf "https://%s" .Values.domain.auth | quote }}
   # We're using CNPG so we disable the chart's
   # built in Postgres
   postgresql:
@@ -73,12 +78,11 @@ worker:
       mountPath: /postgres-creds
       readOnly: true
 global:
-  # Ahead of the chart, whose last release in this line runs 2026.5.6.
-  # 2026.5.7 and 2026.5.9 fixed ways to become an administrator and to
-  # get past a sign in, and were only released as images. Take this out
-  # when the chart's version (packages.ts) has caught up
-  image:
-    tag: "2026.5.10"
+  # No image tag here: the chart's version (packages.ts) is the
+  # Authentik it runs, and the two are released together. Pin one only
+  # for a patch the chart hasn't caught up with, and take it out again
+  # when it has, since a tag left behind holds every later chart to
+  # that Authentik.
   # Need to make sure this is noted to be
   # run by Community Cloud
   podLabels:
