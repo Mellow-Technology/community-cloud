@@ -70,3 +70,15 @@ export function portLabel(app: WebApplication): string {
     ? `${app.status.port}, from the image`
     : "From the image, once Cirrus has read it";
 }
+
+/**
+ * Where an application sorts by when it was last deployed: the time
+ * itself, so the oldest comes first, and one with no time last.
+ *
+ * @param deployedAt
+ * @returns
+ */
+export function deployedOrder(deployedAt: string | undefined): number {
+  const at = deployedAt ? Date.parse(deployedAt) : Number.NaN;
+  return Number.isNaN(at) ? Number.MAX_SAFE_INTEGER : at;
+}

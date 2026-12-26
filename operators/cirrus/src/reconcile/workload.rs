@@ -257,6 +257,49 @@ pub fn rolled_out(deployment: &Deployment, replicas: i32) -> bool {
         && total.unwrap_or_default() == replicas
 }
 
+/// When a Deployment last rolled out, from its Progressing condition,
+/// which Kubernetes updates as each rollout moves and leaves alone
+/// after.
+///
+/// @param deployment
+/// @returns
+pub fn last_rollout(deployment: &Deployment) -> Option<String> {
+    deployment
+        .status
+        .as_ref()?
+        .conditions
+        .as_ref()?
+        .iter()
+        .find(|condition| condition.type_ == "Progressing")?
+        .last_update_time
+        .as_ref()
+        .map(|time| time.0.to_string())
+}
+
+/// When the image now running was given to the Deployment: now if it
+/// just changed, otherwise what was recorded. One deployed before
+/// this was recorded takes its Deployment's last rollout, which is
+/// the nearest thing known.
+///
+/// @param previous the image and time in the status before this pass
+/// @param deployed the image the Deployment runs after it
+/// @param rollout when the Deployment last rolled out
+/// @param now
+/// @returns
+pub fn deployed_at(
+    previous: (Option<&str>, Option<&str>),
+    deployed: Option<&str>,
+    rollout: Option<String>,
+    now: &str,
+) -> Option<String> {
+    let (previous_image, previous_at) = previous;
+    deployed?;
+    if previous_image != deployed {
+        return Some(now.to_string());
+    }
+    previous_at.map(str::to_string).or(rollout)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,5 +452,54 @@ mod tests {
         let selector = node_selector(&app).unwrap();
         assert_eq!(selector["kubernetes.io/hostname"], "guandi");
         assert_eq!(selector.len(), 2);
+    }
+
+    #[test]
+    fn notes_when_the_image_changed_and_not_otherwise() {
+        let now = "2026-12-26T06:00:00Z";
+        let then = "2026-12-20T09:00:00Z";
+        // First rollout, and a new image
+        assert_eq!(
+            deployed_at((None, None), Some("app:2"), None, now).as_deref(),
+            Some(now)
+        );
+        assert_eq!(
+            deployed_at((Some("app:1"), Some(then)), Some("app:2"), None, now).as_deref(),
+            Some(now)
+        );
+        // The same image, pass after pass
+        assert_eq!(
+            deployed_at((Some("app:2"), Some(then)), Some("app:2"), Some(now.to_string()), now).as_deref(),
+            Some(then)
+        );
+        // Nothing deployed, nothing to say
+        assert_eq!(deployed_at((Some("app:2"), Some(then)), None, None, now), None);
+    }
+
+    #[test]
+    fn one_deployed_before_this_was_kept_takes_its_last_rollout() {
+        let now = "2026-12-26T06:00:00Z";
+        let rollout = "2026-12-22T21:10:00Z".to_string();
+        assert_eq!(
+            deployed_at((Some("app:2"), None), Some("app:2"), Some(rollout.clone()), now),
+            Some(rollout)
+        );
+        // No rollout known either: left empty rather than guessed
+        assert_eq!(deployed_at((Some("app:2"), None), Some("app:2"), None, now), None);
+    }
+
+    #[test]
+    fn reads_a_deployments_last_rollout() {
+        let deployment: Deployment = serde_json::from_value(serde_json::json!({
+            "metadata": { "name": "shop" },
+            "status": { "conditions": [
+                { "type": "Available", "status": "True", "lastUpdateTime": "2026-12-01T00:00:00Z" },
+                { "type": "Progressing", "status": "True", "reason": "NewReplicaSetAvailable",
+                  "lastUpdateTime": "2026-12-22T21:10:00Z" }
+            ] }
+        }))
+        .unwrap();
+        assert_eq!(last_rollout(&deployment).as_deref(), Some("2026-12-22T21:10:00Z"));
+        assert_eq!(last_rollout(&Deployment::default()), None);
     }
 }

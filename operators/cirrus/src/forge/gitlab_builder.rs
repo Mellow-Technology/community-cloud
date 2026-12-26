@@ -16,6 +16,10 @@
 //!
 //! - **a user namespace** (`host_users = false`), so root in the pod,
 //!   and the `SYS_ADMIN` BuildKit needs, reach only the pod's own;
+//! - **the capabilities a container has by default**, and `SYS_ADMIN`.
+//!   GitLab Runner takes `NET_RAW` out of the default set, and
+//!   BuildKit gives each build step that set, which it can only do
+//!   while holding all of it, so it's asked for back by name;
 //! - **the runtime's default seccomp profile**, and never privileged;
 //! - **AppArmor:** the `cc-buildkit` profile on build nodes that have
 //!   it, off elsewhere;
@@ -214,7 +218,11 @@ pub fn config_toml(registration: &Registration, name: &str, builds: &str, placem
         "    # BuildKit mounts each step's filesystem with, reaches only the pod".to_string(),
         "    host_users = false".to_string(),
         "    privileged = false".to_string(),
-        "    cap_add = [\"SYS_ADMIN\"]".to_string(),
+        "    # NET_RAW is one a container has by default and GitLab Runner".to_string(),
+        "    # takes away. BuildKit gives each build step the default set,".to_string(),
+        "    # and can't give one it doesn't hold: every RUN fails with".to_string(),
+        "    # \"unable to apply caps\" without it".to_string(),
+        "    cap_add = [\"SYS_ADMIN\", \"NET_RAW\"]".to_string(),
         "    automount_service_account_token = false".to_string(),
         "    cpu_request = \"250m\"".to_string(),
         "    memory_request = \"512Mi\"".to_string(),
@@ -701,7 +709,9 @@ mod tests {
         let config = settings(&shared());
         assert!(config.contains("host_users = false"));
         assert!(config.contains("privileged = false"));
-        assert!(config.contains("cap_add = [\"SYS_ADMIN\"]"));
+        // NET_RAW too: the runner drops it unless asked, and BuildKit
+        // can't start a build step without the whole default set
+        assert!(config.contains("cap_add = [\"SYS_ADMIN\", \"NET_RAW\"]"));
         assert!(config.contains("automount_service_account_token = false"));
         assert!(config.contains("seccomp_profile]\n      type = \"RuntimeDefault\""));
         assert!(config.contains("app_armor_profile]\n      type = \"Unconfined\""));

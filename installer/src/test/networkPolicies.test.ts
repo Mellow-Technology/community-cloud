@@ -156,6 +156,66 @@ describe("the cluster's network policies", () => {
     ]);
   });
 
+  it("close the platform's namespaces to tenants' pods, leaving out the pods with policies of their own", () => {
+    const [platform, system] = documents("Platform.policy.yaml");
+    const NAMESPACE = "k8s:io.kubernetes.pod.namespace";
+    const notOwn = {
+      key: cirrusConstant("isolation.rs", "OWN_POLICY_LABEL"),
+      operator: "NotIn",
+      values: [cirrusConstant("isolation.rs", "OWN_POLICY")],
+    };
+    // seaweedfs has policies of its own, for a port every namespace
+    // uses; tailscale's proxies carry what pods send to the tailnet
+    const closed = PLATFORM_NAMESPACES.filter((each) => each !== "seaweedfs" && each !== "tailscale");
+
+    // For the whole cluster, so they're there before the namespaces are
+    assert.equal(platform.kind, "CiliumClusterwideNetworkPolicy");
+    assert.equal(system.kind, "CiliumClusterwideNetworkPolicy");
+    assert.ok(CILIUM_SOURCE.includes("embed://networking/policies/Platform.policy.yaml"));
+
+    assert.deepEqual(platform.spec.endpointSelector, {
+      matchExpressions: [{ key: NAMESPACE, operator: "In", values: closed }, notOwn],
+    });
+    assert.deepEqual(system.spec.endpointSelector, {
+      matchLabels: { [NAMESPACE]: "kube-system" },
+      matchExpressions: [notOwn],
+    });
+
+    // One another, and kube-system, where Hubble's relay asks nothing
+    // of them but the DNS pods' metrics are scraped from
+    const among = [
+      { matchExpressions: [{ key: NAMESPACE, operator: "In", values: [...closed, "kube-system"] }] },
+    ];
+    assert.deepEqual(platform.spec.ingress, [
+      { fromEndpoints: among },
+      { fromEntities: ["ingress", "host", "remote-node", "kube-apiserver"] },
+    ]);
+    // DNS is the one thing in kube-system for every pod, and nothing
+    // else is: no rule but that one names the cluster or the world
+    assert.deepEqual(system.spec.ingress, [
+      {
+        fromEntities: ["cluster"],
+        toPorts: [
+          {
+            ports: [
+              { port: "53", protocol: "UDP" },
+              { port: "53", protocol: "TCP" },
+            ],
+          },
+        ],
+      },
+      { fromEndpoints: among },
+      { fromEntities: ["host", "remote-node", "kube-apiserver"] },
+    ]);
+
+    // Prometheus and the operators reach every namespace
+    for (const policy of [platform, system]) {
+      assert.equal(policy.spec.egress, undefined);
+      assert.equal(policy.spec.egressDeny, undefined);
+      assert.equal(policy.spec.enableDefaultDeny, undefined);
+    }
+  });
+
   it("label every namespace the platform is installed into as the cluster's own, and cc-office as closed", () => {
     // Cirrus closes a namespace labelled for it and never one labelled
     // as the platform's, by these labels and nothing else

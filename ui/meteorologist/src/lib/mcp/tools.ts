@@ -2,9 +2,12 @@
  * @file
  * The tools an agent is given over MCP, and what each one does.
  *
- * Each runs as the agent's token, in the one namespace that token
- * belongs to, so RBAC decides what it may do; the namespace is never
- * an argument. For applications: what the namespace can have
+ * Each runs as the agent's token, so RBAC decides what it may do. A
+ * namespace's agent works in the one namespace its token belongs to,
+ * and the namespace is never an argument. An organization's agent
+ * (../organizations/agents.ts) works in several, so for it every tool
+ * takes the namespace as an argument, held to the ones its token works
+ * in; see "In an organization" below. For applications: what the namespace can have
  * (./capabilities.ts), list and get, which an edit needs, create and
  * update, and waiting for a rollout, which create and update can also
  * do before they answer (./rollout.ts). What Cirrus says isn't
@@ -67,17 +70,49 @@ const API_LIST_SCHEMA = {
 };
 
 /**
- * What a tool is run with: a client acting as the agent, its
- * namespace, and Meteorologist's address for links. A tool that waits
- * says how it's getting on through progress, when the client asked to
- * hear, and stops when signal says the client has gone.
+ * What every call comes with: a client acting as the agent, and
+ * Meteorologist's address for links. A tool that waits says how it's
+ * getting on through progress, when the client asked to hear, and
+ * stops when signal says the client has gone.
  */
-export interface ToolContext {
+interface Running {
   kube: KubeClient;
-  namespace: string;
   publicUrl: string;
   progress?: (message: string) => void;
   signal?: AbortSignal;
+}
+
+/**
+ * What a tool is run with: the above, and the namespace it works in.
+ * It's also all of what a namespace's own agent comes with.
+ */
+export interface ToolContext extends Running {
+  namespace: string;
+}
+
+/**
+ * What an organization's agent comes with: the namespaces its token
+ * works in, as Cirrus last said, in place of the one. A tool is only
+ * ever run in one of them.
+ */
+export interface OrganizationContext extends Running {
+  organization: string;
+  title?: string;
+  // The agent, when it's known by name
+  agent?: string;
+  namespaces: string[];
+}
+
+export type AgentContext = ToolContext | OrganizationContext;
+
+/**
+ * Whether a call is an organization's agent's.
+ *
+ * @param context
+ * @returns
+ */
+export function isOrganization(context: AgentContext): context is OrganizationContext {
+  return "organization" in context;
 }
 
 /**
@@ -137,6 +172,7 @@ export function describeApplication(app: WebApplication, publicUrl: string): Rec
     name: app.metadata.name,
     image: specImage(app),
     runningImage: app.status?.deployedImage,
+    lastDeployed: app.status?.deployedAt,
     health: health.label,
     healthMessage: health.message,
     url: app.status?.url,
@@ -1032,14 +1068,105 @@ export const TOOLS: Tool[] = [
   },
 ];
 
+// In an organization
+//
+// An organization's agent is given the same tools, each with one more
+// argument, namespace, which is required and may only be one of the
+// namespaces the token works in. A call is then run exactly as a
+// namespace's agent's would be there, so nothing below knows the
+// difference. Two things do differ:
+//
+// - list_applications may leave the namespace out, and then lists
+//   every namespace's, each application with its namespace.
+// - create and update show every field. For a namespace's agent they
+//   leave out what its namespace can't have, but which namespace a
+//   call is for isn't known when the tools are listed, and reading
+//   every namespace's capabilities to list them would be a request for
+//   each on every connection. What a namespace can't have is still
+//   refused when it's asked for, with the reason, and get_capabilities
+//   says for each namespace beforehand.
+//
+// And one tool is added, get_organization, for which namespaces those
+// are: they change as the organization does.
+
+// The tool that may be called without a namespace
+const ACROSS = "list_applications";
+
+const GET_ORGANIZATION = {
+  name: "get_organization",
+  title: "Which namespaces this token works in",
+  description:
+    "The organization this token belongs to and the namespaces it works in, each with its page. Every other tool takes one of them as namespace. The list changes as the organization's namespaces do, or as a person changes where this agent works; call this again if a namespace is refused.",
+  inputSchema: { type: "object", properties: {} },
+  annotations: { readOnlyHint: true, openWorldHint: false },
+};
+
 /**
- * The tools as a client is shown them: create and update without what
- * the namespace can't have.
+ * The namespaces a token works in, as a sentence's end.
  *
- * @param capabilities
+ * @param context
  * @returns
  */
-export function listTools(capabilities: Capabilities | undefined) {
+function namespacesOf(context: OrganizationContext): string {
+  return context.namespaces.length > 0 ? context.namespaces.join(", ") : "none yet";
+}
+
+/**
+ * A tool's arguments with the namespace added, for an organization's
+ * agent.
+ *
+ * @param name the tool's
+ * @param inputSchema
+ * @param context
+ * @returns
+ */
+function withNamespace(
+  name: string,
+  inputSchema: Record<string, unknown>,
+  context: OrganizationContext,
+): Record<string, unknown> {
+  const required = Array.isArray(inputSchema.required) ? (inputSchema.required as string[]) : [];
+  return {
+    ...inputSchema,
+    properties: {
+      namespace: {
+        type: "string",
+        // An enum can't be empty, and there may be none yet
+        ...(context.namespaces.length > 0 ? { enum: context.namespaces } : {}),
+        description:
+          name === ACROSS
+            ? `One of the organization's namespaces this token works in. Left out, every one of them is listed.`
+            : `Which of the organization's namespaces this is for: "this namespace" and "here" in the descriptions mean this one. This token works in: ${namespacesOf(context)}.`,
+      },
+      ...(inputSchema.properties as Record<string, unknown>),
+    },
+    ...(name === ACROSS ? {} : { required: ["namespace", ...required] }),
+  };
+}
+
+/**
+ * The tools as a client is shown them. For a namespace's agent, create
+ * and update are without what the namespace can't have. For an
+ * organization's, every tool takes a namespace, and nothing is left
+ * out (see "In an organization" above).
+ *
+ * @param capabilities the namespace's; not used for an organization
+ * @param organization the context of an organization's agent
+ * @returns
+ */
+export function listTools(capabilities: Capabilities | undefined, organization?: OrganizationContext) {
+  if (organization !== undefined) {
+    return [
+      GET_ORGANIZATION,
+      ...TOOLS.map(({ name, title, description, inputSchema, annotations }) => ({
+        name,
+        title,
+        description,
+        inputSchema: withNamespace(name, inputSchema, organization),
+        annotations,
+      })),
+    ];
+  }
   return TOOLS.map(({ name, title, description, inputSchema, annotations }) => ({
     name,
     title,
@@ -1077,10 +1204,11 @@ export function waits(name: string, args: Record<string, unknown>): boolean {
  * @returns nothing when there's no such tool
  */
 export async function callTool(
-  context: ToolContext,
+  context: AgentContext,
   name: string,
   args: Record<string, unknown>,
 ): Promise<ToolResult | undefined> {
+  if (isOrganization(context)) return callInOrganization(context, name, args);
   const tool = TOOLS.find((each) => each.name === name);
   if (tool === undefined) return undefined;
   try {
@@ -1088,4 +1216,85 @@ export async function callTool(
   } catch (error) {
     return refusal(describeError(error));
   }
+}
+
+/**
+ * Runs a tool for an organization's agent: in the namespace it names,
+ * if that's one its token works in, and not at all otherwise.
+ *
+ * The check is what makes the answer clear, not what keeps the agent
+ * out: the call is made with its token, and the API server refuses a
+ * namespace it has no RoleBinding in whatever is decided here.
+ *
+ * @param context
+ * @param name
+ * @param args
+ * @returns nothing when there's no such tool
+ */
+async function callInOrganization(
+  context: OrganizationContext,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<ToolResult | undefined> {
+  const { organization, title, agent, namespaces, ...running } = context;
+  if (name === GET_ORGANIZATION.name) {
+    return answer({
+      organization,
+      ...(title ? { title } : {}),
+      ...(agent ? { agent } : {}),
+      namespaces: namespaces.map((each) => ({
+        name: each,
+        page: new URL(`/namespaces/${encodeURIComponent(each)}`, context.publicUrl).toString(),
+      })),
+      ...(namespaces.length === 0
+        ? {
+            note: "This token isn't let in to any namespace yet. A person gives the organization namespaces, or this agent some of them, in Meteorologist.",
+          }
+        : {}),
+    });
+  }
+  const tool = TOOLS.find((each) => each.name === name);
+  if (tool === undefined) return undefined;
+
+  const { namespace: asked, ...rest } = args;
+  const run = async (namespace: string): Promise<ToolResult> => {
+    try {
+      return await tool.run({ ...running, namespace }, rest);
+    } catch (error) {
+      return refusal(describeError(error));
+    }
+  };
+
+  if (asked === undefined && name === ACROSS) {
+    const applications: Record<string, unknown>[] = [];
+    const unread: { namespace: string; message: string }[] = [];
+    for (const namespace of namespaces) {
+      const listed = await run(namespace);
+      if (listed.isError) {
+        unread.push({ namespace, message: listed.content[0]?.text ?? "" });
+        continue;
+      }
+      const found = (listed.structuredContent?.applications ?? []) as Record<string, unknown>[];
+      applications.push(...found.map((each) => ({ namespace, ...each })));
+    }
+    return answer({
+      organization,
+      namespaces,
+      applications,
+      // Said rather than failing the rest: one namespace that can't be
+      // read is usually one Cirrus hasn't let the agent in to yet
+      ...(unread.length > 0 ? { unread } : {}),
+    });
+  }
+  if (typeof asked !== "string" || asked.trim() === "") {
+    return refusal(
+      `Say which namespace, as namespace: this token works in several of the organization ${organization}'s (${namespacesOf(context)}).`,
+    );
+  }
+  if (!namespaces.includes(asked.trim())) {
+    return refusal(
+      `${asked.trim()} isn't a namespace this token works in. It works in these of the organization ${organization}'s: ${namespacesOf(context)}. get_organization lists them afresh.`,
+    );
+  }
+  return run(asked.trim());
 }

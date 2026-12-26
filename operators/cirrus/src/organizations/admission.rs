@@ -31,6 +31,9 @@
 //! could claim an organization's room had been taken. Only
 //! administrators can read the configuration.
 
+use crate::access::{self, Peer, Unmatched};
+use axum::extract::connect_info::Connected;
+use axum::serve::IncomingStream;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -185,6 +188,12 @@ impl TlsListener {
     }
 }
 
+impl Connected<IncomingStream<'_, TlsListener>> for Peer {
+    fn connect_info(stream: IncomingStream<'_, TlsListener>) -> Self {
+        Self(*stream.remote_addr())
+    }
+}
+
 impl axum::serve::Listener for TlsListener {
     type Io = TlsStream<TcpStream>;
     type Addr = std::net::SocketAddr;
@@ -260,8 +269,13 @@ pub async fn run(client: Client, settings: Settings, ledger: Arc<Ledger>) -> Res
             ledger,
             secret: secret.clone(),
         }));
+    // The path is the secret, so only its shape is logged
+    let router = access::logged(router, "admission", Unmatched::Hidden);
     tokio::select! {
-        result = axum::serve(listener, router) => result.map_err(failed),
+        result = axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<Peer>(),
+        ) => result.map_err(failed),
         () = register(client, secret, pem) => Ok(()),
     }
 }

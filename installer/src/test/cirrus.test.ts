@@ -122,6 +122,119 @@ describe("installing Cirrus", () => {
     );
   });
 
+  it("lets in who each of Cirrus's ports is for, and nobody else", async () => {
+    const documents = await render(
+      "embed://operators/cirrus/Cirrus.yaml",
+      "embed://operators/cirrus/Cirrus.network.yaml",
+    );
+    const deployment = documents.find((each) => each.kind === "Deployment");
+    const policy = documents.find(
+      (each) =>
+        each.kind === "CiliumNetworkPolicy" && each.metadata.name === "cirrus",
+    );
+
+    assert.equal(policy.metadata.namespace, deployment.metadata.namespace);
+    assert.deepEqual(
+      policy.spec.endpointSelector.matchLabels,
+      deployment.spec.selector.matchLabels,
+    );
+
+    // Who reaches each port, as the rules that name it say
+    const reaching = new Map<string, string[]>();
+    for (const rule of policy.spec.ingress) {
+      const from = [
+        ...(rule.fromEntities ?? []),
+        ...(rule.fromEndpoints ?? []).map(
+          (each: any) =>
+            `${each.matchLabels["k8s:io.kubernetes.pod.namespace"]}/${
+              each.matchLabels["app.kubernetes.io/name"] ?? each.matchLabels.app
+            }`,
+        ),
+      ];
+      const ports = (rule.toPorts ?? []).flatMap((each: any) =>
+        each.ports.map((port: any) => port.port),
+      );
+      for (const port of ports.length > 0 ? ports : ["any"]) {
+        reaching.set(port, [...(reaching.get(port) ?? []), ...from].sort());
+      }
+    }
+    assert.deepEqual(Object.fromEntries(reaching), {
+      "8080": ["cc-office/forgejo", "ingress"],
+      "9443": ["kube-apiserver", "remote-node"],
+      "9090": ["community-cloud/prometheus"],
+      // The kubelet's probes
+      any: ["host"],
+    });
+
+    // A port Cirrus listens on with no rule would be closed to everyone
+    const listening = deployment.spec.template.spec.containers[0].ports.map(
+      (each: any) => String(each.containerPort),
+    );
+    assert.deepEqual(
+      listening.sort(),
+      [...reaching.keys()].filter((each) => each !== "any").sort(),
+    );
+
+    // What Cirrus connects to is held in its own code (outbound.rs)
+    assert.equal(policy.spec.egress, undefined);
+    assert.equal(policy.spec.egressDeny, undefined);
+  });
+
+  it("has a policy of its own for each pod that opts out of its namespace's", async () => {
+    // network.community-cloud.technology/policy: own leaves a pod out
+    // of a policy for the whole namespace (isolation.rs), so one with
+    // no policy of its own would be open to the cluster
+    const documents = await render(
+      "embed://operators/cirrus/Cirrus.yaml",
+      "embed://operators/cirrus/Mailer.yaml",
+      "embed://operators/cirrus/Cirrus.network.yaml",
+    );
+    const opted = documents.filter(
+      (each) =>
+        each.kind === "Deployment" &&
+        each.spec.template.metadata.labels[
+          "network.community-cloud.technology/policy"
+        ] === "own",
+    );
+
+    assert.deepEqual(opted.map((each) => each.metadata.name).sort(), [
+      "cirrus",
+      "cirrus-mailer",
+    ]);
+    for (const deployment of opted) {
+      const policies = documents.filter(
+        (each) =>
+          each.kind === "CiliumNetworkPolicy" &&
+          each.metadata.namespace === deployment.metadata.namespace &&
+          JSON.stringify(each.spec.endpointSelector.matchLabels) ===
+            JSON.stringify(deployment.spec.selector.matchLabels),
+      );
+      assert.equal(policies.length, 1, deployment.metadata.name);
+      assert.ok(policies[0].spec.ingress.length > 0, deployment.metadata.name);
+    }
+  });
+
+  it("lets Forgejo in under the labels its pods carry", async () => {
+    const [forgejo, network] = await Promise.all([
+      render("embed://apps/forgejo/Forgejo.yaml"),
+      render("embed://operators/cirrus/Cirrus.network.yaml"),
+    ]);
+    const deployment = forgejo.find((each) => each.kind === "Deployment");
+    const policy = network.find((each) => each.kind === "CiliumNetworkPolicy");
+    const from = policy.spec.ingress
+      .flatMap((rule: any) => rule.fromEndpoints ?? [])
+      .find((each: any) => each.matchLabels.app !== undefined);
+
+    assert.equal(
+      from.matchLabels["k8s:io.kubernetes.pod.namespace"],
+      deployment.metadata.namespace,
+    );
+    assert.equal(
+      from.matchLabels.app,
+      deployment.spec.template.metadata.labels.app,
+    );
+  });
+
   it("registers webhooks on the hostname the Gateway routes to it, and routes nothing else", async () => {
     const documents = await render(
       "embed://operators/cirrus/Cirrus.yaml",
@@ -203,7 +316,7 @@ describe("Organization", () => {
       .filter((role) =>
         role.rules.some((rule: any) =>
           rule.resources.some((resource: string) =>
-            /^(organization|resourcequotas|limitranges|namespaces$)/.test(resource),
+            /^(organizations|organizationplans|resourcequotas|limitranges|namespaces$)/.test(resource),
           ) && rule.verbs.some((verb: string) => !["get", "list", "watch"].includes(verb)),
         ),
       )
@@ -247,6 +360,152 @@ describe("Organization", () => {
 
     assert.equal(constant("GROUP_PREFIX"), AUTHENTIK_PREFIX);
     assert.ok(constant("GROUP_START")?.startsWith(CLUSTER_GROUP_PREFIX));
+  });
+
+  describe("agents", () => {
+    const source = readFileSync(
+      new URL(
+        "../../../operators/cirrus/src/organizations/agents.rs",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const constant = (name: string) =>
+      source.match(new RegExp(`const ${name}: &str = "([^"]*)"`))?.[1];
+    const roles = () => render("embed://operators/cirrus/Cirrus.rbac.yaml");
+    const find = (all: any[], name: string | undefined) =>
+      all.find(
+        (each) => each.kind === "ClusterRole" && each.metadata.name === name,
+      );
+    const aggregated = (role: any) =>
+      Object.keys(role.metadata.labels).some((label) =>
+        label.startsWith("rbac.authorization.k8s.io/aggregate-to-"),
+      );
+
+    it("are a namespaced resource whose status only its subresource can write", async () => {
+      const crds = await render(
+        ...CIRRUS.manifests!.before!.filter((path) =>
+          path.endsWith("Cirrus.crd.yaml"),
+        ),
+      );
+      const agent = crds.find(
+        (each) => each.spec.names.kind === "OrganizationAgent",
+      );
+      assert.equal(agent.spec.scope, "Namespaced");
+      // Meteorologist takes where a token works from the status. With
+      // the subresource, a write to the agent itself can't change it
+      assert.deepEqual(agent.spec.versions[0].subresources, { status: {} });
+    });
+
+    it("are bound by Cirrus to the applications role, which it may bind and doesn't hold", async () => {
+      const all = await roles();
+      const access = constant("AGENT_ROLE");
+      assert.equal(access, "cirrus-webapplications-edit");
+      assert.ok(find(all, access));
+      assert.ok(
+        find(all, "cirrus").rules.some(
+          (rule: any) =>
+            rule.verbs.includes("bind") &&
+            rule.resourceNames?.includes(access),
+        ),
+      );
+    });
+
+    it("read their own status at home, and nothing else", async () => {
+      const all = await roles();
+      const scope = find(all, constant("SCOPE_ROLE"));
+      assert.deepEqual(scope.rules, [
+        {
+          apiGroups: ["community-cloud.technology"],
+          resources: ["organizationagents"],
+          verbs: ["get"],
+        },
+      ]);
+      assert.ok(!aggregated(scope));
+    });
+
+    it("are looked after by owners, who can't write a status, a ServiceAccount or a binding", async () => {
+      const all = await roles();
+      const owner = find(all, constant("OWNER_ROLE"));
+      const granted = Object.fromEntries(
+        owner.rules.flatMap((rule: any) =>
+          rule.resources.map((resource: string) => [
+            resource,
+            { verbs: rule.verbs.toSorted(), names: rule.resourceNames },
+          ]),
+        ),
+      );
+      assert.deepEqual(granted, {
+        organizationagents: {
+          verbs: ["create", "delete", "get", "list", "patch", "update", "watch"],
+          names: undefined,
+        },
+        "serviceaccounts/token": { verbs: ["create"], names: undefined },
+        configmaps: { verbs: ["get"], names: [constant("SCOPE_NAME")] },
+      });
+      // Having a namespace doesn't make someone an owner
+      assert.ok(!aggregated(owner));
+      assert.ok(
+        find(all, "cirrus").rules.some(
+          (rule: any) =>
+            rule.verbs.includes("bind") &&
+            rule.resourceNames?.includes(owner.metadata.name),
+        ),
+      );
+    });
+
+    it("are out of reach of every role people are given with a namespace", async () => {
+      const reaching = (await roles())
+        .filter((each) => each.kind === "ClusterRole")
+        .filter((role) =>
+          role.rules.some((rule: any) =>
+            rule.resources.some(
+              (resource: string) =>
+                resource.startsWith("organizationagents") ||
+                resource === "serviceaccounts/token",
+            ),
+          ),
+        )
+        .map((role) => [role.metadata.name, aggregated(role)]);
+      assert.deepEqual(reaching, [
+        ["cirrus", false],
+        ["cirrus-organization-agent", false],
+        ["cirrus-organization-owner", false],
+      ]);
+    });
+
+    it("cost Cirrus no more than reading them, writing their status, and the two bindings", async () => {
+      const cirrus = find(await roles(), "cirrus");
+      const over = (resource: string): string[] =>
+        cirrus.rules
+          .filter(
+            (rule: any) =>
+              rule.resources.includes(resource) && !rule.resourceNames,
+          )
+          .flatMap((rule: any) => rule.verbs);
+
+      // Its owners make them; Cirrus never does
+      assert.deepEqual(over("organizationagents"), ["get", "list", "watch"]);
+      assert.deepEqual(over("organizationagents/status"), [
+        "get",
+        "patch",
+        "update",
+      ]);
+      // A token for an agent is an owner's to ask for
+      assert.deepEqual(over("serviceaccounts/token"), []);
+      // Roles are never written, only bound: it holds no "escalate"
+      assert.deepEqual(over("roles"), []);
+      assert.ok(
+        !cirrus.rules.some((rule: any) => rule.verbs.includes("escalate")),
+      );
+      // What it binds without being told it may is no more than it has
+      assert.ok(over("organizationagents").includes("get"));
+      for (const resource of ["serviceaccounts", "rolebindings"]) {
+        for (const verb of ["list", "watch", "create", "patch", "delete"]) {
+          assert.ok(over(resource).includes(verb), `${verb} ${resource}`);
+        }
+      }
+    });
   });
 
   const admission = async () => {
@@ -567,6 +826,17 @@ describe("the ExternalDNS instances Cirrus runs", () => {
         apiGroups: ["rbac.authorization.k8s.io"],
         resources: ["clusterroles"],
         resourceNames: ["edit", "view"],
+        verbs: ["bind"],
+      },
+      // For an Organization's agents: what a namespace's own agent
+      // has, and what lets its owners look after them
+      {
+        apiGroups: ["rbac.authorization.k8s.io"],
+        resources: ["clusterroles"],
+        resourceNames: [
+          "cirrus-webapplications-edit",
+          "cirrus-organization-owner",
+        ],
         verbs: ["bind"],
       },
     ]);

@@ -104,6 +104,15 @@ rules:
   - apiGroups: ["community-cloud.technology"]
     resources: ["organizations/status"]
     verbs: ["get", "patch", "update"]
+  # An organization's agents: read, and their status, which is where
+  # Cirrus says where each works. Its owners make and change them;
+  # Cirrus never does
+  - apiGroups: ["community-cloud.technology"]
+    resources: ["organizationagents"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["community-cloud.technology"]
+    resources: ["organizationagents/status"]
+    verbs: ["get", "patch", "update"]
   # Namespaces are read to learn what each may have. Each builder gets
   # one of its own, made and labelled here, and owned by the namespace
   # it builds for, which deletes it (operators/cirrus/src/forge/builder.rs).
@@ -157,6 +166,22 @@ rules:
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["clusterroles"]
     resourceNames: ["edit", "view"]
+    verbs: ["bind"]
+  # An Organization's agents (operators/cirrus/src/organizations/agents.rs).
+  # Their ServiceAccounts are in a namespace Cirrus makes for the
+  # organization, cirrus-org-<organization>, under "serviceaccounts"
+  # and "namespaces" above. Cirrus binds two roles it doesn't hold
+  # itself, and so has to be allowed to by name: in each of the
+  # organization's namespaces, the agents to
+  # cirrus-webapplications-edit below, what a namespace's own agent
+  # has; and in the agents' namespace, the organization's owners to
+  # cirrus-organization-owner below. The third, which lets an agent
+  # read its own status, is no more than Cirrus holds, so binding it
+  # needs nothing here. Cirrus can't ask for a token for any
+  # ServiceAccount, an agent's included: that's for an owner to do
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    resourceNames: ["cirrus-webapplications-edit", "cirrus-organization-owner"]
     verbs: ["bind"]
   - apiGroups: ["apps"]
     resources: ["deployments"]
@@ -312,6 +337,69 @@ rules:
   - apiGroups: [""]
     resources: ["configmaps"]
     resourceNames: ["cirrus-capabilities"]
+    verbs: ["get"]
+---
+# What an Organization's agent may read in the namespace its
+# ServiceAccount is in, cirrus-org-<organization>, where Cirrus binds
+# it: the OrganizationAgents there, whose status says which
+# organization each is of and which namespaces it's let in to.
+# Meteorologist reads an agent's own with the agent's token, to know
+# where the token works. One by name, never the list. RBAC can't hold
+# a ServiceAccount to the object of its own name without a role for
+# each, so an agent that knows another's name can read that one too:
+# its namespaces, and who made it. Nothing else in that namespace, and
+# not aggregated into any role people are given.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cirrus-organization-agent
+  labels:
+    app.kubernetes.io/name: cirrus
+    app.kubernetes.io/managed-by: "community-cloud"
+rules:
+  - apiGroups: ["community-cloud.technology"]
+    resources: ["organizationagents"]
+    verbs: ["get"]
+---
+# What an Organization's owners may do in its agents' namespace,
+# cirrus-org-<organization>, where Cirrus binds their group and no
+# other of the organization's: say which agents there are and where
+# each works, ask the API server for a token for one, and read the
+# ConfigMap naming the organization's namespaces, since they can't
+# read the Organization.
+#
+# Never "organizationagents/status": that's where Cirrus says where an
+# agent's token works, and Meteorologist goes by it. Not
+# ServiceAccounts, RoleBindings or Secrets either. Cirrus makes an
+# agent's ServiceAccount and binds it, only to
+# cirrus-webapplications-edit and only in the organization's own
+# namespaces, so an owner can't make an agent that does more than an
+# owner may.
+#
+# The token rule isn't limited to agents by name: the names change as
+# agents do, and keeping a Role in step would take Cirrus being able
+# to ask for tokens itself. The one other ServiceAccount there is the
+# namespace's "default", which nothing is bound to.
+#
+# Not aggregated into "edit" or "admin": having a namespace doesn't
+# make someone an owner of its organization.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cirrus-organization-owner
+  labels:
+    app.kubernetes.io/name: cirrus
+    app.kubernetes.io/managed-by: "community-cloud"
+rules:
+  - apiGroups: ["community-cloud.technology"]
+    resources: ["organizationagents"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["cirrus-organization"]
     verbs: ["get"]
 ---
 # What every ExternalDNS a DnsProvider runs may do: exactly what the

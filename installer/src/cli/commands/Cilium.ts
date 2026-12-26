@@ -78,7 +78,10 @@ const DEFAULT_CLI_VERSION = "v0.20.0";
 const DEFAULT_VALUES_FILE = "embed://networking/cilium/Cilium.values.yaml";
 
 // Policies for the whole cluster rather than one package's workloads
-const CLUSTER_POLICY_MANIFESTS = ["embed://networking/policies/Metadata.policy.yaml"];
+const CLUSTER_POLICY_MANIFESTS = [
+  "embed://networking/policies/Metadata.policy.yaml",
+  "embed://networking/policies/Platform.policy.yaml",
+];
 
 // Where Cirrus writes what it found for each namespace, and how its
 // closing of the namespace is said there once the white space is out.

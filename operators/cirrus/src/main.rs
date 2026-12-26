@@ -11,6 +11,7 @@
 
 use std::sync::Arc;
 
+use cirrus::access::{self, Peer, Unmatched};
 use cirrus::capabilities;
 use cirrus::dns;
 use cirrus::domains;
@@ -45,13 +46,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         client: client.clone(),
         settings: settings.clone(),
     }));
-    let server = axum::serve(listener, router).with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    });
+    // Every request is logged with the address it came from
+    // (access.rs)
+    let router = access::logged(router, "hooks", Unmatched::Shown);
+    let server =
+        axum::serve(listener, router.into_make_service_with_connect_info::<Peer>()).with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        });
 
     let metrics_listener = tokio::net::TcpListener::bind(&settings.metrics_address).await?;
     tracing::info!(address = %settings.metrics_address, "serving metrics");
-    let metrics = axum::serve(metrics_listener, cirrus::metrics::router()).with_graceful_shutdown(async {
+    let metrics_router = access::logged(cirrus::metrics::router(), "metrics", Unmatched::Shown);
+    let metrics = axum::serve(
+        metrics_listener,
+        metrics_router.into_make_service_with_connect_info::<Peer>(),
+    )
+    .with_graceful_shutdown(async {
         let _ = tokio::signal::ctrl_c().await;
     });
 

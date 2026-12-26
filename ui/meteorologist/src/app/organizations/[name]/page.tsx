@@ -1,7 +1,7 @@
 /**
  * @file
  * One organization: how it's doing, how much of its limits is used, its
- * namespaces, and where each of its people has got to.
+ * namespaces, where each of its people has got to, and its agents.
  */
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -20,6 +20,7 @@ import { DetailList } from "@/components/DetailList";
 import { ErrorNotice } from "@/components/ErrorNotice";
 import { HealthBadge } from "@/components/HealthBadge";
 import { OrganizationActions } from "@/components/OrganizationActions";
+import { OrganizationAgentsSection } from "@/components/OrganizationAgentsSection";
 import { PageHeader } from "@/components/PageHeader";
 import { RefreshSoon } from "@/components/RefreshSoon";
 import styles from "@/components/page.module.scss";
@@ -207,6 +208,8 @@ export default async function OrganizationPage({ params }: { params: Promise<{ n
           </p>
         )}
       </section>
+
+      <OrganizationAgentsSection organization={metadata.name} />
 
       <ConditionsTable conditions={status?.conditions} reporter="Cirrus" />
 

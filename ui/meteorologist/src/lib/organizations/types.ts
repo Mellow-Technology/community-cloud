@@ -73,6 +73,8 @@ export interface OrganizationStatus {
   namespaces?: { name: string; state: NamespaceState; message?: string }[];
   groups?: { role: string; group: string }[];
   members?: { email: string; role: Role; state: MemberState; invitedUntil?: string; message?: string }[];
+  // Where its agents are kept (./agents.ts), once Cirrus has made it
+  agentsNamespace?: string;
 }
 
 export interface Organization {

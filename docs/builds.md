@@ -75,7 +75,7 @@ The builder's sandbox:
 | User namespace (root in the pod is nobody on the node) | — | yes |
 | seccomp, the runtime's default profile | when the pod asks (see CC-96) | yes |
 | AppArmor | containerd's default profile | **off**, or `cc-buildkit` on a build node |
-| Capabilities | the runtime's default | `SYS_ADMIN`, inside its user namespace only |
+| Capabilities | the runtime's default | the runtime's default and `SYS_ADMIN`, inside its user namespace only |
 
 What's left is the kernel. With AppArmor off, a build can reach more
 kernel code than an application can, mostly around mounting

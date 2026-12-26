@@ -21,9 +21,9 @@
  * initialize returns.
  */
 import packageJson from "../../../package.json";
-import { INSTRUCTIONS } from "./instructions";
+import { INSTRUCTIONS, organizationInstructions } from "./instructions";
 import { readCapabilities } from "./capabilities";
-import { callTool, listTools, waits, type ToolContext } from "./tools";
+import { callTool, isOrganization, listTools, waits, type AgentContext } from "./tools";
 
 // Newest first: what's offered to a client asking for a version this
 // doesn't know
@@ -124,14 +124,15 @@ export function rpcError(id: string | number | null, code: number, message: stri
  * isn't answered.
  *
  * @param message
- * @param context the agent's client and namespace, made only when a
- *   tool is called
+ * @param context the agent's client and where it works, made only
+ *   when it's needed: to say what the tools are and how to use them,
+ *   and to call one
  * @param options
  * @returns
  */
 export async function handleMessage(
   message: unknown,
-  context: () => Promise<ToolContext>,
+  context: () => Promise<AgentContext>,
   options: HandleOptions = {},
 ): Promise<JsonRpcResponse | undefined> {
   if (!isRequest(message)) {
@@ -148,6 +149,7 @@ export async function handleMessage(
   switch (message.method) {
     case "initialize": {
       const asked = typeof params.protocolVersion === "string" ? params.protocolVersion : undefined;
+      const agent = await context();
       return {
         jsonrpc: "2.0",
         id,
@@ -155,15 +157,19 @@ export async function handleMessage(
           protocolVersion: asked !== undefined && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
           capabilities: { tools: {} },
           serverInfo: { name: "meteorologist", title: "Community Cloud", version: packageJson.version },
-          instructions: INSTRUCTIONS,
+          instructions: isOrganization(agent) ? organizationInstructions(agent) : INSTRUCTIONS,
         },
       };
     }
     case "ping":
       return { jsonrpc: "2.0", id, result: {} };
     case "tools/list": {
-      const { kube, namespace } = await context();
-      return { jsonrpc: "2.0", id, result: { tools: listTools(await readCapabilities(kube, namespace)) } };
+      const agent = await context();
+      // An organization's agent is shown every field: see ./tools.ts
+      const tools = isOrganization(agent)
+        ? listTools(undefined, agent)
+        : listTools(await readCapabilities(agent.kube, agent.namespace));
+      return { jsonrpc: "2.0", id, result: { tools } };
     }
     case "tools/call": {
       if (typeof params.name !== "string") {

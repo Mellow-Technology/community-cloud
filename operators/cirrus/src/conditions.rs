@@ -67,6 +67,11 @@ pub const ACCESS_BOUND: &str = "AccessBound";
 /// doesn't make it False: that's theirs to do. Not set while nobody is
 /// listed and Cirrus has no account in Authentik.
 pub const PEOPLE_READY: &str = "PeopleReady";
+/// Whether its owners have somewhere to keep agents, and every agent
+/// there is let in to its namespaces and no others
+/// (organizations/agents.rs). What's wrong with one agent is said on
+/// that agent, and doesn't make this False.
+pub const AGENTS_READY: &str = "AgentsReady";
 /// Whether it uses no more than its limits. Not part of Ready: it's
 /// about what its people run, and nothing Cirrus is behind with.
 pub const WITHIN_LIMITS: &str = "WithinLimits";

@@ -13,10 +13,13 @@
  *
  * - admin: they're a cluster admin
  * - storage: there's a namespace whose buckets they may see
+ * - agents: they're an owner of an organization, and so look after
+ *   its agents. Left out, they aren't
  */
 export interface Reach {
   admin: boolean;
   storage: boolean;
+  agents?: boolean;
 }
 
 // Until it's known, and when it can't be: a link turning up is better
@@ -30,12 +33,14 @@ export const NOTHING_EXTRA: Reach = { admin: false, storage: false };
  * @param reach
  * @returns
  */
-export function navigation({ admin, storage }: Reach): { href: string; label: string }[] {
+export function navigation({ admin, storage, agents }: Reach): { href: string; label: string }[] {
   return [
     { href: "/", label: "Overview" },
     { href: "/namespaces", label: "Namespaces" },
     { href: "/apps", label: "Applications" },
     ...(storage ? [{ href: "/storage", label: "Storage" }] : []),
+    // A cluster admin finds each organization's agents on its page
+    ...(agents && !admin ? [{ href: "/organization-agents", label: "Agents" }] : []),
     ...(admin
       ? [
           { href: "/organizations", label: "Organizations" },

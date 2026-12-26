@@ -29,8 +29,8 @@ hostnames are put in DNS without anyone editing records; see
 [Publishing DNS](#publishing-dns).
 
 And it looks after each `Organization`: a customer's or a team's
-namespaces, the limits they share, and who's let in; see
-[Organizations](#organizations).
+namespaces, the limits they share, who's let in, and the agents its
+owners make; see [Organizations](#organizations).
 
 ## A WebApplication
 
@@ -934,6 +934,14 @@ that need closing have policies from the installer
 (`k8s/networking/policies`). `cc-office` is not one of them: it's
 closed like any other tenant's.
 
+The platform's namespaces are closed by the installer instead
+(`k8s/networking/policies/Platform.policy.yaml`): they reach one
+another, and the Gateway, the nodes and the API server reach them, and
+no tenant's pod does. Prometheus has no sign in and holds every
+namespace's pods, images and Secret names, and Hubble's relay answers
+with every connection on the cluster, so until those policies any pod
+could read both. `kube-system` is closed the same way apart from DNS.
+
 For other software in a namespace of its own:
 
 - **Nothing to do,** in the default mode, if it only needs to be
@@ -1016,7 +1024,8 @@ It's looked at again when the namespace or its shared values change,
 when an offering it lists does (in its own namespace, or one it's
 shared with), and every three minutes. `view`, `edit` and `admin` may read it, through the aggregated
 roles in `k8s/operators/cirrus/Cirrus.rbac.yaml`, and so may an agent's
-token, which has nothing else beyond applications. Meteorologist's MCP
+token, which has nothing else beyond applications (an organization's
+agent's also reads its own OrganizationAgent). Meteorologist's MCP
 tools use it to say what an application can ask for and to refuse what
 it can't. Cirrus's own checks when provisioning are unchanged: the
 report is advice ahead of time, not a gate.
@@ -1038,6 +1047,13 @@ GitLab has no webhook for an image being pushed, so Cirrus listens for
    image. The old version keeps serving while the Job runs.
 4. Once the Job completes, the Deployment gets the new image, by
    digest.
+
+`status.deployedAt` is when the Deployment was last given a different
+image, whichever way it came: a release, or a changed `spec.image`. A
+restart isn't one, and neither is a tag pushed again under the same
+name when the application runs by tag. An application deployed before
+Cirrus kept this shows when its Deployment last rolled out, until its
+image next changes.
 
 ### What happened
 
@@ -1297,6 +1313,55 @@ Not covered: what an application's own pods, its builds or its runner
 connect to. Those are the namespace's network, which
 [namespace isolation](#closed-to-other-namespaces) and the builder's
 policies are for.
+
+### Who connects to Cirrus
+
+Cirrus listens on three ports, and a network policy on its pod
+(`k8s/operators/cirrus/Cirrus.network.yaml`) says who reaches each:
+
+| Port | What | From |
+|---|---|---|
+| 8080 | Forge webhooks, and the health checks | The Gateway, the cluster's own Forgejo, and the node for probes |
+| 9443 | Admission reviews | The API server |
+| 9090 | Metrics | Prometheus |
+
+Nothing else in the cluster can connect, including the rest of
+`community-cloud`. Cirrus's and the mailer's pods carry
+`network.community-cloud.technology/policy: own`, as a tenant's pods
+can, so a policy for the whole namespace leaves them to these. The
+policy says nothing about where Cirrus connects to; that's held as
+above.
+
+Every request to any of the three is logged (`src/access.rs`), as a
+line with the message `request`:
+
+| Field | What |
+|---|---|
+| `listener` | `hooks`, `admission` or `metrics` |
+| `peer` | The address that connected. For a webhook from outside that's the Gateway |
+| `forwarded` | Who the Gateway says it was for (`X-Forwarded-For`) |
+| `method`, `route`, `status`, `ms` | The route as declared, such as `/hooks/gitlab/{namespace}/{name}`, not as asked for |
+| `agent` | What the client calls itself |
+
+A path nothing is served at is written as asked for, cut to 120
+characters, without its query. The admission webhook's path is its
+secret, so there a stray path is only `(no such path)`. No header's
+value other than those two is written, and no body.
+
+Probes and scrapes that succeed are written at debug, so they don't
+fill the log; `RUST_LOG=debug` shows them. To see what's been asking:
+
+```bash
+kubectl -n community-cloud logs deploy/cirrus | jq -c 'select(.fields.message == "request") | .fields'
+```
+
+The log lasts as long as the pod's does. What the policy turned away
+never reaches Cirrus and so isn't in it; Hubble has those, for the
+minute or so it remembers:
+
+```bash
+hubble observe --to-pod community-cloud/cirrus --verdict DROPPED
+```
 
 ### Finding the image
 
@@ -1812,9 +1877,10 @@ organizations is in a group of each.
 | `owner`, `admin`, `member` | Kubernetes's `edit` |
 | `viewer` | Kubernetes's `view` |
 
-Owners and admins get no more than members until they can look after
-their organization's people themselves. They aren't given Kubernetes's
-`admin`, which would let them write RoleBindings of their own.
+In its namespaces, owners and admins get no more than members until
+they can look after their organization's people themselves. They aren't
+given Kubernetes's `admin`, which would let them write RoleBindings of
+their own. What sets an owner apart so far is [its agents](#its-agents).
 
 Cirrus makes the groups and keeps each to who's in `members` with its
 role. Someone added to one by hand is taken out again, and someone taken
@@ -1851,6 +1917,79 @@ to replace it. Without one, make the groups by hand, by the names in
 `status.groups`. A group Cirrus didn't make isn't taken over: delete it
 once Cirrus has an account, and it's made again with the people listed.
 
+### Its agents
+
+An agent is something that manages applications over Meteorologist's
+MCP endpoint with a token of its own, such as Claude Code. One made on a
+namespace's Agents tab works in that namespace. An organization's works
+in several of its namespaces, or all of them, and its **owners** look
+after it, without being able to change the Organization.
+
+Cirrus makes a namespace for each organization, `cirrus-org-<name>`
+(`status.agentsNamespace`), as it makes `cirrus-builds-<namespace>` for
+a builder. Nothing runs there, no organization can ask for it, and it
+goes with the Organization. In it:
+
+- The owners' group is bound to `cirrus-organization-owner`: writing
+  `OrganizationAgent`s there, asking for a token for a ServiceAccount
+  there, and reading the ConfigMap below. Nothing else: not
+  ServiceAccounts, RoleBindings, Secrets, or an agent's status. Admins,
+  members and viewers get nothing there, and can't see the agents.
+- An `OrganizationAgent` is all an owner writes:
+
+  ```yaml
+  apiVersion: community-cloud.technology/v1alpha1
+  kind: OrganizationAgent
+  metadata:
+    name: staging-bot
+    namespace: cirrus-org-acme
+  spec:
+    # Left out, every namespace the organization has, and any it's
+    # given later
+    namespaces: [acme-staging]
+  ```
+
+- For each, Cirrus makes a ServiceAccount of its name beside it, owned
+  by it, and binds that to `cirrus-webapplications-edit` in the
+  namespaces it lists, by one RoleBinding in each,
+  `cirrus-organization-agents`. Only ever that role, and only ever in a
+  namespace that's the organization's and `Ready`: anything else it
+  lists is left out, named in `status.refused`, and makes its `Ready`
+  False with `NamespacesRefused`. It still works in the rest.
+  `status.namespaces` is where it's let in. Only Cirrus writes a status,
+  and the agent's ServiceAccount may read it: that's how Meteorologist
+  learns from a token alone where the token works.
+- `cirrus-organization`, a ConfigMap with the organization's name, title
+  and `Ready` namespaces, for its owners, who can't read the
+  Organization.
+
+A token is a TokenRequest for the ServiceAccount, asked for by an owner
+or a cluster admin. Cirrus never holds one and has no right to ask.
+Deleting the OrganizationAgent deletes its ServiceAccount, which ends
+every token made for it. The API server may go on accepting one for a
+few seconds, from its cache; the RoleBindings are gone at once.
+
+A namespace that leaves the organization loses the agents' binding with
+its people's, whatever an agent lists. An agent is taken out of a
+namespace, or away, whatever else is wrong with the Organization; a new
+one waits for a spec that can be read. Deleting the Organization
+deletes every agent's ServiceAccount straight away, and the namespace
+goes once the Organization has.
+
+The owners' role isn't held to the agents' ServiceAccounts by name:
+that takes a Role rewritten as agents come and go, which Cirrus could
+only write by being able to ask for tokens itself. So an owner can also
+ask for a token for the namespace's `default` ServiceAccount. Nothing is
+bound to it, and Meteorologist refuses it. Likewise an agent can read
+another agent of its organization's by name, though not list them.
+
+`AgentsReady` on the Organization is False when the namespace can't be
+used: `NamespaceTaken` when one of that name is there already and isn't
+Cirrus's, which is never taken over, or `NamespaceTerminating`. What's
+wrong with one agent is on that agent.
+
+### Leaving and deleting
+
 **Taking a namespace off the list** takes its people's access away and
 leaves it running, still labelled and still counted, as `Detached` in
 the status. Delete the namespace, or take its label and
@@ -1879,6 +2018,9 @@ and an Organization made again under the same name has them back.
   and Cirrus has no account there. `PeopleReady` says the same, and
   how many are invited and haven't joined, which doesn't make it False.
   Namespaces and limits are unaffected.
+- **`NamespaceTaken`**, **`NamespaceTerminating`**: there's nowhere to
+  keep [its agents](#its-agents). `AgentsReady` says the same.
+  Everything else is unaffected.
 
 ## The mailer
 
@@ -2027,10 +2169,11 @@ cluster, not a real one.
 | `src/crd.rs` | The WebApplication types; the CRD is generated from them |
 | `src/dns/` | DnsProvider: its types, the domain conflict check, the ExternalDNS it runs, and its controller |
 | `src/domains/` | Domain: proving a domain by its TXT record, who holds which, and which hostnames an application is given |
-| `src/organizations/` | Organization and OrganizationPlan: their types, the limits namespaces share, what's made in each, the controller, and the admission webhook that holds them to the limits |
+| `src/organizations/` | Organization, OrganizationPlan and OrganizationAgent: their types, the limits namespaces share, what's made in each, an organization's agents, the controller, and the admission webhook that holds them to the limits |
 | `src/reconcile/` | The reconciler. `mod.rs` runs the steps in order, with one module per thing it makes |
 | `src/forge/` | GitLab (webhooks, pipelines, registry digests), Forgejo, GitHub, and the builders |
 | `src/mailer/` | The mailer: the emails there are, their templates, sending, and who may ask. Cirrus's side of it is `client.rs` |
+| `src/access.rs` | A log line for each request to any of Cirrus's listeners, and what's kept out of it |
 | `src/webhook.rs` | The HTTP server: `/hooks/<path>` for every forge's hooks, `/healthz`, `/readyz`, and what each request is answered |
 | `src/hook_path/` | The five random words that are a hook's address, and the list they're picked from |
 | `src/resources.rs` | The other operators' kinds, and server-side apply |
@@ -2072,6 +2215,8 @@ script won't go out before it.
   they'd go.
 - A GitHub Actions runner on the cluster, and signing in to GitHub as a
   GitHub App rather than with a person's token.
+- An Organization's admins looking after its agents as its owners do
+  (`MANAGERS` in `src/organizations/agents.rs` is who's bound).
 - An Organization's owners looking after its people themselves, its
   domains, and its workspaces in the bundled applications. Suspending
   one, and removing its data once it's gone.
