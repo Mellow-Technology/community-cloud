@@ -18,7 +18,7 @@
  * The store hangs off globalThis so it survives Next reloading this
  * module in development.
  */
-import type { Agent } from "../agents/tokens";
+import { CREATED_BY_ANNOTATION, EXPIRES_ANNOTATION, type Agent } from "../agents/tokens";
 import { ENV_LABEL, SHARED_ENV } from "../environment";
 import { getCapability, hasCapability, type CapabilityId } from "../capabilities";
 import {
@@ -47,6 +47,15 @@ import type { Domain } from "../domains/types";
 import type { ServiceOffering } from "../offerings/types";
 import { TRUSTED_LABEL } from "../namespace/isolation";
 import { ISOLATED, ISOLATION_LABEL } from "../namespace/settings";
+import {
+  AGENT_KIND,
+  NAMESPACES_KEY,
+  ORGANIZATION_KEY,
+  SCOPE_NAME,
+  TITLE_KEY,
+  agentsNamespace,
+  type OrganizationAgent,
+} from "../organizations/agents";
 import { ORGANIZATION_LABEL, type Organization, type OrganizationPlan } from "../organizations/types";
 import type { Bucket, S3CredentialsSummary, S3Identity } from "../storage/types";
 import { CIRRUS_REPORTER, type KubeEvent } from "../webapp/events";
@@ -81,6 +90,9 @@ interface FixtureStore {
   buckets: Map<string, Bucket>;
   organizations: Map<string, Organization>;
   organizationPlans: Map<string, OrganizationPlan>;
+  // By namespace/name, as their owners wrote them: the status is
+  // worked out when one is read
+  organizationAgents: Map<string, OrganizationAgent>;
   s3Identities: S3Identity[];
   s3Credentials: S3CredentialsSummary[];
   offerings: ServiceOffering[];
@@ -538,7 +550,7 @@ const FIXTURE_ORGANIZATIONS: Organization[] = [
       title: "Acme Ltd",
       plan: "small",
       limits: { storage: "100Gi" },
-      namespaces: ["team-shop"],
+      namespaces: ["team-shop", "agency"],
       members: [
         { email: "ana@acme.example", role: "owner" },
         { email: "ben@acme.example", role: "member" },
@@ -555,7 +567,11 @@ const FIXTURE_ORGANIZATIONS: Organization[] = [
         "requests.amd.com/gpu": "0",
       },
       used: { "requests.cpu": "1250m", "limits.memory": "6656Mi", "requests.storage": "45Gi" },
-      namespaces: [{ name: "team-shop", state: "Ready" }],
+      namespaces: [
+        { name: "team-shop", state: "Ready" },
+        { name: "agency", state: "Ready" },
+      ],
+      agentsNamespace: "cirrus-org-acme",
       groups: ["owner", "admin", "member", "viewer"].map((role) => ({ role, group: `k8s-org-acme-${role}` })),
       members: [
         { email: "ana@acme.example", role: "owner", state: "Joined" },
@@ -629,6 +645,7 @@ function settledOrganization(organization: Organization): Organization {
       limits: inForce,
       used: Object.fromEntries(Object.keys(inForce).map((key) => [key, status?.used?.[key] ?? "0"])),
       namespaces: (spec.namespaces ?? []).map((name) => ({ name, state: "Ready" })),
+      agentsNamespace: agentsNamespace(metadata.name),
       groups: ["owner", "admin", "member", "viewer"].map((role) => ({
         role,
         group: `k8s-org-${metadata.name}-${role}`,
@@ -642,6 +659,86 @@ function settledOrganization(organization: Organization): Organization {
         role,
       })),
       conditions: [{ type: "Ready", status: "True", reason: "Ready", lastTransitionTime: now() }],
+    },
+  };
+}
+
+// One for every namespace its organization has, and one for some
+const FIXTURE_ORGANIZATION_AGENTS: OrganizationAgent[] = [
+  {
+    apiVersion: API_VERSION,
+    kind: AGENT_KIND,
+    metadata: {
+      name: "claude",
+      namespace: "cirrus-org-acme",
+      generation: 1,
+      resourceVersion: "1",
+      creationTimestamp: CREATED,
+      annotations: { [CREATED_BY_ANNOTATION]: "ana@acme.example" },
+    },
+    spec: {},
+  },
+  {
+    apiVersion: API_VERSION,
+    kind: AGENT_KIND,
+    metadata: {
+      name: "staging-bot",
+      namespace: "cirrus-org-acme",
+      generation: 1,
+      resourceVersion: "1",
+      creationTimestamp: CREATED,
+      annotations: { [CREATED_BY_ANNOTATION]: "ana@acme.example" },
+    },
+    spec: { namespaces: ["agency"] },
+  },
+];
+
+/**
+ * The organization whose agents a namespace is kept for, if it's one.
+ *
+ * @param namespace
+ * @returns
+ */
+function organizationOfAgents(namespace: string): Organization | undefined {
+  return [...store().organizations.values()].find((each) => agentsNamespace(each.metadata.name) === namespace);
+}
+
+/**
+ * An agent as Cirrus would leave it a moment after it's written: let
+ * in to what it lists of its organization's namespaces, or to all of
+ * them, and refused the rest.
+ *
+ * @param agent
+ * @returns
+ */
+function settledAgent(agent: OrganizationAgent): OrganizationAgent {
+  const organization = organizationOfAgents(agent.metadata.namespace ?? "");
+  if (organization === undefined) return agent;
+  const all = organization.spec.namespaces ?? [];
+  const listed = agent.spec.namespaces ?? [];
+  const refused = listed.filter((each) => !all.includes(each));
+  return {
+    ...agent,
+    status: {
+      observedGeneration: agent.metadata.generation,
+      organization: organization.metadata.name,
+      serviceAccount: agent.metadata.name,
+      namespaces: (listed.length === 0 ? all : listed.filter((each) => all.includes(each))).toSorted(),
+      refused: refused.map((name) => ({
+        name,
+        message: "it isn't one of the organization's namespaces that its people are let in to",
+      })),
+      conditions: [
+        refused.length === 0
+          ? { type: "Ready", status: "True", reason: "Done", lastTransitionTime: CREATED }
+          : {
+              type: "Ready",
+              status: "False",
+              reason: "NamespacesRefused",
+              message: `not let in to ${refused.join(", ")}: only the organization's own namespaces can be given`,
+              lastTransitionTime: CREATED,
+            },
+      ],
     },
   };
 }
@@ -670,7 +767,7 @@ function seed(): FixtureStore {
     // admin (and let in to the others), and closed to no effect
     namespace("legacy-tools"),
     namespace("backups", { [ISOLATION_LABEL]: "off", [TRUSTED_LABEL]: "true" }),
-    namespace("agency", { ...ISOLATED }),
+    namespace("agency", { ...ISOLATED, [ORGANIZATION_LABEL]: "acme" }),
     // The cluster's own, which lists leave out
     namespace("kube-system"),
     namespace("cert-manager"),
@@ -1297,6 +1394,9 @@ function seed(): FixtureStore {
       ].map((each) => [each.metadata.name, each]),
     ),
     organizations: new Map(FIXTURE_ORGANIZATIONS.map((each) => [each.metadata.name, copy(each)])),
+    organizationAgents: new Map(
+      FIXTURE_ORGANIZATION_AGENTS.map((each) => [key(each.metadata.namespace ?? "", each.metadata.name), copy(each)]),
+    ),
     buckets: new Map(
       [
         fixtureBucket("cc-office", "authentik", {
@@ -1693,7 +1793,7 @@ function store(): FixtureStore {
   const holder = globalThis as typeof globalThis & { __meteorologistFixtures?: FixtureStore };
   // A store from before this module last changed shape is started
   // again rather than read half-formed
-  if (holder.__meteorologistFixtures?.organizations === undefined) {
+  if (holder.__meteorologistFixtures?.organizationAgents === undefined) {
     holder.__meteorologistFixtures = seed();
   }
   return holder.__meteorologistFixtures;
@@ -1813,6 +1913,14 @@ export function limitedToNamespaces(client: KubeClient, allowed: string[]): Kube
     createAgent: async (namespace) => refuse("rolebindings", namespace),
     requestAgentToken: async (namespace) => refuse("serviceaccounts/token", namespace),
     deleteAgent: async (namespace) => refuse("serviceaccounts", namespace),
+    // An organization's agents are its owners', in a namespace nobody
+    // is given with "edit"
+    listOrganizationAgents: async (namespace) => refuse("organizationagents", namespace),
+    getOrganizationAgent: async (namespace) => refuse("organizationagents", namespace),
+    createOrganizationAgent: async (agent) => refuse("organizationagents", agent.metadata.namespace),
+    setOrganizationAgentNamespaces: async (namespace) => refuse("organizationagents", namespace),
+    requestOrganizationAgentToken: async (namespace) => refuse("serviceaccounts/token", namespace),
+    deleteOrganizationAgent: async (namespace) => refuse("organizationagents", namespace),
     listSecretKeys: async (namespace, name) => {
       within("secrets", namespace);
       return client.listSecretKeys(namespace, name);
@@ -2136,6 +2244,10 @@ export function fixtureClient(): KubeClient {
 
     deleteOrganization: async (name) => {
       store().organizations.delete(name);
+      // Its agents' namespace is the organization's, and goes with it
+      for (const [id, agent] of store().organizationAgents) {
+        if (agent.metadata.namespace === agentsNamespace(name)) store().organizationAgents.delete(id);
+      }
     },
 
     listOrganizationPlans: async () => copy([...store().organizationPlans.values()]),
@@ -2705,6 +2817,69 @@ export function fixtureClient(): KubeClient {
       store().agents.delete(key(namespace, name));
     },
 
+    listOrganizationAgents: async (namespace) =>
+      copy(
+        [...store().organizationAgents.values()]
+          .filter((agent) => agent.metadata.namespace === namespace)
+          .map(settledAgent),
+      ),
+
+    getOrganizationAgent: async (namespace, name) => {
+      const found = store().organizationAgents.get(key(namespace, name));
+      return found === undefined ? undefined : copy(settledAgent(found));
+    },
+
+    createOrganizationAgent: async (agent) => {
+      const namespace = agent.metadata.namespace ?? "";
+      if (organizationOfAgents(namespace) === undefined) {
+        throw new KubeError(404, `namespaces "${namespace}" not found`, "NotFound");
+      }
+      const id = key(namespace, agent.metadata.name);
+      if (store().organizationAgents.has(id)) {
+        throw new KubeError(
+          409,
+          `organizationagents.community-cloud.technology "${agent.metadata.name}" already exists`,
+          "AlreadyExists",
+        );
+      }
+      const created = {
+        ...copy(agent),
+        metadata: {
+          ...agent.metadata,
+          creationTimestamp: now(),
+          generation: 1,
+          resourceVersion: String((store().version += 1)),
+        },
+      };
+      store().organizationAgents.set(id, created);
+      return copy(settledAgent(created));
+    },
+
+    setOrganizationAgentNamespaces: async (namespace, name, namespaces) => {
+      const agent = store().organizationAgents.get(key(namespace, name));
+      if (agent === undefined) {
+        throw new KubeError(404, `organizationagents.community-cloud.technology "${name}" not found`, "NotFound");
+      }
+      agent.spec = { namespaces: [...namespaces] };
+      agent.metadata.generation = (agent.metadata.generation ?? 1) + 1;
+    },
+
+    requestOrganizationAgentToken: async (namespace, name, seconds) => {
+      const agent = store().organizationAgents.get(key(namespace, name));
+      if (agent === undefined) {
+        throw new KubeError(404, `organizationagents.community-cloud.technology "${name}" not found`, "NotFound");
+      }
+      const expiresAt = new Date(Date.now() + seconds * 1000).toISOString().replace(/\.\d+Z$/, "Z");
+      agent.metadata.annotations = { ...agent.metadata.annotations, [EXPIRES_ANNOTATION]: expiresAt };
+      // Not a real token: in fixtures mode, /mcp takes its agent from
+      // the address and ignores this
+      return { token: `fixture-token-${namespace}-${name}`, expiresAt };
+    },
+
+    deleteOrganizationAgent: async (namespace, name) => {
+      store().organizationAgents.delete(key(namespace, name));
+    },
+
     getServiceAccount: async (namespace, name) => copy(store().serviceAccounts.get(key(namespace, name))),
 
     setImagePullSecrets: async (namespace, name, secrets) => {
@@ -2737,7 +2912,21 @@ export function fixtureClient(): KubeClient {
         ),
       ),
 
-    getConfigMap: async (namespace, name) => copy(store().configMaps.get(key(namespace, name))),
+    getConfigMap: async (namespace, name) => {
+      // What Cirrus keeps beside an organization's agents
+      const organization = name === SCOPE_NAME ? organizationOfAgents(namespace) : undefined;
+      if (organization !== undefined) {
+        return {
+          metadata: { name, namespace },
+          data: {
+            [ORGANIZATION_KEY]: organization.metadata.name,
+            ...(organization.spec.title ? { [TITLE_KEY]: organization.spec.title } : {}),
+            [NAMESPACES_KEY]: JSON.stringify((organization.spec.namespaces ?? []).toSorted()),
+          },
+        };
+      }
+      return copy(store().configMaps.get(key(namespace, name)));
+    },
 
     saveConfigMap: async (configMap) => {
       const namespace = configMap.metadata.namespace ?? "";

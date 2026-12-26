@@ -10,8 +10,14 @@
  * can use today.
  */
 import { LABEL_PREFIX } from "../webapp/labels";
+import type { OrganizationContext } from "./tools";
 
-export const INSTRUCTIONS = `Community Cloud web applications in one Kubernetes namespace, the one this token belongs to. Cirrus deploys each one, with what it asks for: a Postgres database, an S3 bucket, a RabbitMQ vhost, volumes, connections to other services, and migrations run before each rollout.
+// How the instructions open for a namespace's own agent. An
+// organization's agent is told something else in its place
+// (organizationInstructions), and the rest is the same for both
+const ONE_NAMESPACE = "Community Cloud web applications in one Kubernetes namespace, the one this token belongs to.";
+
+export const INSTRUCTIONS = `${ONE_NAMESPACE} Cirrus deploys each one, with what it asks for: a Postgres database, an S3 bucket, a RabbitMQ vhost, volumes, connections to other services, and migrations run before each rollout.
 
 What Cirrus can provide differs between installs and namespaces: call get_capabilities first. Anything it says isn't available is left out of the tools and refused; tell the person what's missing and why, using its reason.
 
@@ -97,3 +103,26 @@ Environments and releases:
 - releasePolicy "promote" on an application has new images wait until a person promotes one in Meteorologist, usually what its staging environment has been running. Use it when asked for releases to be held or approved; you can't promote one or go back to automatic.
 
 What's left to a person in Meteorologist: hostnames (an application made here is only reachable inside the cluster until it has one), promoting a release, going back to automatic releases, making an environment open without signing in, deleting, turning a service off, changing a volume, setting secrets' values, and sharing an offering with other namespaces, giving it a Secret, or taking it away. Say so, with the application's page link, when one of those is needed.`;
+
+/**
+ * The instructions for an organization's agent: the same, opening
+ * with which namespaces its token works in and that every tool has to
+ * be told which one.
+ *
+ * @param context
+ * @returns
+ */
+export function organizationInstructions(context: OrganizationContext): string {
+  const name = context.title ? `${context.title} (${context.organization})` : context.organization;
+  const namespaces = context.namespaces.length > 0 ? context.namespaces.join(", ") : "none yet";
+  const opening = `Community Cloud web applications in several Kubernetes namespaces: this token is an agent of the organization ${name}, and works in these of its namespaces: ${namespaces}.
+
+Working across namespaces:
+- Every tool takes a namespace argument, one of those above, and works in that namespace alone. Only list_applications may leave it out, and then lists every namespace's applications, each with its namespace. A namespace that isn't one of them is refused.
+- get_organization lists the namespaces afresh. They change as the organization's do, or as a person changes where this agent works, so call it again if a namespace is refused, rather than going by this list.
+- Ask the person which namespace is meant when it isn't clear from what they said or from where the application already is. Never guess between, say, a live namespace and a staging one.
+- Namespaces are apart. The same application name can be in several, as different applications. "This namespace" and "here" below, and in the tools' descriptions, mean the one named in the call. An application reaches another namespace's service only through an offering shared with its own namespace, even when both are this organization's.
+- What Cirrus can provide differs between namespaces, so call get_capabilities for the namespace you're about to work in. The create and update tools show every field whichever namespace it's for; what that namespace can't have is refused when asked for, with the reason.
+- The organization's limits on CPU, memory and storage are shared by all of its namespaces: what one uses, the others can't.`;
+  return INSTRUCTIONS.replace(ONE_NAMESPACE, opening);
+}

@@ -79,6 +79,12 @@ pub fn builds_namespace(namespace: &str) -> String {
     fit(format!("cirrus-builds-{namespace}"), '-')
 }
 
+/// The namespace an organization's agents have their ServiceAccounts
+/// in. See organizations/agents.rs.
+pub fn organization_namespace(organization: &str) -> String {
+    fit(format!("cirrus-org-{organization}"), '-')
+}
+
 /// The Postgres role and database name. Hyphens would have to be
 /// quoted everywhere they're used, so they become underscores.
 pub fn postgres_identifier(name: &str) -> String {
@@ -121,6 +127,17 @@ mod tests {
         assert_ne!(a, b);
         assert!(!a.contains("--"));
         assert!(postgres_identifier(&"x".repeat(100)).len() <= MAX_NAME);
+    }
+
+    #[test]
+    fn an_organizations_own_namespace_is_named_for_it_and_fits() {
+        assert_eq!(organization_namespace("acme"), "cirrus-org-acme");
+        let long = organization_namespace(&"a".repeat(63));
+        assert!(long.len() <= MAX_NAME && long.starts_with("cirrus-org-"));
+        assert_ne!(long, organization_namespace(&format!("{}b", "a".repeat(62))));
+        // Meteorologist works the name out too, and its tests hold it
+        // to this one (ui/meteorologist/src/lib/organizations/agents.test.ts)
+        assert_eq!(long, format!("cirrus-org-{}-65e2602d", "a".repeat(43)));
     }
 
     #[test]

@@ -14,7 +14,9 @@
 //! (isolation.rs); keeps all of them together within one set of limits
 //! (pool.rs); lets its people in, by role (objects.rs); and puts them
 //! in the groups that say who they are, inviting the ones without an
-//! account (people.rs).
+//! account (people.rs); and gives its owners a namespace of the
+//! organization's own to keep agents in, each an OrganizationAgent
+//! whose token manages the applications in its namespaces (agents.rs).
 //!
 //! Its people are groups in the identity provider, one for each role,
 //! named `k8s-org-<organization>-<role>`. The "k8s-" is what the API
@@ -39,6 +41,7 @@
 //! in the list can't hand a running namespace to a customer.
 
 pub mod admission;
+pub mod agents;
 pub mod amounts;
 pub mod authentik;
 pub mod controller;
@@ -116,6 +119,70 @@ pub struct OrganizationSpec {
     /// leaves their account.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub members: Vec<OrganizationMember>,
+}
+
+/// An agent of an organization: something that manages applications
+/// in its namespaces over Meteorologist's MCP endpoint, with a token
+/// of its own.
+///
+/// It lives in the namespace Cirrus keeps for the organization,
+/// `cirrus-org-<organization>`, where the organization's owners and
+/// nobody else of its people may write one. Cirrus makes a
+/// ServiceAccount of the same name beside it and lets that in to the
+/// namespaces below. One in any other namespace is never looked at.
+#[derive(CustomResource, Deserialize, Serialize, Clone, Debug, Default, JsonSchema)]
+#[kube(
+    group = "community-cloud.technology",
+    version = "v1alpha1",
+    kind = "OrganizationAgent",
+    plural = "organizationagents",
+    shortname = "orgagent",
+    namespaced,
+    status = "OrganizationAgentStatus",
+    printcolumn = r#"{"name":"Organization","type":"string","jsonPath":".status.organization"}"#,
+    printcolumn = r#"{"name":"Namespaces","type":"string","jsonPath":".status.namespaces"}"#,
+    printcolumn = r#"{"name":"Ready","type":"string","jsonPath":".status.conditions[?(@.type==\"Ready\")].status"}"#,
+    printcolumn = r#"{"name":"Age","type":"date","jsonPath":".metadata.creationTimestamp"}"#
+)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizationAgentSpec {
+    /// The namespaces it works in. Left out or empty, every one of the
+    /// organization's, whichever those come to be. Listed, only those,
+    /// and of those only the ones that are the organization's at the
+    /// time: any other is refused in the status, and never opened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub namespaces: Vec<String>,
+}
+
+/// What Cirrus has made of an OrganizationAgent. Meteorologist takes
+/// where a token works from here, so it's only ever Cirrus's to write.
+#[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizationAgentStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_generation: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<Condition>,
+    /// The organization it's an agent of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
+    /// Its ServiceAccount, in its own namespace, which a token is made
+    /// for. Not there until Cirrus has made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_account: Option<String>,
+    /// The namespaces its ServiceAccount is let in to.
+    #[serde(default)]
+    pub namespaces: Vec<String>,
+    /// The namespaces it lists that it isn't let in to, and why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<RefusedNamespace>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RefusedNamespace {
+    pub name: String,
+    pub message: String,
 }
 
 /// One of an organization's people.
@@ -256,6 +323,10 @@ pub struct OrganizationStatus {
     /// Where each of its people has got to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub members: Vec<OrganizationMemberStatus>,
+    /// The namespace its agents are kept in, where its owners make
+    /// them. Not there until Cirrus has made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents_namespace: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema, PartialEq)]
@@ -431,6 +502,7 @@ mod tests {
             "seaweedfs",
             "cnpg-system",
             "cirrus-builds-acme",
+            "cirrus-org-acme",
         ] {
             let problems = organization("acme", &[name]).problems(&settings);
             assert!(problems.iter().any(|problem| problem.contains(name)), "{name}");

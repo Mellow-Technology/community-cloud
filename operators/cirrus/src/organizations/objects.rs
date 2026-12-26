@@ -33,7 +33,7 @@ const RBAC: &str = "rbac.authorization.k8s.io";
 // what the name has to start with to be let in: AUTHENTIK_PREFIX and
 // CLUSTER_GROUP_PREFIX in installer/src/cli/commands/ClusterSignIn.ts,
 // which its tests hold this to
-const GROUP_PREFIX: &str = "authentik:";
+pub(super) const GROUP_PREFIX: &str = "authentik:";
 pub const GROUP_START: &str = "k8s-org-";
 
 /// The roles someone can have, and the ClusterRole each is bound to.

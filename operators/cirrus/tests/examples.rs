@@ -5,7 +5,7 @@
 use cirrus::crd::WebApplication;
 use cirrus::dns::DnsProvider;
 use cirrus::offerings::ServiceOffering;
-use cirrus::organizations::{Organization, OrganizationPlan, pool};
+use cirrus::organizations::{Organization, OrganizationAgent, OrganizationPlan, agents, pool};
 use cirrus::settings::Settings;
 use serde::Deserialize;
 
@@ -49,6 +49,18 @@ fn examples_deserialize() {
                     "{}",
                     path.display()
                 );
+                continue;
+            }
+            if value["kind"].as_str() == Some("OrganizationAgent") {
+                let agent: OrganizationAgent =
+                    serde_yaml::from_value(value).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                assert!(
+                    agents::is_name(agent.metadata.name.as_deref().unwrap_or_default()),
+                    "{}",
+                    path.display()
+                );
+                // Where Cirrus looks for the agents of the example organization
+                assert_eq!(agent.metadata.namespace.as_deref(), Some("cirrus-org-acme"));
                 continue;
             }
             if value["kind"].as_str() != Some("WebApplication") {

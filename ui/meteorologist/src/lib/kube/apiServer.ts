@@ -58,6 +58,7 @@ import {
 } from "../storage/types";
 import { DOMAIN_PLURAL, type Domain } from "../domains/types";
 import { OFFERING_PLURAL, type ServiceOffering } from "../offerings/types";
+import { AGENT_PLURAL, type OrganizationAgent } from "../organizations/agents";
 import { ORGANIZATION_PLURAL, PLAN_PLURAL, type Organization, type OrganizationPlan } from "../organizations/types";
 import type { KubeEvent } from "../webapp/events";
 import { GROUP, PLURAL, VERSION, type WebApplication } from "../webapp/types";
@@ -359,6 +360,7 @@ function clientFor(config: KubeConfig): KubeClient {
   const credentialsKind = { group: BUCKET_GROUP, version: BUCKET_VERSION, plural: "s3credentials" };
   const dns = { group: GROUP, version: VERSION, plural: DNS_PLURAL };
   const organizations = { group: GROUP, version: VERSION, plural: ORGANIZATION_PLURAL };
+  const organizationAgents = { group: GROUP, version: VERSION, plural: AGENT_PLURAL };
   const plans = { group: GROUP, version: VERSION, plural: PLAN_PLURAL };
   const merge = setHeaderOptions("Content-Type", PatchStrategy.MergePatch);
   const apply = setHeaderOptions("Content-Type", PatchStrategy.ServerSideApply);
@@ -1132,6 +1134,83 @@ function clientFor(config: KubeConfig): KubeClient {
           throw new KubeError(404, `${name} isn't an agent in ${namespace}.`, "NotFound");
         }
         await optional(() => core.deleteNamespacedServiceAccount({ name, namespace }));
+      }),
+
+    listOrganizationAgents: (namespace) =>
+      attempt(
+        async () =>
+          (
+            (await custom.listNamespacedCustomObject({ ...organizationAgents, namespace })) as {
+              items: OrganizationAgent[];
+            }
+          ).items,
+      ),
+
+    getOrganizationAgent: (namespace, name) =>
+      optional(
+        async () =>
+          (await custom.getNamespacedCustomObject({ ...organizationAgents, namespace, name })) as OrganizationAgent,
+      ),
+
+    createOrganizationAgent: (agent) =>
+      attempt(
+        async () =>
+          (await custom.createNamespacedCustomObject({
+            ...organizationAgents,
+            namespace: agent.metadata.namespace ?? "",
+            body: agent,
+          })) as OrganizationAgent,
+      ),
+
+    setOrganizationAgentNamespaces: (namespace, name, namespaces) =>
+      attempt(async () => {
+        await custom.patchNamespacedCustomObject(
+          { ...organizationAgents, namespace, name, body: { spec: { namespaces } } },
+          merge,
+        );
+      }),
+
+    requestOrganizationAgentToken: (namespace, name, seconds) =>
+      attempt(async () => {
+        const agent = (await custom.getNamespacedCustomObject({
+          ...organizationAgents,
+          namespace,
+          name,
+        })) as OrganizationAgent;
+        // The ServiceAccount is Cirrus's to make and bind. Until it
+        // has, a token would be for nothing, or for something else
+        const account = agent.status?.serviceAccount;
+        if (account === undefined) {
+          throw new KubeError(409, `Cirrus hasn't made ${name}'s ServiceAccount yet.`, "Conflict");
+        }
+        const request = await core.createNamespacedServiceAccountToken({
+          name: account,
+          namespace,
+          body: { spec: { audiences: [], expirationSeconds: seconds } },
+        });
+        const token = request.status?.token;
+        const expires = request.status?.expirationTimestamp;
+        if (!token || expires === undefined) {
+          throw new KubeError(500, "The API server didn't give a token.");
+        }
+        const expiresAt = new Date(expires).toISOString();
+        // On the agent, which its owners may write, not on the
+        // ServiceAccount, which they may not
+        await custom.patchNamespacedCustomObject(
+          {
+            ...organizationAgents,
+            namespace,
+            name,
+            body: { metadata: { annotations: { [EXPIRES_ANNOTATION]: expiresAt } } },
+          },
+          merge,
+        );
+        return { token, expiresAt };
+      }),
+
+    deleteOrganizationAgent: (namespace, name) =>
+      attempt(async () => {
+        await optional(() => custom.deleteNamespacedCustomObject({ ...organizationAgents, namespace, name }));
       }),
 
     createSecret: (namespace, name, data, labels, type = "Opaque", annotations) =>

@@ -30,6 +30,7 @@ import type { MapNode } from "../map/sites";
 import type { DnsProvider } from "../dns/types";
 import type { Domain } from "../domains/types";
 import type { ServiceOffering } from "../offerings/types";
+import type { OrganizationAgent } from "../organizations/agents";
 import type { Organization, OrganizationPlan } from "../organizations/types";
 import type { Bucket, NewS3Credentials, S3CredentialsSummary, S3Identity } from "../storage/types";
 import type { KubeEvent } from "../webapp/events";
@@ -742,6 +743,64 @@ export interface KubeClient {
    * @param name
    */
   deleteAgent(namespace: string, name: string): Promise<void>;
+
+  /**
+   * An organization's agents: the OrganizationAgents in the namespace
+   * Cirrus keeps for them (../organizations/agents.ts).
+   *
+   * @param namespace the agents' namespace, not one people work in
+   * @returns
+   */
+  listOrganizationAgents(namespace: string): Promise<OrganizationAgent[]>;
+
+  /**
+   * One of an organization's agents, or nothing when it isn't there.
+   *
+   * @param namespace
+   * @param name
+   * @returns
+   */
+  getOrganizationAgent(namespace: string, name: string): Promise<OrganizationAgent | undefined>;
+
+  /**
+   * Makes an OrganizationAgent. Cirrus makes its ServiceAccount.
+   *
+   * @param agent
+   * @returns
+   */
+  createOrganizationAgent(agent: OrganizationAgent): Promise<OrganizationAgent>;
+
+  /**
+   * Sets the namespaces an agent asks for. None means every one the
+   * organization has.
+   *
+   * @param namespace
+   * @param name
+   * @param namespaces
+   */
+  setOrganizationAgentNamespaces(namespace: string, name: string, namespaces: string[]): Promise<void>;
+
+  /**
+   * A new token for an organization's agent, from the API server, for
+   * the ServiceAccount Cirrus made, and a note on the agent of when it
+   * expires. The token itself is kept nowhere.
+   *
+   * @param namespace
+   * @param name
+   * @param seconds how long it lasts; the API server may cap it
+   * @returns
+   * @throws KubeError 409 when Cirrus hasn't made the ServiceAccount
+   */
+  requestOrganizationAgentToken(namespace: string, name: string, seconds: number): Promise<AgentToken>;
+
+  /**
+   * Deletes an organization's agent, and with it its ServiceAccount
+   * and every token made for that. One already gone counts as deleted.
+   *
+   * @param namespace
+   * @param name
+   */
+  deleteOrganizationAgent(namespace: string, name: string): Promise<void>;
 
   /**
    * Makes a Secret from plain strings.

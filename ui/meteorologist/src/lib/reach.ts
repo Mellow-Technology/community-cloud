@@ -10,10 +10,11 @@
 import { cache } from "react";
 import "server-only";
 
-import { getKube } from "./kube";
+import { getKube, getViewer } from "./kube";
 import { settle } from "./kube/client";
 import { isClusterAdmin, reachableNamespaces } from "./namespace/access";
 import type { Reach } from "./navigation";
+import { managedOrganizations } from "./organizations/agents";
 import { storageNamespaces } from "./storage/namespaces";
 
 /**
@@ -49,6 +50,6 @@ export const getIsAdmin = cache(async () => isClusterAdmin(await getKube()));
  * @returns
  */
 export async function getReach(): Promise<Reach> {
-  const [admin, storage] = await Promise.all([getIsAdmin(), getStorageNamespaces()]);
-  return { admin, storage: storage.length > 0 };
+  const [admin, storage, viewer] = await Promise.all([getIsAdmin(), getStorageNamespaces(), getViewer()]);
+  return { admin, storage: storage.length > 0, agents: managedOrganizations(viewer?.groups ?? []).length > 0 };
 }

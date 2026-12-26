@@ -1,0 +1,25 @@
+# Agents of the organization in organization.yaml: tokens that manage
+# the applications in its namespaces over Meteorologist's MCP endpoint.
+# Its owners make these, in the namespace Cirrus keeps for them, and
+# Meteorologist's page for an organization's agents does the same.
+#
+# A token for one is asked of the API server once Cirrus has made its
+# ServiceAccount (status.serviceAccount):
+#
+#   kubectl -n cirrus-org-acme create token claude --duration 2160h
+apiVersion: community-cloud.technology/v1alpha1
+kind: OrganizationAgent
+metadata:
+  name: claude
+  namespace: cirrus-org-acme
+# Every namespace the organization has, and any it's given later
+spec: {}
+---
+apiVersion: community-cloud.technology/v1alpha1
+kind: OrganizationAgent
+metadata:
+  name: staging-bot
+  namespace: cirrus-org-acme
+spec:
+  # Only these, and only while they're the organization's
+  namespaces: [acme-staging]
