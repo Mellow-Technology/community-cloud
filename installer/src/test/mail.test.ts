@@ -351,7 +351,25 @@ describe("what a check-up asks about mail", () => {
     const config = await loadFixtureConfig();
     const text = shellOf(buildVerifyMailReachableCommand("client-acme") as TerminalCommandSpec, config);
 
-    assert.match(text, /timeout 5 bash -c 'exec 3<>\/dev\/tcp\/smtp\.acme\.example\.test\/465'/);
+    assert.match(text, /getent ahosts 'smtp\.acme\.example\.test'/);
+    assert.match(text, /timeout 5 bash -c 'exec 3<>\/dev\/tcp\/\$0\/\$1' "\$address" 465/);
+  });
+
+  it("tries each of the server's addresses, and one that answers is enough", async () => {
+    const config = await loadFixtureConfig();
+    const text = shellOf(buildVerifyMailReachableCommand("client-acme") as TerminalCommandSpec, config);
+
+    // The first address a resolver gives can be one the node can't
+    // use, IPv6 from a node with none that works, say
+    assert.match(text, /for address in \$addresses; do timeout 5 .* && \{ answered=\$address; break; \}; done/);
+    assert.match(text, /\[ -n "\$answered" \] \|\| \{ echo "Couldn't connect/);
+  });
+
+  it("tries the server as it's written when the name gives no addresses", async () => {
+    const config = await loadFixtureConfig();
+    const text = shellOf(buildVerifyMailReachableCommand("client-acme") as TerminalCommandSpec, config);
+
+    assert.match(text, /\[ -n "\$addresses" \] \|\| addresses='smtp\.acme\.example\.test'/);
   });
 
   it("doesn't try to reach a server for a namespace with no mail", () => {

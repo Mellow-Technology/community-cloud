@@ -1,6 +1,8 @@
 # Dashboards for what doesn't bring its own. Cilium, CloudNativePG and
-# SeaweedFS ship theirs with their charts, and Grafana finds any
-# ConfigMap labelled "grafana_dashboard" in any namespace.
+# SeaweedFS ship theirs with their charts, in their own namespaces.
+# Grafana finds a ConfigMap labelled "grafana_dashboard" in this
+# namespace or one of those, and nowhere else: Monitoring.rbac.yaml
+# says which and why.
 #
 # Kept small and written out in full. Dashboards from grafana.com are
 # fetched as Grafana starts, which ties it to the internet, and big

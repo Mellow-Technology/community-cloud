@@ -10,6 +10,12 @@
  * Prometheus's and Grafana's, in the same double braces. So those are
  * what's checked: that the pieces agree with each other, and that what
  * stays private stays out of what's rendered.
+ *
+ * The other thing that fails nothing is Grafana being allowed to read
+ * too much. The chart's defaults let it read every Secret in the
+ * cluster, and everything works the same with that as without, so
+ * what it's given is held here to ConfigMaps in a short list of
+ * namespaces.
  */
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
@@ -17,7 +23,7 @@ import assert from "node:assert/strict";
 import { parseAllDocuments } from "yaml";
 
 import { buildPackageCommands } from "../cli/commands/Helm.ts";
-import { CLUSTER_NAMESPACE, getPackage, resolveInstallOrder } from "../cli/commands/packages.ts";
+import { CLUSTER_NAMESPACE, getPackage, packageCatalogue, resolveInstallOrder } from "../cli/commands/packages.ts";
 import { renderInstallerFile } from "../util/template.ts";
 import type CloudConfig from "../util/CloudConfig.ts";
 import { configFrom, loadFixtureConfig } from "./helpers.ts";
@@ -369,6 +375,116 @@ describe("reaching it", async () => {
     const [values] = render(config, MONITORING.valuesFile!);
     const [listenerSet] = documents;
     assert.equal(`https://${listenerSet.spec.listeners[1].hostname}/`, values.grafana["grafana.ini"].server.root_url);
+  });
+});
+
+describe("what Grafana may read", async () => {
+  const config = await withMail();
+  const [values] = render(config, MONITORING.valuesFile!);
+  const RBAC = "embed://monitoring/Monitoring.rbac.yaml";
+  const objects = render(config, RBAC).filter((each) => each !== null);
+  const roles = objects.filter((each) => each.kind === "Role");
+  const bindings = objects.filter((each) => each.kind === "RoleBinding");
+  const namespacesOf = (list: any[]) => list.map((each) => each.metadata.namespace);
+
+  it("has the chart make none of it, since what the chart makes has Secrets in it", () => {
+    // Every arrangement the chart has, a ClusterRole or a Role, is
+    // written with "configmaps" and "secrets" side by side
+    assert.equal(values.grafana.rbac.create, false);
+    assert.deepEqual(Object.keys(values.grafana.rbac), ["create"]);
+  });
+
+  it("grants nothing across the cluster", () => {
+    assert.ok(objects.length > 0);
+    assert.deepEqual([...new Set(objects.map((each) => each.kind))].sort(), ["Role", "RoleBinding"]);
+    for (const each of objects) {
+      assert.ok(each.metadata.namespace, each.metadata.name);
+    }
+    for (const binding of bindings) {
+      assert.equal(binding.roleRef.kind, "Role", binding.metadata.namespace);
+    }
+  });
+
+  it("grants reading ConfigMaps and nothing else: no Secrets, no wildcards, no writing", () => {
+    const rules = roles.flatMap((role) => role.rules);
+    assert.equal(rules.length, roles.length);
+    for (const rule of rules) {
+      assert.deepEqual(rule.apiGroups, [""]);
+      assert.deepEqual(rule.resources, ["configmaps"]);
+      assert.deepEqual([...rule.verbs].sort(), ["get", "list", "watch"]);
+    }
+  });
+
+  it("gives each Role to Grafana's ServiceAccount alone, in the namespace the Role is in", () => {
+    assert.deepEqual(namespacesOf(bindings), namespacesOf(roles));
+    for (const binding of bindings) {
+      const role = roles.find((each) => each.metadata.namespace === binding.metadata.namespace);
+      assert.equal(binding.roleRef.name, role.metadata.name);
+      // Named by the chart after the release
+      assert.deepEqual(binding.subjects, [
+        { kind: "ServiceAccount", name: `${MONITORING.name}-grafana`, namespace: CLUSTER_NAMESPACE },
+      ]);
+    }
+    assert.equal(MONITORING.releaseName, undefined);
+  });
+
+  it("has the sidecars ask for ConfigMaps only, which is all they'd be given", () => {
+    for (const [name, sidecar] of Object.entries<any>(values.grafana.sidecar)) {
+      assert.equal(sidecar.resource, "configmap", name);
+    }
+    // The two the chart switches on have to be among them
+    assert.ok(values.grafana.sidecar.dashboards);
+    assert.ok(values.grafana.sidecar.datasources);
+  });
+
+  it("has the sidecars look only where there's a Role, and never everywhere", () => {
+    assert.deepEqual(values.grafana.sidecar.dashboards.searchNamespace, namespacesOf(roles));
+    assert.ok(!namespacesOf(roles).includes("ALL"));
+    // Unset is the sidecar's own namespace
+    assert.equal(values.grafana.sidecar.datasources.searchNamespace, undefined);
+    assert.ok(namespacesOf(roles).includes(CLUSTER_NAMESPACE));
+  });
+
+  it("reads its own namespace and Cilium's, and no package's that isn't installed", () => {
+    assert.deepEqual(namespacesOf(roles), [CLUSTER_NAMESPACE, "kube-system"]);
+  });
+
+  it("reads the namespace of each installed package whose chart keeps a dashboard there", async () => {
+    const withBoth = await loadFixtureConfig({
+      packages: { monitoring: true, "cloudnative-pg": true, seaweedfs: true },
+    });
+    const expected = [CLUSTER_NAMESPACE, "cnpg-system", "kube-system", "seaweedfs"];
+    assert.deepEqual(namespacesOf(render(withBoth, RBAC).filter((each) => each?.kind === "Role")), expected);
+    assert.deepEqual(
+      render(withBoth, MONITORING.valuesFile!)[0].grafana.sidecar.dashboards.searchNamespace,
+      expected,
+    );
+
+    // One that's only there because something else needs it counts too
+    const required = await loadFixtureConfig({ packages: { monitoring: true, authentik: true } });
+    assert.ok(resolveInstallOrder(required, true).some((each) => each.name === "cloudnative-pg"));
+    assert.ok(namespacesOf(render(required, RBAC).filter((each) => each?.kind === "Role")).includes("cnpg-system"));
+  });
+
+  it("goes after every package it puts a Role in the namespace of", () => {
+    const flagged = packageCatalogue.filter((each) => each.dashboards === true).map((each) => each.name);
+    assert.deepEqual(flagged.sort(), ["cloudnative-pg", "seaweedfs"]);
+    for (const name of flagged) {
+      assert.ok(MONITORING.after!.includes(name), name);
+    }
+  });
+
+  it("is applied ahead of the chart, so the sidecars never start with nothing", () => {
+    const names = buildPackageCommands(MONITORING).map((command) => command.name);
+    const rbac = names.indexOf("helm-manifest-before-monitoring-monitoring-rbac");
+    assert.ok(rbac > names.indexOf("helm-manifest-before-monitoring-gateway-namespace"));
+    assert.ok(rbac < names.indexOf("helm-install-monitoring"));
+  });
+
+  it("keeps our own dashboards where it reads", () => {
+    const [dashboards] = render(config, "embed://monitoring/Monitoring.dashboards.yaml");
+    assert.equal(dashboards.kind, "ConfigMap");
+    assert.equal(dashboards.metadata.namespace, CLUSTER_NAMESPACE);
   });
 });
 

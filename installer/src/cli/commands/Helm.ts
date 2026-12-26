@@ -45,11 +45,14 @@ import {
   blueprintFromFile,
   buildApplyBlueprintCommand,
   buildApplyBrandingCommand,
+  buildApplyOwnBlueprintCommand,
   buildFixUsernamesCommand,
   buildRequireAuthentikCommand,
   buildRequireUpgradePathCommand,
   buildVerifyAuthentikCommand,
+  buildVerifyRecoveryCommand,
   buildVerifyUsernamesCommand,
+  OWN_BLUEPRINTS,
 } from "./Authentik.ts";
 import {
   buildCirrusAccountCommand,
@@ -942,9 +945,14 @@ export function buildPackageCommands(
     commands.push(ifInstalled(buildVerifyEnvironmentsClientCommand(definition.namespace)));
   }
 
-  // Authentik's own name and look, once it's running
+  // Authentik's own name and look, once it's running, then how its
+  // password reset behaves and who it tells about being probed
   if (definition.name === AUTHENTIK_PACKAGE) {
     commands.push(buildApplyBrandingCommand());
+    for (const blueprint of OWN_BLUEPRINTS) {
+      commands.push(buildApplyOwnBlueprintCommand(blueprint));
+    }
+    commands.push(ifInstalled(buildVerifyRecoveryCommand()));
   }
 
   // Authentik's own: the cluster knows people by their username

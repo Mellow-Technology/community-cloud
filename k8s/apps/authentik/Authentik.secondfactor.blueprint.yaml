@@ -1,0 +1,83 @@
+# A second factor for the cluster's administrators: one who has none is
+# walked through setting one up the next time they sign in.
+#
+# Not a Kubernetes manifest. This is an Authentik blueprint, applied by
+# the authentik package through Authentik's worker, after its branding:
+# see installer/src/cli/commands/Authentik.ts.
+#
+# Authentik's sign in flow asks for a second factor from anyone who has
+# one and lets through anyone who hasn't: its stage for that is set to
+# skip. Changing that stage to insist would insist for everybody, and
+# it is Authentik's own, put back by its blueprint when Authentik is
+# upgraded. So this adds a stage of its own beside it and changes
+# nothing Authentik made. Authentik's blueprint names its own stages
+# and bindings and no others, and leaves this one alone.
+#
+# The stage only stands in the way of an administrator with neither an
+# authenticator app nor a security key, and what it does is set one up,
+# there and then, and let them in. It never refuses. An administrator
+# who already has one was asked for it by Authentik's stage just
+# before, and isn't asked twice. Everyone else passes it by.
+#
+# If its rule ever fails to run, Authentik passes over the stage, and
+# the administrator signs in as they did before this was here: the
+# mistake costs the second factor, not the way in. And the way back in
+# from inside the cluster (k8s/apps/README.md, "Recovering an
+# administrator") doesn't go through this flow at all.
+version: 1
+metadata:
+  name: Community Cloud - Second factor for administrators
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+entries:
+  # Offers the two kinds Authentik sets up out of the box, with the
+  # stages its own blueprints make for them
+  - model: authentik_stages_authenticator_validate.authenticatorvalidatestage
+    id: enrol
+    identifiers:
+      name: community-cloud-administrators-second-factor
+    attrs:
+      not_configured_action: configure
+      device_classes:
+        - totp
+        - webauthn
+      configuration_stages:
+        - !Find [authentik_stages_authenticator_totp.authenticatortotpstage, [name, default-authenticator-totp-setup]]
+        - !Find [authentik_stages_authenticator_webauthn.authenticatorwebauthnstage, [name, default-authenticator-webauthn-setup]]
+
+  # Who it stops: a superuser, or a member of the cluster
+  # administrators' group or of a group inside it, with neither kind
+  # set up
+  - model: authentik_policies_expression.expressionpolicy
+    id: without
+    identifiers:
+      name: community-cloud-administrators-without-second-factor
+    attrs:
+      expression: |
+        plan = request.context.get("flow_plan")
+        user = plan.context.get("pending_user") if plan else None
+        if user is None or user.pk is None:
+            return False
+        groups = user.all_groups()
+        if not (groups.filter(is_superuser=True).exists() or groups.filter(name={{ .Values.clusterAdminGroup | quote }}).exists()):
+            return False
+        return not (ak_user_has_authenticator(user, "totp") or ak_user_has_authenticator(user, "webauthn"))
+
+  # After the password and Authentik's own second factor stage, at 20
+  # and 30, and before the stage that signs the person in, at 100. Asked
+  # as the stage is reached, when it's known who is signing in.
+  - model: authentik_flows.flowstagebinding
+    id: enrol-binding
+    identifiers:
+      target: !Find [authentik_flows.flow, [slug, default-authentication-flow]]
+      stage: !KeyOf enrol
+      order: 35
+    attrs:
+      evaluate_on_plan: false
+      re_evaluate_policies: true
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf enrol-binding
+      policy: !KeyOf without
+    attrs:
+      order: 0

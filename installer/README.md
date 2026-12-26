@@ -772,6 +772,24 @@ in asks nothing of anyone outside the cluster. It's written against the Authenti
 worth a look after an upgrade
 (`k8s/apps/authentik/Authentik.blueprint.yaml`).
 
+The package also sets how Authentik behaves where its defaults leave a
+gap, with more blueprints applied after the branding. Where
+`cc-office` has a mail server, people can reset a forgotten password
+by email, through a flow that never mails a superuser or a member of
+`values.clusterAdminGroup` and answers the same whoever is named;
+without one there is no reset by email at all. And the cluster
+administrators' group is told, in Authentik and by email, of a failed
+administrator sign in, a reset asked for an administrator, a request
+Authentik finds suspicious, a broken policy, and a burst of failures,
+each once an hour at most. A third blueprint has an administrator
+with no second factor set one up, an authenticator app or a security
+key, the next time they sign in; nobody else is made to. An
+administrator who is locked out gets back in from inside the cluster.
+All of it is described in
+[Authentik's section of the applications' README](../k8s/apps/README.md#authentik-authentik).
+The check-up fails if Authentik has a recovery flow other than the
+installer's, since one made by hand has none of its rules.
+
 The chart's version is pinned, 2026.11.1, and is the Authentik it
 runs. Authentik upgrades one release line at a time and can't migrate
 its database back, so before installing it the package reads the

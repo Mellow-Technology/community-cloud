@@ -116,6 +116,11 @@ import { CLUSTER_CLIENT_ID, METEOROLOGIST_CLIENT_ID } from "./ClusterSignIn.ts";
  *   in to. Written into the package's record (see PackageRecord.ts),
  *   which is how Meteorologist lists the office applications and
  *   shows an administrator the way in.
+ * - dashboards: whether its chart puts a Grafana dashboard in the
+ *   package's own namespace, where Grafana can't see it unless it's
+ *   let in. Grafana reads ConfigMaps in the namespaces of the
+ *   packages that say so and in no others — see
+ *   getDashboardNamespaces.
  */
 export interface PackageDefinition {
   name: string;
@@ -140,6 +145,7 @@ export interface PackageDefinition {
   gate?: GateDefinition;
   app?: PackageApp;
   forge?: PackageForge;
+  dashboards?: boolean;
 
   // Which plugin contributed this, when one did
   plugin?: string;
@@ -302,6 +308,9 @@ const builtInPackages: PackageDefinition[] = [
     version: "0.29.1",
     namespace: "cnpg-system",
     valuesFile: "embed://database/Postgres/CloudNativePG.values.yaml",
+
+    // The chart's own, switched on in its values
+    dashboards: true,
 
     // The shared cluster asks for "cc-local-ssd-fast", so the storage
     // has to be there first or its volume waits forever
@@ -1327,6 +1336,10 @@ const builtInPackages: PackageDefinition[] = [
     namespace: "seaweedfs",
     valuesFile: "embed://storage/SeaweedFS/SeaweedFSOperator.values.yaml",
 
+    // The chart's own, which it makes unless told not to and can only
+    // put in its release's namespace
+    dashboards: true,
+
     // Not "seaweedfs", which is what the SeaweedFS chart this replaced
     // was installed as. Upgrading that release to this chart would have
     // Helm delete the old cluster, its volume claim included.
@@ -1377,13 +1390,22 @@ const builtInPackages: PackageDefinition[] = [
     requires: ["topolvm"],
 
     // The monitors below watch these, and any that are installed by
-    // the same run are better up first than alerting from the start
-    after: ["authentik", "cert-manager", "cloudnative-pg"],
+    // the same run are better up first than alerting from the start.
+    // SeaweedFS and CloudNativePG have to be: Monitoring.rbac.yaml
+    // puts a Role in each one's namespace, for the dashboard its
+    // chart keeps there, and can't until the namespace exists.
+    after: ["authentik", "cert-manager", "cloudnative-pg", "seaweedfs"],
 
     manifests: {
       // The namespace, which the gateway bundle makes too, for the
-      // label the cluster Gateway looks for
-      before: ["embed://networking/cilium/gateway/Gateway.namespace.yaml"],
+      // label the cluster Gateway looks for. Then what Grafana may
+      // read, ahead of the chart: its own RBAC is switched off, so
+      // Grafana's sidecars would otherwise start with nothing and
+      // complain until this arrived.
+      before: [
+        "embed://networking/cilium/gateway/Gateway.namespace.yaml",
+        "embed://monitoring/Monitoring.rbac.yaml",
+      ],
 
       // After the chart, whose CRDs the monitors and rules are written
       // in
@@ -1730,6 +1752,56 @@ export function resolvePackage(
  */
 export function valuesFileIsFromConfig(selection: PackageSelection = {}): boolean {
   return selection.valuesFile !== undefined;
+}
+
+// Where a dashboard is kept by something that isn't a package: Cilium,
+// which every cluster has and whose chart puts its two in the
+// namespace it's installed in.
+const STANDING_DASHBOARD_NAMESPACES = ["kube-system"];
+
+/**
+ * The namespaces Grafana reads dashboards from: its own first, then
+ * the ones a chart on this cluster keeps a dashboard in, sorted.
+ *
+ * Grafana used to read ConfigMaps and Secrets in every namespace to
+ * find them. It's now given ConfigMaps alone, in the namespaces
+ * listed here, so the list is as short as the configuration allows:
+ * a package that isn't enabled, or required by one that is, has no
+ * namespace to read. A package the catalogue doesn't know is passed
+ * over rather than refused, because this is worked out for every
+ * template and refusing it is resolveInstallOrder's job.
+ *
+ * @param config
+ * @returns
+ */
+export function getDashboardNamespaces(config: CloudConfig): string[] {
+  const selections = getPackageSelections(config);
+  const namespaces = new Set<string>(STANDING_DASHBOARD_NAMESPACES);
+  const seen = new Set<string>();
+
+  const visit = (name: string) => {
+    if (seen.has(name) || getPackage(name) === undefined) {
+      return;
+    }
+    seen.add(name);
+
+    const definition = resolvePackage(name, selections[name]);
+    if (definition.dashboards === true) {
+      namespaces.add(definition.namespace);
+    }
+    for (const required of definition.requires !== undefined ? definition.requires : []) {
+      visit(required);
+    }
+  };
+
+  for (const [name, selection] of Object.entries(selections)) {
+    if (selection.enabled !== false) {
+      visit(name);
+    }
+  }
+
+  namespaces.delete(CLUSTER_NAMESPACE);
+  return [CLUSTER_NAMESPACE, ...[...namespaces].sort()];
 }
 
 /**

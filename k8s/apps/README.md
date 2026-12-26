@@ -101,6 +101,9 @@ it's reached at `values.domain.auth`.
 | `Authentik.network.yaml` | Its listeners on the cluster Gateway, and its routes. |
 | `Authentik.config.yaml` | The typefaces its pages are set in, with their licence, which the server mounts among its static files. |
 | `Authentik.blueprint.yaml` | Its name and look: Community Cloud's title, and the stylesheet that gives it GUI Mellow's colours and shapes — a blueprint, not a manifest. |
+| `Authentik.recovery.blueprint.yaml` | Resetting a forgotten password by email, for everyone but administrators — a blueprint, not a manifest. |
+| `Authentik.notifications.blueprint.yaml` | Who is told when sign in is being probed, or is broken — a blueprint, not a manifest. |
+| `Authentik.secondfactor.blueprint.yaml` | A second factor for administrators, set up as they sign in — a blueprint, not a manifest. |
 
 The chart bundles its own PostgreSQL. Community Cloud turns that off
 and points it at CloudNativePG instead — one way of running Postgres
@@ -108,6 +111,162 @@ across the cluster is easier to back up, upgrade and reason about.
 Browsers load its icons and backgrounds straight from its bucket on
 `values.domain.storage`. Those links aren't signed, so the bucket
 allows anonymous reads of its objects, though not listing them.
+
+### Resetting a password
+
+Where `cc-office` has a mail server (`smtp.namespaces`), the sign in
+page has a "Forgot password?" link. It leads to a flow the installer
+owns, `community-cloud-recovery`, which mails a link good for half an
+hour to the account named, and lets whoever opens it choose a new
+password. They then sign in with it like anyone else: the flow doesn't
+sign them in itself.
+
+It never does this for a protected account:
+
+- a superuser, which is what `akadmin` and the members of
+  `authentik Admins` are,
+- a member of the cluster administrators' group
+  (`values.clusterAdminGroup`), or of a group inside it,
+- an account that has been deactivated, or that isn't a person's.
+
+A password reset sent by email makes the mailbox the credential. For
+an administrator that is too much to rest on a mailbox, and anyone who
+can type `akadmin` could otherwise have one sent there as often as
+they liked.
+
+From outside, the flow answers the same whoever is named: "email
+sent", whether the name is an administrator's, somebody else's or
+nobody's, and for a protected account or nobody nothing is sent. It
+takes the same time to say so for an administrator as for a name
+nobody has. A reset that really is sent takes around ten milliseconds
+longer, which someone measuring carefully could use to tell that an
+ordinary account exists; that is the sending itself, and isn't hidden.
+
+Things to know:
+
+- **Without a mail server there is no recovery flow**, and no link on
+  the sign in page. One made by an earlier install is removed.
+- **The flow is the only one.** The installer removes the flow
+  `password-reset`, which the first cluster had made by hand, and its
+  check-up fails if Authentik has any other recovery flow: a flow
+  answers at `/if/flow/<slug>/` whether or not anything links to it,
+  and one made by hand has none of these rules.
+- **"Create recovery link" in Authentik's admin pages** works for
+  ordinary accounts, and for a protected one makes a link that is
+  refused when opened. Use "Set password" there, or the steps below.
+- **Five asks for one name in five minutes, then a wait.** From the
+  sixth the answer says to try again in five minutes, and nothing
+  more is sent. It says so whoever the name belongs to, an
+  administrator, somebody else or nobody, so it tells nothing apart
+  either. Authentik 2026.11 counts asks made by starting the flow
+  again, which earlier ones didn't.
+- **A deactivated account stays deactivated.** Authentik's example
+  recovery flow switches an account back on when its owner resets the
+  password; this one doesn't.
+- The file is applied on every install, and puts back what it names.
+  Change the flow in Authentik and the next install undoes it; change
+  the blueprint instead.
+
+### Recovering an administrator
+
+An administrator who has lost their password, or their second factor,
+gets back in from inside the cluster. It needs `kubectl` access to
+`cc-office`, which is already enough to do anything to Authentik, so
+it gives away nothing an attacker with that access doesn't have.
+
+```bash
+kubectl -n cc-office exec deployment/authentik-worker -- ak create_recovery_key 10 akadmin
+```
+
+`10` is how many minutes the link is good for, and `akadmin` the
+username. It prints a path:
+
+```
+/recovery/use-token/<key>/
+```
+
+Open it on Authentik's own address,
+`https://<values.domain.auth>/recovery/use-token/<key>/`. It signs
+the browser in as that account, without asking for a password or a
+second factor, and works once. Then, under Settings in Authentik,
+choose a new password, and set up a second factor again if that was
+what was lost.
+
+Treat the path as the password it stands in for: don't paste it
+anywhere that keeps it. If it isn't used, it stops working when its
+minutes are up.
+
+### A second factor for administrators
+
+Authentik asks for a second factor from anyone who has set one up, and
+lets through anyone who hasn't. The installer adds a stage to the sign
+in flow for administrators: a superuser, or a member of the cluster
+administrators' group (`values.clusterAdminGroup`) or of a group
+inside it. One who has neither an authenticator app (TOTP) nor a
+security key or passkey (WebAuthn) is taken through setting one up
+the next time they sign in, after their password, and is then let in.
+From then on Authentik asks them for it each time. Nobody else is
+made to have one, though anyone may add one under Settings.
+
+Things to know:
+
+- **It sets up, and never refuses.** An administrator without a phone
+  to hand can't finish signing in until they have one, but isn't
+  locked out: the steps under
+  [Recovering an administrator](#recovering-an-administrator) don't
+  go through the sign in flow.
+- **It takes effect at the next sign in**, not for sessions already
+  open.
+- **A lost second factor** is recovered the same way as a lost
+  password: get in with a recovery key, remove the old device under
+  Settings, and the next sign in sets up a new one.
+- It adds a stage of its own,
+  `community-cloud-administrators-second-factor`, and changes none of
+  Authentik's, so an Authentik upgrade re-applying its own blueprints
+  leaves it in place. Removing the stage's binding in Authentik lasts
+  until the next install.
+- Signing in through another identity provider (a source), if one is
+  ever added to Authentik, uses a different flow and isn't covered.
+
+### Who is told
+
+Authentik keeps an event for every failed sign in, and out of the box
+tells nobody. The installer adds notification rules that go to the
+members of the cluster administrators' group
+(`values.clusterAdminGroup`): in Authentik's own notifications, the
+bell at the top of its pages, and by email where `cc-office` has a
+mail server.
+
+| Rule | Sent when | As |
+|---|---|---|
+| `community-cloud-notify-administrator-sign-in` | A sign in as a superuser or a cluster administrator fails. Once an hour for each account. | alert |
+| `community-cloud-notify-recovery-refused` | A password reset is asked for a protected account, and refused. | alert |
+| `community-cloud-notify-recovery-asked` | A password reset link is sent to somebody. Only with a mail server. | notice |
+| `community-cloud-notify-suspicious-request` | Authentik calls a request suspicious, such as a token used by something that shouldn't have it. | warning |
+| `community-cloud-notify-broken` | A policy throws, or a stage can't do what it's configured to. Once an hour for each of the two. | alert |
+| `community-cloud-notify-many-attempts` | The twentieth failed sign in or password reset asked for since the hour began. | warning |
+
+Each rule sends once an hour at most, counted by the clock: the first
+event of its kind since the hour began. The rest are in Authentik's
+event log (Events > Logs), with where each came from. So a campaign
+that goes on all day is a couple of dozen messages of each kind to
+each administrator, not one for each attempt.
+
+Things to know:
+
+- **Somebody has to be in the group, with an email address.** The
+  installer makes the group and never changes who is in it. `akadmin`
+  isn't in it unless added.
+- **A failed sign in with a name nobody has leaves no event**, so no
+  rule sees it. Authentik writes those to its server's log only. A
+  password reset asked for such a name does leave one,
+  `custom_recovery_unknown`, and counts towards the twentieth.
+- **Authentik's own rules, `default-notify-*`, tell nobody**, here or
+  on any Authentik of this version: its blueprint sets a field the
+  rule no longer has, so they have no group. They're left that way.
+  Given a group they would send a message for every event.
+- The events the recovery flow writes are kept thirty days, not the
+  year Authentik keeps its own.
 
 ### Upgrading Authentik
 
@@ -174,23 +333,26 @@ every client's secret, so keep it as carefully as the configuration.
 the blueprints it ships with again, which sets the things they
 describe back to how Authentik makes them. The installer's blueprints
 are applied after the chart, in the same run, and set them back again.
-In between, a minute or so, the sign in page's title reads "Welcome to
-authentik!". Nothing else of the installer's is undone by it: going
+In between, a minute or so, the sign in page's title can read "Welcome
+to authentik!". Nothing else of the installer's is undone by it: going
 from 2026.5 to 2026.8 and from 2026.8 to 2026.11, the stages in the
 sign in flow, and what each application's client allows, were the same
 before the installer's blueprints were applied again as after. If the
 run stops between the chart and the blueprints, run the `authentik`
 package again.
 
-Two things the installer sets up for 2026.11, which won't start
-without them:
+Two things about where Authentik is reached:
 
-- The address people reach it at, `https://<values.domain.auth>`, as
-  its base URL (`Authentik.values.yaml`). It fills the setting in only
-  while that is empty.
-- It takes the scheme and host of a request from the forwarding
-  headers only when the request comes from an address it trusts as a
-  proxy, and trusts the private ranges unless told otherwise. The
+- 2026.11 won't start without a base URL, and worse, its worker
+  migrates the database before its server finds one missing. The
+  values give it the address people reach it at,
+  `https://<values.domain.auth>` (`Authentik.values.yaml`). Authentik
+  fills its setting in from that only while the setting is empty, so
+  one changed under System > Settings stays as it was set.
+- From 2026.8 it takes the scheme and host of a request from the
+  forwarding headers only when the request comes from an address it
+  trusts as a proxy, and trusts the private ranges unless told
+  otherwise. The
   cluster Gateway reaches it from the pod network, which is inside
   them with K3s's own `10.42.0.0/16`. A cluster whose `k3s.clusterCidr`
   is outside 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16 has to name
