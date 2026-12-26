@@ -13,6 +13,14 @@
  * have no "eq" — so the choice reaches them as "projectsend.s3", true
  * or false, and preflight refuses anything but the two names rather
  * than have a typo quietly mean the volume.
+ *
+ * And whether it offers its AI assistant connector, under
+ * "values.projectsend.aiConnector". ProjectSend ships with it on, and
+ * part of it is an address where anyone on the internet can register
+ * an OAuth client without signing in. That's how the protocol means a
+ * connector to be found, and it's also a write into the database that
+ * nobody asked for, by whoever finds the hostname. So an installation
+ * here has it off until the configuration says it's wanted.
  */
 
 export enum ProjectSendStorage {
@@ -47,6 +55,27 @@ export function getProjectSendStorage(rawConfig: any): ProjectSendStorage {
 }
 
 /**
+ * Whether the configuration asks for ProjectSend's AI assistant
+ * connector, which is off unless it says true.
+ *
+ * @param rawConfig
+ * @returns
+ */
+export function getProjectSendAiConnector(rawConfig: any): boolean {
+  const wanted = rawConfig?.values?.projectsend?.aiConnector ?? rawConfig?.projectsend?.aiConnector;
+
+  if (wanted === undefined || wanted === null) {
+    return false;
+  }
+
+  if (typeof wanted !== "boolean") {
+    throw new Error(`"values.projectsend.aiConnector" is ${JSON.stringify(wanted)}, and has to be true or false.`);
+  }
+
+  return wanted;
+}
+
+/**
  * The template values ProjectSend's manifests read: what the
  * configuration says under "projectsend", with the choice of storage
  * as something an "if" can test.
@@ -58,7 +87,12 @@ export function buildProjectSendValues(rawConfig: any): Record<string, any> {
   const configured = rawConfig?.values?.projectsend ?? rawConfig?.projectsend ?? {};
   const storage = getProjectSendStorage(rawConfig);
 
-  return { ...configured, storage, s3: storage === ProjectSendStorage.S3 };
+  return {
+    ...configured,
+    storage,
+    s3: storage === ProjectSendStorage.S3,
+    aiConnector: getProjectSendAiConnector(rawConfig),
+  };
 }
 
 /**
@@ -76,6 +110,7 @@ export function checkProjectSendConfig(rawConfig: any, enabled: string[]): strin
   let storage: ProjectSendStorage;
   try {
     storage = getProjectSendStorage(rawConfig);
+    getProjectSendAiConnector(rawConfig);
   } catch (error: any) {
     return [error.message];
   }

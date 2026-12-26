@@ -26,6 +26,7 @@ import { getListenAddresses } from "./gateway.ts";
 import { buildAllocationValues } from "./allocations.ts";
 import { buildObjectStorageValues } from "./objectStorage.ts";
 import { buildProjectSendValues } from "./projectsend.ts";
+import { buildTwentyValues } from "./twenty.ts";
 import { isEmbeddedPath, readEmbeddedFile } from "./embedded.ts";
 import { getValueContributors, resolveFile } from "./fileResolvers.ts";
 import { buildMailValues } from "./mail.ts";
@@ -506,6 +507,11 @@ export function buildTemplateValues(config: CloudConfig, context?: any) {
   // Where ProjectSend keeps its files, from "projectsend.storage", as
   // something its manifests can test with an "if". See projectsend.ts.
   values.projectsend = buildProjectSendValues(rawConfig);
+
+  // Whether Twenty's open client registration is closed at the
+  // Gateway, which it is unless "twenty.oauthRegistration" asks for
+  // it. See twenty.ts.
+  values.twenty = buildTwentyValues(rawConfig);
 
   // The Authentik group whose members administer the cluster, signed
   // in through Headlamp. See ClusterSignIn.ts.

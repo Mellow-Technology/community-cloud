@@ -87,3 +87,14 @@ data:
 {{ else }}
   CC_STORAGE: "local"
 {{ end }}
+
+  # Its AI assistant connector, which ProjectSend ships switched on.
+  # With it comes an address anyone can register an OAuth client at
+  # without signing in, so it's off here unless
+  # "values.projectsend.aiConnector" asks for it. Off, every address of
+  # the connector answers 404.
+{{ if .Values.projectsend.aiConnector }}
+  CC_AI_CONNECTOR: "on"
+{{ else }}
+  CC_AI_CONNECTOR: "off"
+{{ end }}

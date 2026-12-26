@@ -21,7 +21,12 @@ import { parseAllDocuments } from "yaml";
 import { buildPackageCommands, buildPackagesBundle } from "../cli/commands/Helm.ts";
 import { getPackage, resolveInstallOrder } from "../cli/commands/packages.ts";
 import { MAIL_SECRET } from "../util/mail.ts";
-import { buildProjectSendValues, checkProjectSendConfig, getProjectSendStorage } from "../util/projectsend.ts";
+import {
+  buildProjectSendValues,
+  checkProjectSendConfig,
+  getProjectSendAiConnector,
+  getProjectSendStorage,
+} from "../util/projectsend.ts";
 import { renderInstallerFile } from "../util/template.ts";
 import { loadFixtureConfig, withoutConsole } from "./helpers.ts";
 
@@ -73,7 +78,7 @@ describe("where ProjectSend keeps its files", () => {
   it("is a volume unless the configuration says a bucket", () => {
     assert.equal(getProjectSendStorage({}), "local");
     assert.equal(getProjectSendStorage({ values: { projectsend: { storage: "s3" } } }), "s3");
-    assert.deepEqual(buildProjectSendValues({}), { storage: "local", s3: false });
+    assert.deepEqual(buildProjectSendValues({}), { storage: "local", s3: false, aiConnector: false });
     assert.equal(buildProjectSendValues({ values: { projectsend: { storage: "s3" } } })["s3"], true);
   });
 
@@ -227,6 +232,44 @@ describe("ProjectSend's provisioning script", () => {
     for (const name of read) {
       assert.ok(given.has(name), `${name} is read and never set`);
     }
+  });
+});
+
+describe("ProjectSend's AI assistant connector", () => {
+  const ON = { projectsend: { aiConnector: true } };
+
+  it("is off unless the configuration asks for it", () => {
+    assert.equal(getProjectSendAiConnector({}), false);
+    assert.equal(getProjectSendAiConnector({ values: { projectsend: { aiConnector: false } } }), false);
+    assert.equal(getProjectSendAiConnector({ values: { projectsend: { aiConnector: true } } }), true);
+    assert.equal(buildProjectSendValues({})["aiConnector"], false);
+  });
+
+  it("is refused as anything but true or false", () => {
+    // "false" in quotes is truthy to a template, and would switch it on
+    assert.throws(() => getProjectSendAiConnector({ values: { projectsend: { aiConnector: "false" } } }), /true or false/);
+    assert.match(checkProjectSendConfig({ values: { projectsend: { aiConnector: "yes" } } }, [])[0]!, /aiConnector/);
+  });
+
+  it("reaches the provisioning script, which writes it on every start", async () => {
+    const [off] = await render({}, "embed://apps/projectsend/ProjectSend.config.yaml");
+    const [on] = await render(ON, "embed://apps/projectsend/ProjectSend.config.yaml");
+    assert.equal(off.data.CC_AI_CONNECTOR, "off");
+    assert.equal(on.data.CC_AI_CONNECTOR, "on");
+
+    const [provision] = await render({}, "embed://apps/projectsend/ProjectSend.provision.yaml");
+    const php: string = provision.data["provision.php"];
+    assert.match(php, /set\(Setting::AiConnectorEnabled, \$connector\)/);
+    // Not inside the "first time only" block: an installation made
+    // before this has to be switched off too
+    assert.ok(php.indexOf("AiConnectorEnabled, $connector") > php.lastIndexOf("if ($first)"));
+  });
+
+  it("replaces the pod when it changes, since only a starting pod provisions", async () => {
+    const annotation = async (overrides: Record<string, unknown>) =>
+      (await deployment(overrides)).spec.template.metadata.annotations["community-cloud/ai-connector"];
+    assert.equal(await annotation({}), "off");
+    assert.equal(await annotation(ON), "on");
   });
 });
 

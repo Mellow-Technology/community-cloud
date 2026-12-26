@@ -386,6 +386,15 @@ one, is an older key it can still decrypt with while it re-encrypts.
 It sends mail through the namespace's mail server. It has its own
 accounts; signing in through Authentik needs Twenty's enterprise key.
 
+Twenty lets anyone register an OAuth client at `/oauth/register`
+without signing in, which is how an MCP client introduces itself, and
+has no setting to stop it. The route closes that address: a request
+for it, in any capitals or with a slash after it, gets Twenty's own
+404. API keys and applications installed from Twenty's pages don't use
+it. Connecting an MCP client by Twenty's address alone does, and needs
+`values.twenty.oauthRegistration` set to `true`, which leaves the
+address open to everyone.
+
 ## Lago (`lago/`)
 
 [Lago](https://getlago.com) is billing: plans, subscriptions, usage
@@ -588,6 +597,14 @@ the client in `projectsend-oidc`, and for `s3`, the bucket. The client
 and the bucket are kept in step on every start. Whether the sign in is
 on, and whether it makes accounts, are set the first time only, and
 are an administrator's to change after that.
+
+ProjectSend ships with its AI assistant connector switched on, and
+with it an address where anyone can register an OAuth client without
+signing in. The first container switches the connector off on every
+start, so every address of it answers 404, unless
+`values.projectsend.aiConnector` is `true`. That value is the place to
+ask for it: switched on from ProjectSend's admin page, it lasts until
+the pod next starts.
 
 It signs in through Authentik with OpenID Connect, or with a password.
 The first administrator is made with `values.adminEmail` and the

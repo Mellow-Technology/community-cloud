@@ -36,6 +36,7 @@ import { checkMailConfig, getMailSecurity, getNamespaceMail } from "../util/mail
 import { checkDnsConfig } from "../util/dns.ts";
 import { DEFAULT_HOSTNAME_OWNERSHIP, HOSTNAME_OWNERSHIP } from "../util/template.ts";
 import { checkProjectSendConfig } from "../util/projectsend.ts";
+import { checkTwentyConfig } from "../util/twenty.ts";
 import { checkSchema } from "../util/configSchema.ts";
 import { API_KEY_ENV, hasApiKey, usesNebula } from "../cli/commands/NebulaNetwork.ts";
 import CloudConfig from "../util/CloudConfig.ts";
@@ -268,6 +269,11 @@ export function checkConfiguration(config: CloudConfig): Problem[] {
     .map(([name]) => name);
   if (enabledPackages.includes("projectsend")) {
     for (const problem of checkProjectSendConfig(config.getConfig(), enabledPackages)) {
+      say(problem);
+    }
+  }
+  if (enabledPackages.includes("twenty")) {
+    for (const problem of checkTwentyConfig(config.getConfig())) {
       say(problem);
     }
   }

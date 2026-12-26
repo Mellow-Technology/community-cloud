@@ -50,6 +50,34 @@ spec:
   hostnames:
     - {{ .Values.domain.crm }}
   rules:
+{{ if .Values.twenty.registrationClosed }}
+    # Twenty lets anyone register an OAuth client at /oauth/register
+    # without signing in, and has no setting to stop it: that's how an
+    # MCP client introduces itself, and it's also a row written to the
+    # database by whoever finds the hostname. So the address is closed
+    # here unless "values.twenty.oauthRegistration" asks for it.
+    #
+    # A request for it is sent on as one for an address Twenty doesn't
+    # have, so the answer is Twenty's own 404. A rule with no backend
+    # would refuse it too, as a 500, which reads as a fault.
+    #
+    # The pattern is the whole path. Twenty's router takes the address
+    # in any capitals and with a slash after it, so the pattern does
+    # too, and repeated slashes besides.
+    - matches:
+        - path:
+            type: RegularExpression
+            value: "(?i)/+oauth/+register/*"
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplaceFullPath
+              replaceFullPath: /oauth/registration-is-closed
+      backendRefs:
+        - name: twenty-crm
+          port: 3000
+{{ end }}
     - matches:
         - path:
             type: PathPrefix
