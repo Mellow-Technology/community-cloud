@@ -449,6 +449,33 @@ describe("the shared services' metrics", async () => {
     }
   });
 
+  it("draws the forge dashboard from metrics Cirrus publishes, and nothing else", () => {
+    const [dashboards] = render(config, "embed://monitoring/Monitoring.dashboards.yaml");
+    const dashboard = JSON.parse(dashboards.data["forges.json"]);
+    const metrics = readFileSync(new URL("../../../operators/cirrus/src/metrics.rs", import.meta.url), "utf8");
+    const asked = new Set<string>();
+    for (const panel of dashboard.panels) {
+      for (const target of panel.targets) {
+        for (const [metric] of target.expr.matchAll(/cirrus_\w+/g)) asked.add(metric);
+      }
+    }
+    assert.equal(asked.size, 3);
+    for (const metric of asked) {
+      assert.ok(metrics.includes(`# TYPE ${metric} gauge`), `${metric} isn't what Cirrus publishes`);
+    }
+    // Panels that overlap are drawn on top of each other
+    const cells = new Set<string>();
+    for (const { gridPos: at } of dashboard.panels) {
+      for (let x = at.x; x < at.x + at.w; x++) {
+        for (let y = at.y; y < at.y + at.h; y++) {
+          assert.ok(!cells.has(`${x},${y}`), `two panels at ${x},${y}`);
+          cells.add(`${x},${y}`);
+        }
+      }
+      assert.ok(at.x + at.w <= 24);
+    }
+  });
+
   it("leaves MariaDB's monitor to this package, so the operator doesn't wait on its CRDs", () => {
     const [mariadb] = render(config, "embed://apps/office/MariaDB.yaml");
     assert.equal(mariadb.spec.metrics.enabled, true);

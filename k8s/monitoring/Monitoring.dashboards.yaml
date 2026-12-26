@@ -662,3 +662,139 @@ data:
         }
       ]
     }
+  # Whether applications can ask their forge for new releases, from
+  # what Cirrus publishes (operators/cirrus/src/metrics.rs). The alert
+  # on the same metric is ApplicationsCannotCheckForge.
+  forges.json: |
+    {
+      "uid": "cc-forges",
+      "title": "Forge checks",
+      "tags": ["community-cloud"],
+      "timezone": "browser",
+      "schemaVersion": 41,
+      "refresh": "5m",
+      "time": { "from": "now-7d", "to": "now" },
+      "panels": [
+        {
+          "id": 1,
+          "type": "stat",
+          "title": "Applications that can't check their forge",
+          "gridPos": { "h": 5, "w": 8, "x": 0, "y": 0 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] } },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(cirrus_forge_check_failing) or vector(0)"
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "type": "stat",
+          "title": "Tokens Cirrus is holding back",
+          "gridPos": { "h": 5, "w": 8, "x": 8, "y": 0 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] } },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(cirrus_forge_tokens_waiting) or vector(0)"
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "type": "stat",
+          "title": "Longest since a forge last answered",
+          "gridPos": { "h": 5, "w": 8, "x": 16, "y": 0 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": { "unit": "s" },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max(time() - cirrus_forge_last_checked_timestamp_seconds)"
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "type": "table",
+          "title": "Failing now, and why",
+          "gridPos": { "h": 10, "w": 12, "x": 0, "y": 5 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "cirrus_forge_check_failing == 1",
+              "instant": true,
+              "format": "table"
+            }
+          ]
+        },
+        {
+          "id": 5,
+          "type": "table",
+          "title": "Time since each application's forge last answered",
+          "gridPos": { "h": 10, "w": 12, "x": 12, "y": 5 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": { "unit": "s" },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sort_desc(time() - cirrus_forge_last_checked_timestamp_seconds)",
+              "instant": true,
+              "format": "table"
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "type": "timeseries",
+          "title": "Failing applications, by namespace and reason",
+          "gridPos": { "h": 9, "w": 12, "x": 0, "y": 15 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": { "min": 0, "decimals": 0 },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "count by (namespace, forge, reason) (cirrus_forge_check_failing == 1)",
+              "legendFormat": "__auto"
+            }
+          ]
+        },
+        {
+          "id": 7,
+          "type": "timeseries",
+          "title": "Tokens held back, by forge and reason",
+          "gridPos": { "h": 9, "w": 12, "x": 12, "y": 15 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": { "min": 0, "decimals": 0 },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (url, reason) (cirrus_forge_tokens_waiting)",
+              "legendFormat": "__auto"
+            }
+          ]
+        }
+      ]
+    }

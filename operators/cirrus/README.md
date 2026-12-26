@@ -144,7 +144,8 @@ The same is published for Prometheus on port 9090, at `/metrics`
 
 The installer's monitoring package scrapes it and alerts when a
 namespace's applications have been failing for an hour
-(`ApplicationsCannotCheckForge`, in `k8s/monitoring`).
+(`ApplicationsCannotCheckForge`, in `k8s/monitoring`), with a "Forge
+checks" dashboard in Grafana.
 
 It's also false, with reason `NoImage`, when the newest successful
 pipeline's image can't be found (see [Finding the image](#finding-the-image)).
