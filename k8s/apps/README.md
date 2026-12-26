@@ -103,6 +103,7 @@ it's reached at `values.domain.auth`.
 | `Authentik.blueprint.yaml` | Its name and look: Community Cloud's title, and the stylesheet that gives it GUI Mellow's colours and shapes — a blueprint, not a manifest. |
 | `Authentik.recovery.blueprint.yaml` | Resetting a forgotten password by email, for everyone but administrators — a blueprint, not a manifest. |
 | `Authentik.notifications.blueprint.yaml` | Who is told when sign in is being probed, or is broken — a blueprint, not a manifest. |
+| `Authentik.secondfactor.blueprint.yaml` | A second factor for administrators, set up as they sign in — a blueprint, not a manifest. |
 
 The chart bundles its own PostgreSQL. Community Cloud turns that off
 and points it at CloudNativePG instead — one way of running Postgres
@@ -188,6 +189,38 @@ what was lost.
 Treat the path as the password it stands in for: don't paste it
 anywhere that keeps it. If it isn't used, it stops working when its
 minutes are up.
+
+### A second factor for administrators
+
+Authentik asks for a second factor from anyone who has set one up, and
+lets through anyone who hasn't. The installer adds a stage to the sign
+in flow for administrators: a superuser, or a member of the cluster
+administrators' group (`values.clusterAdminGroup`) or of a group
+inside it. One who has neither an authenticator app (TOTP) nor a
+security key or passkey (WebAuthn) is taken through setting one up
+the next time they sign in, after their password, and is then let in.
+From then on Authentik asks them for it each time. Nobody else is
+made to have one, though anyone may add one under Settings.
+
+Things to know:
+
+- **It sets up, and never refuses.** An administrator without a phone
+  to hand can't finish signing in until they have one, but isn't
+  locked out: the steps under
+  [Recovering an administrator](#recovering-an-administrator) don't
+  go through the sign in flow.
+- **It takes effect at the next sign in**, not for sessions already
+  open.
+- **A lost second factor** is recovered the same way as a lost
+  password: get in with a recovery key, remove the old device under
+  Settings, and the next sign in sets up a new one.
+- It adds a stage of its own,
+  `community-cloud-administrators-second-factor`, and changes none of
+  Authentik's, so an Authentik upgrade re-applying its own blueprints
+  leaves it in place. Removing the stage's binding in Authentik lasts
+  until the next install.
+- Signing in through another identity provider (a source), if one is
+  ever added to Authentik, uses a different flow and isn't covered.
 
 ### Who is told
 

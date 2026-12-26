@@ -30,6 +30,7 @@ import { loadFixtureConfig } from "./helpers.ts";
 
 const RECOVERY = "embed://apps/authentik/Authentik.recovery.blueprint.yaml";
 const NOTIFICATIONS = "embed://apps/authentik/Authentik.notifications.blueprint.yaml";
+const SECOND_FACTOR = "embed://apps/authentik/Authentik.secondfactor.blueprint.yaml";
 
 // Authentik's own YAML tags, read as what they point at so a test can
 // follow a reference: "!KeyOf x" is another entry's id, and "!Find"
@@ -301,6 +302,63 @@ describe("Authentik's notifications", async () => {
       );
     assert.equal(asked(mail).state, undefined);
     assert.equal(asked(none).state, "absent");
+  });
+});
+
+describe("a second factor for Authentik's administrators", async () => {
+  const { mail, none } = await configs();
+  const all = entries(mail, SECOND_FACTOR);
+  const stage = all.find((entry) => entry.id === "enrol");
+
+  it("sets one up as they sign in, and never refuses", () => {
+    assert.equal(stage.model, "authentik_stages_authenticator_validate.authenticatorvalidatestage");
+    assert.equal(stage.attrs.not_configured_action, "configure");
+    assert.deepEqual(stage.attrs.device_classes, ["totp", "webauthn"]);
+    assert.deepEqual(
+      stage.attrs.configuration_stages.map((each: any) => each.find[1][1]),
+      ["default-authenticator-totp-setup", "default-authenticator-webauthn-setup"],
+    );
+  });
+
+  it("is a stage of its own, and changes none of Authentik's", () => {
+    // Authentik's blueprint puts its own stages back when Authentik is
+    // upgraded, so nothing here is one of them
+    for (const entry of all) {
+      const name = entry.identifiers.name;
+      assert.ok(name === undefined || name.startsWith("community-cloud-"), name);
+    }
+    assert.ok(!all.some((entry) => entry.model === "authentik_flows.flow"));
+
+    // After the password and Authentik's own second factor stage, and
+    // before the stage that signs the person in
+    const binding = all.find((entry) => entry.model === "authentik_flows.flowstagebinding");
+    assert.deepEqual(binding.identifiers.target.find, ["authentik_flows.flow", ["slug", "default-authentication-flow"]]);
+    assert.deepEqual(binding.identifiers.stage, { keyOf: "enrol" });
+    assert.ok(binding.identifiers.order > 30 && binding.identifiers.order < 100);
+    assert.equal(binding.attrs.evaluate_on_plan, false);
+    assert.equal(binding.attrs.re_evaluate_policies, true);
+  });
+
+  it("stops only an administrator who has neither kind, and follows the group's name", async () => {
+    assert.deepEqual(rulesOn(all, "enrol-binding"), ["community-cloud-administrators-without-second-factor"]);
+    const { expression } = all.find((entry) => entry.id === "without").attrs;
+    assert.match(expression, /filter\(is_superuser=True\)/);
+    assert.match(expression, /filter\(name="k8s-admins"\)/);
+    assert.match(expression, /return not \(ak_user_has_authenticator\(user, "totp"\) or ak_user_has_authenticator\(user, "webauthn"\)\)/);
+
+    const custom = entries((await configs({ clusterAdminGroup: "k8s-operators" })).mail, SECOND_FACTOR);
+    assert.match(custom.find((entry) => entry.id === "without").attrs.expression, /filter\(name="k8s-operators"\)/);
+  });
+
+  it("is the same with or without a mail server", () => {
+    assert.deepEqual(entries(none, SECOND_FACTOR), all);
+  });
+
+  it("is applied with the others", () => {
+    assert.ok(OWN_BLUEPRINTS.some((each) => each.file === SECOND_FACTOR));
+    assert.ok(
+      buildPackageCommands(getPackage("authentik")!).some((command) => command.name === "authentik-second-factor"),
+    );
   });
 });
 

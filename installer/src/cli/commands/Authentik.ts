@@ -418,6 +418,13 @@ export const OWN_BLUEPRINTS: OwnBlueprint[] = [
     done: "Authentik tells the cluster's administrators when sign in is being probed, or is broken",
     needs: [],
   },
+  {
+    name: "authentik-second-factor",
+    file: "embed://apps/authentik/Authentik.secondfactor.blueprint.yaml",
+    description: "Have Authentik's administrators set up a second factor as they sign in",
+    done: "an administrator without a second factor sets one up the next time they sign in to Authentik",
+    needs: ["default-authenticator-totp-setup", "default-authenticator-webauthn-setup"],
+  },
 ];
 
 // The recovery flow Authentik.recovery.blueprint.yaml makes
