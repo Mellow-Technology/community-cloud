@@ -141,6 +141,7 @@ The same is published for Prometheus on port 9090, at `/metrics`
 | `cirrus_forge_check_failing{namespace, name, forge, reason}` | 1 while the last attempt to ask the forge failed. `reason` is `rate_limited`, `token_refused`, `forbidden` or `other`; only GitLab's failures are told apart, the others are `other` |
 | `cirrus_forge_last_checked_timestamp_seconds{namespace, name, forge}` | when the forge last answered |
 | `cirrus_forge_tokens_waiting{url, reason}` | how many tokens Cirrus is making no requests with, for a forge |
+| `cirrus_webhook_deliveries_total{address, forge}` | webhook deliveries that proved they were from their forge, since Cirrus started. `address` is `new` or `old`: see [Webhook addresses and answers](#webhook-addresses-and-answers) |
 
 The installer's monitoring package scrapes it and alerts when a
 namespace's applications have been failing for an hour
@@ -1038,7 +1039,8 @@ GitLab has no webhook for an image being pushed, so Cirrus listens for
 **successful pipelines** on the tracked ref instead. When one arrives:
 
 1. Cirrus checks the hook's token, which is the application's own and
-   is kept in `<app>-cirrus-webhook`.
+   is kept in `<app>-cirrus-webhook`, beside the hook's address
+   ([Webhook addresses and answers](#webhook-addresses-and-answers)).
 2. It finds the pipeline's image in the project's registry, as below,
    and records it, by digest, as `status.release`.
 3. The reconciler sees that the release differs from `deployedImage`
@@ -1339,13 +1341,17 @@ line with the message `request`:
 | `listener` | `hooks`, `admission` or `metrics` |
 | `peer` | The address that connected. For a webhook from outside that's the Gateway |
 | `forwarded` | Who the Gateway says it was for (`X-Forwarded-For`) |
-| `method`, `route`, `status`, `ms` | The route as declared, such as `/hooks/gitlab/{namespace}/{name}`, not as asked for |
+| `method`, `route`, `status`, `ms` | The route as declared, such as `/hooks/{path}` or `/hooks/gitlab/{namespace}/{name}`, not as asked for |
 | `agent` | What the client calls itself |
 
-A path nothing is served at is written as asked for, cut to 120
-characters, without its query. The admission webhook's path is its
-secret, so there a stray path is only `(no such path)`. No header's
-value other than those two is written, and no body.
+So a webhook's five words are never in the log, nor the namespace and
+application an old address names. A path nothing is served at is
+written as asked for on the metrics port, cut to 120 characters,
+without its query. On the other two it's only `(no such path)`: the
+admission webhook's path is its secret, and so is a hook's, where a
+path with a slash or another segment after the five words matches no
+route and would otherwise be written whole. No header's value other
+than those two is written, and no body.
 
 Probes and scrapes that succeed are written at debug, so they don't
 fill the log; `RUST_LOG=debug` shows them. To see what's been asking:
@@ -1414,6 +1420,124 @@ a group or project token, is only a Developer.
 [GitLab tokens](../../docs/gitlab-tokens.md) says which kind of token
 to use, with the steps and the permissions a fine-grained one needs.
 
+### Webhook addresses and answers
+
+Every hook, whichever forge it's on, is sent to
+`<CIRRUS_WEBHOOK_BASE_URL>/hooks/<path>`, where the path is **five
+random words** joined by dashes, such as
+`/hooks/velvet-lantern-harbor-pebble-walnut`. The address says nothing
+about the namespace or the application, and can't be worked out from
+them. `status.webhook.url` shows it in full, to those who can read the
+application.
+
+The words are picked with the operating system's random number
+generator from 7,772 words: the Electronic Frontier Foundation's
+[large wordlist for passphrases](https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt)
+([CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/); see
+[`LICENSE.md`](./LICENSE.md#third-party-files)), less its four
+hyphenated words, since the dash is what separates them. Five is 64.6
+bits. The path is not what's trusted, though: the token or signature
+is still checked on every request.
+
+A path is made once and kept, in the Secret that already holds the
+hook's token, under `path`, and as the label
+`cirrus.community-cloud.technology/webhook-path` on that Secret, which
+is how a request is matched to its hook:
+
+| Secret | Whose hook | Checked with |
+|---|---|---|
+| `<app>-cirrus-webhook` | the application's, on GitLab or GitHub | `token`: sent back by GitLab in `X-Gitlab-Token`, or used by GitHub to sign the body (`X-Hub-Signature-256`) |
+| `cirrus-forgejo-webhook` | the namespace's, for Forgejo | `secret`: used by Forgejo to sign the body (`X-Forgejo-Signature`) |
+
+Only those two are taken, and only as Cirrus makes them: the name,
+Cirrus's labels, the same path in the label and the data, and for an
+application's, owned by the WebApplication it's named for. The
+namespace a hook acts in is always the Secret's own, so labelling
+another Secret gets nobody into another namespace. Two Secrets with
+the same path make it nobody's hook. Deleting a hook's Secret gets it
+a new token and a new address on the next pass, and the hook at the
+forge is updated to match.
+
+**What a request is told** is one of a few fixed answers, so that
+nothing can be learnt by trying addresses, and nothing internal ends
+up in a forge's webhook log. What used to be said in an answer is in
+Cirrus's log instead, with the namespace and the application's name.
+
+Until a request has proved it's from the forge, it gets the answer a
+path that never existed gets:
+
+| The request | Status | Body |
+|---|---|---|
+| Any path that isn't `/hooks/<five words from the list>` or an address a hook had before | 404 | empty |
+| An address a hook had before, with `CIRRUS_OLD_HOOK_ADDRESSES` off | 404 | empty |
+| An address a hook had before, for a namespace or application that isn't there, or one that has no hook | 404 | empty |
+| An address a hook had before, with another forge's proof than the one it names | 404 | empty |
+| Any method but POST | 404 | empty |
+| A body over 2 MiB, or one that stops short | 404 | empty |
+| No hook has the path | 404 | empty |
+| More than one Secret claims the path, or the one that does isn't one Cirrus made | 404 | empty |
+| The token or signature is missing or wrong | 404 | empty |
+| It proved itself, but the hook's application is gone, or follows a forge the proof wasn't for | 404 | empty |
+| Kubernetes couldn't be asked whose path it is, or for the hook an old address names | 503 | `try again later` |
+
+Once it has, at either kind of address:
+
+| The request | Status | Body |
+|---|---|---|
+| An event Cirrus doesn't act on: another kind, another ref, a pipeline still running, GitHub's ping | 200 | `ok` |
+| GitLab or Forgejo: an event acted on, whatever came of it: a release recorded, no image found, or the forge or registry refusing or failing when asked | 200 | `ok` |
+| GitHub: an event acted on, which is to start looking | 202 | `accepted` |
+| An event Cirrus acts on whose body can't be read as one | 400 | `bad request` |
+| Kubernetes couldn't be asked for the application, or told the release | 503 | `try again later` |
+
+A forge failing when Cirrus asks it about a pipeline, a rate limit for
+one, is answered `200`: sending the event again wouldn't help, GitLab
+disables a hook that keeps failing, and the poll finds the release and
+reports the trouble in `ReleaseChecked`. Kubernetes not answering is
+the one failure told apart, because sending the event again later does
+help. Before a request has proved anything that's said of every
+well-formed path alike, whether a hook has it or not, so it tells
+nobody which exist. A malformed path is answered without asking
+Kubernetes anything, so it's answered sooner than a well-formed one;
+that gives away only what a path looks like.
+
+**Hooks made before addresses were random** were at
+`/hooks/gitlab/<namespace>/<name>`, `/hooks/github/<namespace>/<name>`
+and `/hooks/forgejo/<namespace>`. They are moved by themselves: on
+each application's first pass under a Cirrus with random addresses,
+its Secret is given a path (its token is left as it is) and the hook
+at the forge is changed in place to the new address, found by the id
+in `status.webhook`, or else by its old address, so no second hook is
+made. A namespace's organization hook on the cluster's own Forgejo is
+moved the same way, by the id recorded on `cirrus-forgejo`, the next
+time its capabilities are looked at, which needs the namespace to
+still have the Forgejo capability.
+
+**The old addresses are still served, for now, and are going away.**
+They're kept so that no delivery is lost before a hook is moved, and
+so that one Cirrus couldn't move keeps working: its forge was
+unreachable or rate limiting at the time, or its namespace has given
+the Forgejo capability up. A delivery to one is checked and handled
+exactly as at a new address and gets the same answers, above, with one
+more rule: an old address takes only the proof of the forge it names.
+They no longer say what exists. A namespace or an application that
+isn't there, one that follows another forge, and a wrong or missing
+token all get the same empty 404 as a path that never existed.
+
+To tell whether anything still uses them:
+
+- each delivery to an old address that proved itself is logged at
+  info, `a delivery came to the hook's old address`, with `forge`,
+  `namespace` and, for GitLab and GitHub, `name`;
+- `cirrus_webhook_deliveries_total{address="old"}` counts them, by
+  forge, beside `address="new"`. It starts from zero with Cirrus.
+
+An application that keeps turning up there has a hook that wasn't
+moved, and its `WebhookRegistered` condition says why. When nothing
+has for a while, set `CIRRUS_OLD_HOOK_ADDRESSES=false`: the three old
+routes are then not served at all, and are paths like any other
+nothing is at. Taking them out of Cirrus comes after that.
+
 ### From Forgejo
 
 With `spec.source.forgejo`, an image is rolled out when it's **pushed**.
@@ -1431,8 +1555,10 @@ source:
 
 When an image is pushed:
 
-1. Forgejo calls `/hooks/forgejo/<namespace>`, signed with the
-   namespace's secret, `cirrus-forgejo-webhook`, which Cirrus checks.
+1. Forgejo calls the namespace's hook address
+   ([Webhook addresses and answers](#webhook-addresses-and-answers)),
+   signed with the namespace's secret. Both are kept in
+   `cirrus-forgejo-webhook`, and Cirrus checks the signature.
 2. Cirrus picks out the namespace's applications whose
    `spec.image.repository` is the pushed image, `<registry>/<owner>/<name>`.
 3. For each, the tag has to be one a commit among the newest on its
@@ -1473,8 +1599,10 @@ Meteorologist) gets, from Cirrus, acting as Forgejo's administrator:
   ServiceAccount. One a person already made for that registry is left
   alone;
 - one **hook on the organization**, to Cirrus inside the cluster
-  (`CIRRUS_INTERNAL_URL`), for every image pushed there, whatever it's
-  called.
+  (`CIRRUS_INTERNAL_URL`, at the namespace's hook address), for every
+  image pushed there, whatever it's called. The connection Secret
+  records the hook's id and the address it was given, and a hook at
+  another address is changed in place.
 
 It also gets a **builder**: the Deployment `cirrus-builder`, a Forgejo
 Actions runner that Cirrus registers to the organization (its
@@ -1539,9 +1667,11 @@ image:
   repository: ghcr.io/acme/shop       # in lower case
 ```
 
-1. Cirrus adds a webhook to the repository, at
-   `/hooks/github/<namespace>/<name>`, signed with the application's
-   own secret (`<app>-cirrus-webhook`), for three events:
+1. Cirrus adds a webhook to the repository, at the application's
+   hook address
+   ([Webhook addresses and answers](#webhook-addresses-and-answers)),
+   signed with the application's own secret (both are in
+   `<app>-cirrus-webhook`), for three events:
    `registry_package` and `package` (an image published to GitHub's
    registry and linked to the repository) and `workflow_run` (a
    workflow finishing, which covers an image pushed to any other
@@ -2036,6 +2166,7 @@ names the installer uses.
 | `CIRRUS_NAMESPACE_POLICIES` | `labelled`: a namespace labelled `network.community-cloud.technology/isolation: "on"` gets a CiliumNetworkPolicy closing it to the others. `all` closes every namespace that isn't the cluster's own or labelled `"off"`. `false` takes the policies away |
 | `CIRRUS_TRUSTED_NAMESPACES` | the namespaces let in to every closed one by name: Prometheus's, `cnpg-system`, `rabbitmq-system`, `tailscale`. Commas between; replaces the list. Namespaces labelled `network.community-cloud.technology/trusted: "true"` are let in as well |
 | `CIRRUS_BUILDER_POLICIES` | `true`: each builds namespace gets policies limiting what a build can reach. `false` takes them away |
+| `CIRRUS_OLD_HOOK_ADDRESSES` | `true`: webhooks are still taken at the addresses they had before addresses were five random words, and answered the same way. `false` stops serving those. See [Webhook addresses and answers](#webhook-addresses-and-answers) for how to tell when nothing uses them |
 | `CIRRUS_HOSTNAME_OWNERSHIP` | `report`: a hostname outside its namespace's domains is served and said to be. `enforce` refuses it; `off` checks nothing. See [Whose hostname it is](#whose-hostname-it-is) |
 | `CIRRUS_AUTHENTIK_URL` | `http://authentik-server.cc-office.svc.cluster.local`, where Cirrus reaches Authentik, for [organizations'](#organizations) people |
 | `CIRRUS_AUTHENTIK_PUBLIC_URL` | unset: nobody can be invited. Where people reach it, for an invitation's link. The installer sets `https://{values.domain.auth}` |
@@ -2072,7 +2203,8 @@ cluster, not a real one.
 | `src/forge/` | GitLab (webhooks, pipelines, registry digests), Forgejo, GitHub, and the builders |
 | `src/mailer/` | The mailer: the emails there are, their templates, sending, and who may ask. Cirrus's side of it is `client.rs` |
 | `src/access.rs` | A log line for each request to any of Cirrus's listeners, and what's kept out of it |
-| `src/webhook.rs` | The HTTP server: `/hooks/gitlab/<namespace>/<name>`, `/hooks/forgejo/<namespace>`, `/hooks/github/<namespace>/<name>`, `/healthz`, `/readyz` |
+| `src/webhook.rs` | The HTTP server: `/hooks/<path>` for every forge's hooks, `/healthz`, `/readyz`, and what each request is answered |
+| `src/hook_path/` | The five random words that are a hook's address, and the list they're picked from |
 | `src/resources.rs` | The other operators' kinds, and server-side apply |
 
 ## Releasing

@@ -42,13 +42,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let listener = tokio::net::TcpListener::bind(&settings.listen_address).await?;
     tracing::info!(address = %settings.listen_address, "listening");
-    let router = webhook::router(Arc::new(Context {
+    // Every request is logged with the address it came from
+    // (access.rs)
+    let router = webhook::logged_router(Arc::new(Context {
         client: client.clone(),
         settings: settings.clone(),
     }));
-    // Every request is logged with the address it came from
-    // (access.rs)
-    let router = access::logged(router, "hooks", Unmatched::Shown);
     let server =
         axum::serve(listener, router.into_make_service_with_connect_info::<Peer>()).with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;

@@ -20,6 +20,7 @@ pub mod dns;
 pub mod domains;
 pub mod error;
 pub mod forge;
+pub mod hook_path;
 pub mod isolation;
 pub mod mailer;
 pub mod metrics;

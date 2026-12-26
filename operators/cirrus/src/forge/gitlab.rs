@@ -30,7 +30,7 @@ use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::pace;
+use super::{Previous, pace};
 use crate::error::{Error, Result};
 
 /// A GitLab instance, with a token for one project.
@@ -260,8 +260,16 @@ impl GitLab {
     /// Make sure the project has a hook at `url` for pipeline events,
     /// with `token` as its secret, and return its id. An existing hook
     /// at the same address is updated rather than duplicated, since
-    /// GitLab never reveals a hook's token to check it.
-    pub async fn ensure_hook(&self, project: &str, url: &str, token: &str) -> Result<u64> {
+    /// GitLab never reveals a hook's token to check it. So is the hook
+    /// Cirrus made before, when its address has changed: it's moved,
+    /// not left behind (super::hook_to_update).
+    ///
+    /// @param project
+    /// @param url
+    /// @param token
+    /// @param previous
+    /// @returns
+    pub async fn ensure_hook(&self, project: &str, url: &str, token: &str, previous: &Previous) -> Result<u64> {
         let hooks: Vec<Hook> = self
             .get(
                 self.project_url(project, "/hooks?per_page=100"),
@@ -276,8 +284,9 @@ impl GitLab {
             "push_events": false,
             "enable_ssl_verification": true,
         });
-        let request = match hooks.iter().find(|hook| hook.url == url) {
-            Some(hook) => self.http.put(self.project_url(project, &format!("/hooks/{}", hook.id))),
+        let listed = hooks.iter().map(|hook| (hook.id, hook.url.as_str()));
+        let request = match super::hook_to_update(listed, url, previous) {
+            Some(id) => self.http.put(self.project_url(project, &format!("/hooks/{id}"))),
             None => self.http.post(self.project_url(project, "/hooks")),
         };
         let response = self
@@ -609,7 +618,7 @@ fn missing_tag_message(finding: &Finding<'_>, pipeline: &Pipeline, tags: &[Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wiremock::matchers::{header, method, path, query_param};
+    use wiremock::matchers::{body_partial_json, header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     #[tokio::test]
@@ -1086,14 +1095,16 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/api/v4/projects/acme%2Fshop/hooks"))
             .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!([{"id": 3, "url": "https://c/hooks/gitlab/ns/shop"}])),
+                ResponseTemplate::new(200)
+                    .set_body_json(json!([{"id": 3, "url": "https://c/hooks/velvet-lantern-harbor-pebble-walnut"}])),
             )
             .mount(&server)
             .await;
         Mock::given(method("PUT"))
             .and(path("/api/v4/projects/acme%2Fshop/hooks/3"))
             .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({"id": 3, "url": "https://c/hooks/gitlab/ns/shop"})),
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"id": 3, "url": "https://c/hooks/velvet-lantern-harbor-pebble-walnut"})),
             )
             .expect(1)
             .mount(&server)
@@ -1106,10 +1117,80 @@ mod tests {
 
         let gitlab = GitLab::new(&server.uri(), "t");
         let id = gitlab
-            .ensure_hook("acme/shop", "https://c/hooks/gitlab/ns/shop", "secret")
+            .ensure_hook(
+                "acme/shop",
+                "https://c/hooks/velvet-lantern-harbor-pebble-walnut",
+                "secret",
+                &Previous::default(),
+            )
             .await
             .unwrap();
         assert_eq!(id, 3);
+    }
+
+    // A hook made when addresses named the namespace and application,
+    // which is where every hook was before they were random words
+    const OLD_ADDRESS: &str = "https://c/hooks/gitlab/namespace-example/shop";
+
+    async fn moves_hook_3(previous: Previous) {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v4/projects/acme%2Fshop/hooks"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {"id": 2, "url": "https://ci.example/other"},
+                {"id": 3, "url": OLD_ADDRESS},
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path("/api/v4/projects/acme%2Fshop/hooks/3"))
+            .and(body_partial_json(
+                json!({"url": "https://c/hooks/velvet-lantern-harbor-pebble-walnut", "token": "secret"}),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"id": 3, "url": "https://c/hooks/velvet-lantern-harbor-pebble-walnut"})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let gitlab = GitLab::new(&server.uri(), "t");
+        let id = gitlab
+            .ensure_hook(
+                "acme/shop",
+                "https://c/hooks/velvet-lantern-harbor-pebble-walnut",
+                "secret",
+                &previous,
+            )
+            .await
+            .unwrap();
+        assert_eq!(id, 3);
+    }
+
+    #[tokio::test]
+    async fn moves_the_hook_it_made_to_a_new_address_rather_than_adding_one() {
+        moves_hook_3(Previous {
+            id: Some(3),
+            url: Some(OLD_ADDRESS.to_string()),
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn finds_the_hook_to_move_by_its_old_address_when_its_id_isn_t_there() {
+        // The id recorded is of a hook since deleted and made again by
+        // hand
+        moves_hook_3(Previous {
+            id: Some(99),
+            url: Some(OLD_ADDRESS.to_string()),
+        })
+        .await;
     }
 
     #[tokio::test]
@@ -1128,7 +1209,12 @@ mod tests {
 
         let gitlab = GitLab::new(&server.uri(), "t");
         let error = gitlab
-            .ensure_hook("acme/shop", "https://c/hooks/gitlab/ns/shop", "secret")
+            .ensure_hook(
+                "acme/shop",
+                "https://c/hooks/velvet-lantern-harbor-pebble-walnut",
+                "secret",
+                &Previous::default(),
+            )
             .await
             .unwrap_err()
             .to_string();

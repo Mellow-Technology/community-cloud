@@ -835,7 +835,7 @@ function seed(): FixtureStore {
         deployedImage: "registry.gitlab.com/acme/shop@sha256:4be2a1c0de",
         deployedAt: "2026-10-27T08:41:00Z",
         url: "https://shop.example.org",
-        webhook: { hookId: 4242, url: "https://cirrus.example.org/hooks/gitlab/team-shop/shop" },
+        webhook: { hookId: 4242, url: "https://cirrus.example.org/hooks/velvet-lantern-harbor-pebble-walnut" },
         lastChecked: "2026-10-27T08:55:00Z",
         // Its image's labels connect it to a service speaking OpenAI's
         // chat completions, wherever it's deployed

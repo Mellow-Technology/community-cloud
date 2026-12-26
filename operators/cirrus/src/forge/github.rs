@@ -12,7 +12,8 @@
 //! from.
 //!
 //! The webhook is on the repository, one for each application, at
-//! `/hooks/github/<namespace>/<name>`, signed with the application's
+//! an address of the application's own (`/hooks/<path>`, five random
+//! words; see ../hook_path/mod.rs), signed with the application's
 //! own secret. It asks for three events, and each only means "look
 //! now" (../webhook.rs):
 //! - `registry_package` and `package`, which GitHub sends when a
@@ -43,6 +44,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::Previous;
 use crate::error::{Error, Result};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -201,8 +203,16 @@ impl GitHub {
     /// Make sure the repository has a hook at `url` for HOOK_EVENTS,
     /// signed with `secret`, and return its id. One already at the
     /// address is updated rather than duplicated, since GitHub never
-    /// shows a hook's secret to check.
-    pub async fn ensure_hook(&self, repository: &str, url: &str, secret: &str) -> Result<u64> {
+    /// shows a hook's secret to check. So is the hook Cirrus made
+    /// before, when its address has changed: it's moved, not left
+    /// behind (super::hook_to_update).
+    ///
+    /// @param repository
+    /// @param url
+    /// @param secret
+    /// @param previous
+    /// @returns
+    pub async fn ensure_hook(&self, repository: &str, url: &str, secret: &str, previous: &Previous) -> Result<u64> {
         let hooks = self.repo_url(repository, "/hooks");
         let what = format!("the webhook on {repository}");
         // A 404 here is how GitHub answers a token that can see the
@@ -219,8 +229,9 @@ impl GitHub {
             })?;
         let config = json!({ "url": url, "content_type": "json", "secret": secret, "insecure_ssl": "0" });
         let body = json!({ "active": true, "events": HOOK_EVENTS, "config": config });
-        let request = match listed.iter().find(|hook| hook.config.url == url) {
-            Some(hook) => self.http.patch(format!("{hooks}/{}", hook.id)).json(&body),
+        let existing = listed.iter().map(|hook| (hook.id, hook.config.url.as_str()));
+        let request = match super::hook_to_update(existing, url, previous) {
+            Some(id) => self.http.patch(format!("{hooks}/{id}")).json(&body),
             None => {
                 let mut body = body;
                 body["name"] = json!("web");
@@ -358,7 +369,7 @@ mod tests {
                 "name": "web",
                 "active": true,
                 "events": ["registry_package", "package", "workflow_run"],
-                "config": {"url": "https://cirrus/hooks/github/team/shop", "content_type": "json", "secret": "s"},
+                "config": {"url": "https://cirrus/hooks/velvet-lantern-harbor-pebble-walnut", "content_type": "json", "secret": "s"},
             })))
             .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": 9})))
             .expect(1)
@@ -366,7 +377,12 @@ mod tests {
             .await;
         let github = GitHub::at(&server.uri(), "secret");
         let id = github
-            .ensure_hook("acme/shop", "https://cirrus/hooks/github/team/shop", "s")
+            .ensure_hook(
+                "acme/shop",
+                "https://cirrus/hooks/velvet-lantern-harbor-pebble-walnut",
+                "s",
+                &Previous::default(),
+            )
             .await
             .unwrap();
         assert_eq!(id, 9);
@@ -378,7 +394,7 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/repos/acme/shop/hooks"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!([
-                {"id": 7, "config": {"url": "https://cirrus/hooks/github/team/shop"}}
+                {"id": 7, "config": {"url": "https://cirrus/hooks/velvet-lantern-harbor-pebble-walnut"}}
             ])))
             .mount(&server)
             .await;
@@ -391,10 +407,74 @@ mod tests {
             .await;
         let github = GitHub::at(&server.uri(), "secret");
         let id = github
-            .ensure_hook("acme/shop", "https://cirrus/hooks/github/team/shop", "s")
+            .ensure_hook(
+                "acme/shop",
+                "https://cirrus/hooks/velvet-lantern-harbor-pebble-walnut",
+                "s",
+                &Previous::default(),
+            )
             .await
             .unwrap();
         assert_eq!(id, 7);
+    }
+
+    // A hook made when addresses named the namespace and application,
+    // which is where every hook was before they were random words
+    const OLD_ADDRESS: &str = "https://cirrus/hooks/github/namespace-example/shop";
+
+    async fn moves_hook_7(previous: Previous) {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/shop/hooks"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {"id": 2, "config": {"url": "https://ci.example/other"}},
+                {"id": 7, "config": {"url": OLD_ADDRESS}},
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path("/repos/acme/shop/hooks/7"))
+            .and(body_partial_json(
+                json!({"config": {"url": "https://cirrus/hooks/velvet-lantern-harbor-pebble-walnut", "secret": "s"}}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 7})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let github = GitHub::at(&server.uri(), "secret");
+        let id = github
+            .ensure_hook(
+                "acme/shop",
+                "https://cirrus/hooks/velvet-lantern-harbor-pebble-walnut",
+                "s",
+                &previous,
+            )
+            .await
+            .unwrap();
+        assert_eq!(id, 7);
+    }
+
+    #[tokio::test]
+    async fn moves_the_hook_it_made_to_a_new_address_rather_than_adding_one() {
+        moves_hook_7(Previous {
+            id: Some(7),
+            url: Some(OLD_ADDRESS.to_string()),
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn finds_the_hook_to_move_by_its_old_address_when_its_id_isn_t_there() {
+        moves_hook_7(Previous {
+            id: Some(99),
+            url: Some(OLD_ADDRESS.to_string()),
+        })
+        .await;
     }
 
     #[tokio::test]
@@ -402,7 +482,7 @@ mod tests {
         let server = MockServer::start().await;
         let github = GitHub::at(&server.uri(), "secret");
         let error = github
-            .ensure_hook("acme/shop", "https://cirrus/x", "s")
+            .ensure_hook("acme/shop", "https://cirrus/x", "s", &Previous::default())
             .await
             .unwrap_err()
             .to_string();

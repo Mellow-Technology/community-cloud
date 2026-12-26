@@ -19,13 +19,16 @@
 //!   ServiceAccount, so its pods can pull what's pushed there;
 //! - a hook on the organization, to Cirrus inside the cluster, for
 //!   every image pushed to it, signed with the namespace's own secret
-//!   (`cirrus-forgejo-webhook`);
+//!   (`cirrus-forgejo-webhook`) and sent to the namespace's own path,
+//!   five random words kept in the same Secret (../hook_path/mod.rs);
 //! - a builder, a Forgejo Actions runner with BuildKit, for its
 //!   repositories' builds (./builder.rs).
 //!
 //! It's done once, and done again only when something's missing: the
-//! token's Secret records the hook it made and the organization it's
-//! for. Taking the capability away leaves all of it, the organization
+//! token's Secret records the hook it made, the address the hook was
+//! given, and the organization it's for. A hook recorded at another
+//! address than the one it should have, or at none because it was made
+//! when addresses named the namespace, is changed in place, by its id. Taking the capability away leaves all of it, the organization
 //! and what's in it above all: that's code and images, and deleting
 //! them is a person's decision, in Forgejo.
 //!
@@ -43,9 +46,11 @@ use kube::{Api, Client};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::Previous;
 use super::builtin::{self, BuiltinForgejo};
 use super::forgejo::{Forgejo, MAX_NAME};
-use crate::error::{Error, Result};
+use crate::error::Result;
+use crate::hook_path;
 use crate::naming::short_hash;
 use crate::reconcile::postgres::{generate_password, secret_text};
 use crate::settings::Settings;
@@ -68,6 +73,9 @@ pub const ORG_ANNOTATION: &str = "community-cloud.technology/forge-org";
 pub const REGISTRY_ANNOTATION: &str = "community-cloud.technology/registry";
 // The organization hook it made, so it isn't made again
 pub const HOOK_ANNOTATION: &str = "cirrus.community-cloud.technology/forgejo-hook";
+// The address that hook was last given, so it's moved when the address
+// it should have is another
+pub const HOOK_URL_ANNOTATION: &str = "cirrus.community-cloud.technology/forgejo-hook-url";
 
 /// The namespace's webhook secret, and its key.
 pub const WEBHOOK_SECRET: &str = "cirrus-forgejo-webhook";
@@ -241,9 +249,12 @@ async fn provision(client: &Client, settings: &Settings, namespace: &str, forge:
         .filter(|_| annotation(ORG_ANNOTATION).as_deref() == Some(org.as_str()))
         .filter(|_| annotation(FORGE_URL_ANNOTATION).as_deref() == Some(forge.url.as_str()));
     let hook_id = annotation(HOOK_ANNOTATION);
+    let hook_secret = webhook_secret(client, namespace).await?;
+    let hook_url = settings.internal_hook_url(&hook_secret.path);
+    let hook_in_place = hook_id.is_some() && annotation(HOOK_URL_ANNOTATION).as_deref() == Some(hook_url.as_str());
 
     // Everything's there: nothing to ask Forgejo
-    if current_token.is_some() && hook_id.is_some() {
+    if current_token.is_some() && hook_in_place {
         return Ok(());
     }
 
@@ -271,13 +282,18 @@ async fn provision(client: &Client, settings: &Settings, namespace: &str, forge:
     ensure_pull_secret(client, namespace, &forge.registry, &bot, &token).await?;
 
     let hook = match hook_id {
-        Some(id) => id,
-        None => {
-            let url = settings
-                .forgejo_hook_url(namespace, true)
-                .ok_or_else(|| Error::Config("Cirrus has no address inside the cluster".to_string()))?;
-            let secret = webhook_secret(client, namespace).await?;
-            admin.ensure_org_hook(&org, &url, &secret).await?.to_string()
+        Some(id) if hook_in_place => id,
+        // None yet, or one at another address, which is moved: found
+        // by the id recorded for it
+        recorded => {
+            let previous = Previous {
+                id: recorded.and_then(|id| id.parse().ok()),
+                url: None,
+            };
+            admin
+                .ensure_org_hook(&org, &hook_url, &hook_secret.secret, &previous)
+                .await?
+                .to_string()
         }
     };
 
@@ -296,6 +312,7 @@ async fn provision(client: &Client, settings: &Settings, namespace: &str, forge:
                 (ORG_ANNOTATION.to_string(), org.clone()),
                 (REGISTRY_ANNOTATION.to_string(), forge.registry.clone()),
                 (HOOK_ANNOTATION.to_string(), hook),
+                (HOOK_URL_ANNOTATION.to_string(), hook_url),
             ])),
             ..Default::default()
         },
@@ -316,32 +333,85 @@ async fn provision(client: &Client, settings: &Settings, namespace: &str, forge:
     Ok(())
 }
 
-/// The namespace's webhook secret, made the first time it's needed.
-pub async fn webhook_secret(client: &Client, namespace: &str) -> Result<String> {
+/// What a namespace's Forgejo hooks are registered with: the secret
+/// Forgejo signs each delivery with, and the path that is their
+/// address.
+pub struct HookSecret {
+    pub secret: String,
+    pub path: String,
+}
+
+/// The namespace's webhook secret and path, each made the first time
+/// it's needed and kept from then on. A Secret from before hooks had
+/// paths is given one, with its secret left as it is.
+///
+/// @param client
+/// @param namespace
+/// @returns
+pub async fn webhook_secret(client: &Client, namespace: &str) -> Result<HookSecret> {
     let secrets = Api::<Secret>::namespaced(client.clone(), namespace);
-    if let Some(existing) = secrets.get_opt(WEBHOOK_SECRET).await?
-        && let Some(secret) = secret_text(&existing, WEBHOOK_KEY)
+    let existing = secrets.get_opt(WEBHOOK_SECRET).await?;
+    let secret = existing
+        .as_ref()
+        .and_then(|existing| secret_text(existing, WEBHOOK_KEY))
+        .filter(|secret| !secret.is_empty());
+    if let (Some(existing), Some(secret)) = (&existing, &secret)
+        && let Some(path) = hook_path::of(existing)
+        && made_by_cirrus(existing)
     {
-        return Ok(secret);
+        return Ok(HookSecret {
+            secret: secret.clone(),
+            path,
+        });
     }
-    let secret = generate_password();
+    let hook = HookSecret {
+        secret: secret.unwrap_or_else(generate_password),
+        // The path it has, if only the label was lost, so the address
+        // Forgejo already sends to stays right
+        path: existing
+            .as_ref()
+            .and_then(|existing| secret_text(existing, hook_path::KEY))
+            .filter(|path| hook_path::well_formed(path))
+            .unwrap_or_else(hook_path::generate),
+    };
     let made = Secret {
         metadata: ObjectMeta {
             name: Some(WEBHOOK_SECRET.to_string()),
             namespace: Some(namespace.to_string()),
-            labels: Some(BTreeMap::from([(MANAGED_BY.0.to_string(), MANAGED_BY.1.to_string())])),
+            labels: Some(BTreeMap::from([
+                (MANAGED_BY.0.to_string(), MANAGED_BY.1.to_string()),
+                (hook_path::LABEL.to_string(), hook.path.clone()),
+            ])),
             ..Default::default()
         },
-        data: Some(BTreeMap::from([(
-            WEBHOOK_KEY.to_string(),
-            ByteString(secret.clone().into_bytes()),
-        )])),
+        data: Some(BTreeMap::from([
+            (WEBHOOK_KEY.to_string(), ByteString(hook.secret.clone().into_bytes())),
+            (hook_path::KEY.to_string(), ByteString(hook.path.clone().into_bytes())),
+        ])),
         ..Default::default()
     };
     secrets
-        .patch(WEBHOOK_SECRET, &PatchParams::apply("cirrus"), &Patch::Apply(&made))
+        .patch(
+            WEBHOOK_SECRET,
+            &PatchParams::apply("cirrus").force(),
+            &Patch::Apply(&made),
+        )
         .await?;
-    Ok(secret)
+    Ok(hook)
+}
+
+/// Whether a Secret says Cirrus made it.
+///
+/// @param secret
+/// @returns
+pub fn made_by_cirrus(secret: &Secret) -> bool {
+    secret
+        .metadata
+        .labels
+        .as_ref()
+        .and_then(|labels| labels.get(MANAGED_BY.0))
+        .map(String::as_str)
+        == Some(MANAGED_BY.1)
 }
 
 // The registry's pull Secret, on the default ServiceAccount. One a

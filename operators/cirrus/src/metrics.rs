@@ -18,9 +18,16 @@
 //! - `cirrus_forge_tokens_waiting`, how many tokens Cirrus is holding
 //!   back for a forge and why (forge/pace.rs).
 //!
+//! And one that isn't about checks: `cirrus_webhook_deliveries_total`,
+//! the deliveries that proved they were from their forge, by forge and
+//! by whether they came to a hook's new address or its old one. It's
+//! how to tell when nothing uses the old addresses any more and they
+//! can be turned off (CIRRUS_OLD_HOOK_ADDRESSES, webhook.rs). It
+//! counts from zero at each start, and names no namespace.
+//!
 //! It is written by hand rather than with a metrics library: three
-//! gauges read from a map don't need a registry, and the text format
-//! is a line per series.
+//! gauges and a counter read from maps don't need a registry, and the
+//! text format is a line per series.
 //!
 //! Served on a port of its own (CIRRUS_METRICS_ADDRESS), not beside
 //! the webhooks, since that port is what the gateway routes to and
@@ -134,6 +141,39 @@ pub fn record(namespace: &str, name: &str, forge: &str, last_checked: Option<&st
     );
 }
 
+fn deliveries() -> &'static Mutex<BTreeMap<(&'static str, &'static str), u64>> {
+    static DELIVERIES: OnceLock<Mutex<BTreeMap<(&'static str, &'static str), u64>>> = OnceLock::new();
+    DELIVERIES.get_or_init(Mutex::default)
+}
+
+/// Count a webhook delivery that proved it was from its forge. By
+/// the kind of address it came to and the forge, and nothing about
+/// whose it was: the log says that, for the old addresses.
+///
+/// @param address
+/// @param forge
+pub fn delivered(address: &'static str, forge: &'static str) {
+    *deliveries()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .entry((address, forge))
+        .or_default() += 1;
+}
+
+/// How many such deliveries have been counted since Cirrus started.
+///
+/// @param address
+/// @param forge
+/// @returns
+pub fn delivered_so_far(address: &str, forge: &str) -> u64 {
+    deliveries()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .find(|((each_address, each_forge), _)| *each_address == address && *each_forge == forge)
+        .map_or(0, |(_, count)| *count)
+}
+
 /// Stop reporting an application: it was deleted, or follows no forge
 /// any more.
 ///
@@ -195,6 +235,22 @@ pub fn render(now: Timestamp) -> String {
         }
     }
     drop(checks);
+
+    text.push_str(
+        "# HELP cirrus_webhook_deliveries_total Webhook deliveries that proved they were from their forge, by the \
+         kind of address they came to: new (five random words) or old (naming the namespace and application).\n# \
+         TYPE cirrus_webhook_deliveries_total counter\n",
+    );
+    for ((address, forge), count) in deliveries()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+    {
+        let _ = writeln!(
+            text,
+            "cirrus_webhook_deliveries_total{{address=\"{address}\",forge=\"{forge}\"}} {count}"
+        );
+    }
 
     text.push_str(
         "# HELP cirrus_forge_tokens_waiting Tokens Cirrus is making no requests with until a rate limit resets or a \
@@ -318,6 +374,9 @@ mod tests {
 
     #[tokio::test]
     async fn serves_them_as_prometheus_reads_them() {
+        // The client below needs one, and no other test is sure to
+        // have run first
+        crate::install_crypto_provider();
         record("metrics-served", "shop", "GitLab", None, Some(Reason::RateLimited));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -331,10 +390,34 @@ mod tests {
         assert_eq!(lines(&text, "namespace=\"metrics-served\"").len(), 1, "{text}");
 
         // Nothing else is answered on this port
-        let other = reqwest::get(format!("http://{address}/hooks/gitlab/a/b"))
+        let other = reqwest::get(format!("http://{address}/hooks/velvet-lantern-harbor-pebble-walnut"))
             .await
             .unwrap();
         assert_eq!(other.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn counts_deliveries_by_the_kind_of_address_and_the_forge() {
+        // Other tests deliver too, so what's counted is the difference
+        let before = delivered_so_far("old", "forgejo");
+        delivered("old", "forgejo");
+        delivered("old", "forgejo");
+        let now = delivered_so_far("old", "forgejo");
+        assert_eq!(now - before, 2);
+        assert_eq!(delivered_so_far("old", "a forge there isn't"), 0);
+
+        let text = render(Timestamp::now());
+        assert!(
+            text.contains("# TYPE cirrus_webhook_deliveries_total counter"),
+            "{text}"
+        );
+        let line = lines(
+            &text,
+            "cirrus_webhook_deliveries_total{address=\"old\",forge=\"forgejo\"}",
+        );
+        assert_eq!(line.len(), 1, "{text}");
+        let count: u64 = line[0].rsplit(' ').next().unwrap().parse().unwrap();
+        assert!(count >= now);
     }
 
     #[test]
