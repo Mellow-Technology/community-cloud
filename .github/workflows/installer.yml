@@ -2,9 +2,11 @@
 # checks each executable runs on its own operating system, and
 # publishes them as a GitHub release when a tag is pushed.
 #
-# - Pull requests and pushes to main: test, build, smoke test. The
-#   executables are kept as workflow artifacts for a week.
-# - A tag "installer-v<version>", e.g. installer-v0.2.0: the same, then
+# - Pull requests and pushes to main: test, build, smoke test on Linux
+#   and Windows. The executables are kept as workflow artifacts for a
+#   week.
+# - A tag "installer-v<version>", e.g. installer-v0.2.0: the same and
+#   the smoke test on macOS, then
 #   a release with every executable, each one's archive and a
 #   SHA256SUMS file. The version
 #   in the tag is what the executables report with --version. Homebrew's
@@ -164,15 +166,13 @@ jobs:
           - { target: linux-arm64, runner: ubuntu-24.04-arm }
           - { target: linux-x64-musl, runner: ubuntu-latest, alpine: true }
           - { target: linux-arm64-musl, runner: ubuntu-24.04-arm, alpine: true }
-          - { target: macos-arm64, runner: macos-latest }
-          - { target: macos-x64, runner: macos-15-intel }
           - { target: windows-x64, runner: windows-latest, exe: .exe }
           - { target: windows-arm64, runner: windows-11-arm, exe: .exe }
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
         shell: bash
-    steps:
+    steps: &smoke-steps
       - uses: actions/download-artifact@v4
         with:
           name: community-cloud-${{ matrix.target }}
@@ -223,11 +223,31 @@ jobs:
             bash smoke.sh
           fi
 
+  # The same on macOS, for a release and when the workflow is started
+  # by hand. Hosted Macs are the runners there are fewest of, and a
+  # job waiting for one held up every pull request; the macOS
+  # executables are still built for each, and nothing reaches a release
+  # without having been run here.
+  smoke-macos:
+    if: startsWith(github.ref, 'refs/tags/installer-v') || github.event_name == 'workflow_dispatch'
+    needs: [version, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: macos-arm64, runner: macos-latest }
+          - { target: macos-x64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps: *smoke-steps
+
   # Only for a tag: every executable, its archive and their checksums,
   # as a release
   release:
     if: startsWith(github.ref, 'refs/tags/installer-v')
-    needs: [version, smoke]
+    needs: [version, smoke, smoke-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -278,9 +298,14 @@ jobs:
             --generate-notes \
             $prerelease
 
-  # The formula for the release that's just been published, tried on a
-  # Mac before it's pushed to the tap. A pre-release isn't what someone
-  # running `brew upgrade` is after, so those are left out.
+  # The formula for the release that's just been published, installed
+  # and tested before it's pushed to the tap. A pre-release isn't what
+  # someone running `brew upgrade` is after, so those are left out.
+  #
+  # On Linux, where Homebrew runs as well: what this proves is that the
+  # formula is sound and installs what the release holds, and the smoke
+  # tests have already run each executable on its own system. It was on
+  # a Mac, and a release's last step waited on the scarcest runner.
   #
   # The tap is another repository, which this one's token can't write
   # to. HOMEBREW_TAP_KEY is a deploy key of the tap's, so it can write
@@ -288,7 +313,7 @@ jobs:
   homebrew:
     if: github.repository == 'Mellow-Technology/community-cloud' && !contains(needs.version.outputs.version, '-')
     needs: [version, release]
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     concurrency:
       group: homebrew-tap
     env:
@@ -323,6 +348,8 @@ jobs:
           git -C tap diff --cached --quiet || git -C tap commit -m "community-cloud $VERSION"
       - name: Install from it
         run: |
+          # The runner has Homebrew, but not on the path
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
           brew tap mellow-technology/tap "$PWD/tap"
           brew install mellow-technology/tap/community-cloud
           brew test mellow-technology/tap/community-cloud

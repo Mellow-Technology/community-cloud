@@ -2520,7 +2520,7 @@ like `0.2.0-rc.1`, is published as a pre-release.
 
 The workflow then writes the Homebrew formula for the release, from
 `scripts/release/homebrew/community-cloud.rb` and the release's
-checksums. It installs and tests that on a Mac and pushes it to
+checksums. It installs and tests that with Homebrew on Linux and pushes it to
 [Mellow-Technology/homebrew-tap](https://github.com/Mellow-Technology/homebrew-tap),
 with a deploy key of the tap's in the secret `HOMEBREW_TAP_KEY`.
 Pre-releases don't go there. If only this step fails, the release is
