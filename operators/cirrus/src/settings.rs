@@ -410,30 +410,26 @@ impl Settings {
         format!("{}.{}.svc", self.rabbitmq_cluster, self.services_namespace)
     }
 
-    pub fn webhook_url(&self, namespace: &str, name: &str) -> Option<String> {
+    /// Where a forge on the internet sends a hook: Cirrus's public
+    /// address and the hook's own path (hook_path/mod.rs), which is
+    /// all that tells one hook's address from another's. None when
+    /// Cirrus has no public address.
+    ///
+    /// @param path
+    /// @returns
+    pub fn hook_url(&self, path: &str) -> Option<String> {
         self.webhook_base_url
             .as_ref()
-            .map(|base| format!("{base}/hooks/gitlab/{namespace}/{name}"))
+            .map(|base| format!("{base}/hooks/{path}"))
     }
 
-    /// Where an application's GitHub hook goes, when Cirrus has a
-    /// public address for GitHub to reach.
-    pub fn github_hook_url(&self, namespace: &str, name: &str) -> Option<String> {
-        self.webhook_base_url
-            .as_ref()
-            .map(|base| format!("{base}/hooks/github/{namespace}/{name}"))
-    }
-
-    /// Where a namespace's Forgejo hooks go: inside the cluster for
-    /// the cluster's own Forgejo, and the public address for any
-    /// other, when Cirrus has one.
-    pub fn forgejo_hook_url(&self, namespace: &str, builtin: bool) -> Option<String> {
-        let base = if builtin {
-            Some(&self.internal_url)
-        } else {
-            self.webhook_base_url.as_ref()
-        };
-        base.map(|base| format!("{base}/hooks/forgejo/{namespace}"))
+    /// Where the cluster's own Forgejo sends a hook: Cirrus inside
+    /// the cluster, at the hook's own path.
+    ///
+    /// @param path
+    /// @returns
+    pub fn internal_hook_url(&self, path: &str) -> String {
+        format!("{}/hooks/{path}", self.internal_url)
     }
 }
 
@@ -454,6 +450,21 @@ mod tests {
         );
         assert_eq!(resolver_address("dns.example"), None);
         assert_eq!(resolver_address(""), None);
+    }
+
+    #[test]
+    fn a_hook_s_address_is_its_path_and_nothing_about_whose_it_is() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.hook_url("velvet-lantern-harbor-pebble-walnut"), None);
+        settings.webhook_base_url = Some("https://cirrus.example.org".to_string());
+        assert_eq!(
+            settings.hook_url("velvet-lantern-harbor-pebble-walnut").as_deref(),
+            Some("https://cirrus.example.org/hooks/velvet-lantern-harbor-pebble-walnut")
+        );
+        assert_eq!(
+            settings.internal_hook_url("velvet-lantern-harbor-pebble-walnut"),
+            "http://cirrus.community-cloud.svc.cluster.local:8080/hooks/velvet-lantern-harbor-pebble-walnut"
+        );
     }
 
     #[test]

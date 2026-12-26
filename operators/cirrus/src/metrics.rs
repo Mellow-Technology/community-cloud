@@ -331,7 +331,7 @@ mod tests {
         assert_eq!(lines(&text, "namespace=\"metrics-served\"").len(), 1, "{text}");
 
         // Nothing else is answered on this port
-        let other = reqwest::get(format!("http://{address}/hooks/gitlab/a/b"))
+        let other = reqwest::get(format!("http://{address}/hooks/velvet-lantern-harbor-pebble-walnut"))
             .await
             .unwrap();
         assert_eq!(other.status(), StatusCode::NOT_FOUND);

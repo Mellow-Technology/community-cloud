@@ -21,7 +21,8 @@
 //!   the rest.
 //!
 //! Every hook points at the namespace's address on Cirrus
-//! (`/hooks/forgejo/<namespace>`) and is signed with the namespace's
+//! (`/hooks/<path>`, five random words kept with the namespace's
+//! secret; see ../hook_path/mod.rs) and is signed with the namespace's
 //! secret, so one handler serves both.
 //!
 //! The administrator calls are for ./provision.rs: an organization, a
@@ -37,6 +38,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::Previous;
 use crate::error::{Error, Result};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -248,9 +250,21 @@ impl Forgejo {
 
     /// Make sure the repository has a hook at `url` for package events,
     /// signed with `secret`, and return its id.
-    pub async fn ensure_repo_hook(&self, repository: &str, url: &str, secret: &str) -> Result<u64> {
+    ///
+    /// @param repository
+    /// @param url
+    /// @param secret
+    /// @param previous
+    /// @returns
+    pub async fn ensure_repo_hook(
+        &self,
+        repository: &str,
+        url: &str,
+        secret: &str,
+        previous: &Previous,
+    ) -> Result<u64> {
         let hooks = self.repo_url(repository, "/hooks");
-        self.ensure_hook(&hooks, url, secret, &format!("the webhook on {repository}"))
+        self.ensure_hook(&hooks, url, secret, previous, &format!("the webhook on {repository}"))
             .await
     }
 
@@ -267,25 +281,40 @@ impl Forgejo {
 
     /// Make sure an organization has a hook at `url` for package
     /// events, signed with `secret`, and return its id.
-    pub async fn ensure_org_hook(&self, org: &str, url: &str, secret: &str) -> Result<u64> {
+    ///
+    /// @param org
+    /// @param url
+    /// @param secret
+    /// @param previous
+    /// @returns
+    pub async fn ensure_org_hook(&self, org: &str, url: &str, secret: &str, previous: &Previous) -> Result<u64> {
         let hooks = self.url(&format!("/orgs/{}/hooks", urlencoding::encode(org)));
-        self.ensure_hook(&hooks, url, secret, &format!("the webhook on the organization {org}"))
-            .await
+        self.ensure_hook(
+            &hooks,
+            url,
+            secret,
+            previous,
+            &format!("the webhook on the organization {org}"),
+        )
+        .await
     }
 
     // An existing hook at the same address is updated rather than
-    // duplicated, since Forgejo never shows a hook's secret to check
-    async fn ensure_hook(&self, hooks: &str, url: &str, secret: &str, what: &str) -> Result<u64> {
+    // duplicated, since Forgejo never shows a hook's secret to check.
+    // So is the one Cirrus made before, when its address has changed:
+    // it's moved, not left behind (super::hook_to_update).
+    async fn ensure_hook(&self, hooks: &str, url: &str, secret: &str, previous: &Previous, what: &str) -> Result<u64> {
         let listed: Vec<Hook> = self
             .get(hooks.to_string(), &format!("listing {what}"))
             .await?
             .unwrap_or_default();
         let config = json!({ "url": url, "content_type": "json", "secret": secret });
-        let response = match listed.iter().find(|hook| hook.config.url == url) {
-            Some(hook) => {
+        let existing = listed.iter().map(|hook| (hook.id, hook.config.url.as_str()));
+        let response = match super::hook_to_update(existing, url, previous) {
+            Some(id) => {
                 let body = json!({ "active": true, "events": HOOK_EVENTS, "config": config });
                 self.must(
-                    self.http.patch(format!("{hooks}/{}", hook.id)).json(&body),
+                    self.http.patch(format!("{hooks}/{id}")).json(&body),
                     &format!("saving {what}"),
                 )
                 .await?
@@ -517,7 +546,7 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/api/v1/repos/acme/shop/hooks"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!([
-                {"id": 7, "config": {"url": "https://cirrus/hooks/forgejo/team"}}
+                {"id": 7, "config": {"url": "https://cirrus/hooks/velvet-lantern-harbor-pebble-walnut"}}
             ])))
             .mount(&server)
             .await;
@@ -532,7 +561,99 @@ mod tests {
             .await;
         let forgejo = Forgejo::with_token(&server.uri(), "secret");
         let id = forgejo
-            .ensure_repo_hook("acme/shop", "https://cirrus/hooks/forgejo/team", "s")
+            .ensure_repo_hook(
+                "acme/shop",
+                "https://cirrus/hooks/velvet-lantern-harbor-pebble-walnut",
+                "s",
+                &Previous::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(id, 7);
+    }
+
+    // Hooks made when addresses named the namespace, which is where
+    // every hook was before they were random words. The organization's
+    // is known only by the id recorded for it (./provision.rs); a
+    // repository's by `status.webhook`, id and address both.
+    #[tokio::test]
+    async fn moves_an_organization_s_hook_by_its_id_rather_than_adding_one() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/orgs/team/hooks"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {"id": 2, "config": {"url": "https://ci.example/other"}},
+                {"id": 5, "config": {"url": "http://cirrus/hooks/forgejo/namespace-example"}},
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path("/api/v1/orgs/team/hooks/5"))
+            .and(body_partial_json(
+                json!({"config": {"url": "http://cirrus/hooks/velvet-lantern-harbor-pebble-walnut", "secret": "s"}}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 5})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let forgejo = Forgejo::with_password(&server.uri(), "admin", "pw");
+        let previous = Previous { id: Some(5), url: None };
+        let id = forgejo
+            .ensure_org_hook(
+                "team",
+                "http://cirrus/hooks/velvet-lantern-harbor-pebble-walnut",
+                "s",
+                &previous,
+            )
+            .await
+            .unwrap();
+        assert_eq!(id, 5);
+    }
+
+    #[tokio::test]
+    async fn moves_a_repository_s_hook_found_by_its_old_address_rather_than_adding_one() {
+        let old = "https://cirrus/hooks/forgejo/namespace-example";
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/repos/acme/shop/hooks"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {"id": 7, "config": {"url": old}}
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path("/api/v1/repos/acme/shop/hooks/7"))
+            .and(body_partial_json(
+                json!({"config": {"url": "https://cirrus/hooks/velvet-lantern-harbor-pebble-walnut"}}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 7})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let forgejo = Forgejo::with_token(&server.uri(), "secret");
+        // The id is another application's record of a hook since
+        // replaced; the address still finds it
+        let previous = Previous {
+            id: Some(99),
+            url: Some(old.to_string()),
+        };
+        let id = forgejo
+            .ensure_repo_hook(
+                "acme/shop",
+                "https://cirrus/hooks/velvet-lantern-harbor-pebble-walnut",
+                "s",
+                &previous,
+            )
             .await
             .unwrap();
         assert_eq!(id, 7);
@@ -555,7 +676,10 @@ mod tests {
             .await;
         let forgejo = Forgejo::with_password(&server.uri(), "admin", "pw");
         assert_eq!(
-            forgejo.ensure_org_hook("team", "http://cirrus/x", "s").await.unwrap(),
+            forgejo
+                .ensure_org_hook("team", "http://cirrus/x", "s", &Previous::default())
+                .await
+                .unwrap(),
             3
         );
     }
@@ -690,16 +814,43 @@ mod live {
         assert_eq!(tags, vec![("v1.0.0".to_string(), commits[0].clone())]);
 
         let first = admin
-            .ensure_org_hook(&org, "http://cirrus.invalid/hooks/forgejo/x", "s1")
+            .ensure_org_hook(&org, "http://cirrus.invalid/hooks/x", "s1", &Previous::default())
             .await
             .unwrap();
         let again = admin
-            .ensure_org_hook(&org, "http://cirrus.invalid/hooks/forgejo/x", "s2")
+            .ensure_org_hook(&org, "http://cirrus.invalid/hooks/x", "s2", &Previous::default())
             .await
             .unwrap();
         assert_eq!(first, again);
+        // Moved to another address, by its id, rather than a second
+        // one made
+        let moved = admin
+            .ensure_org_hook(
+                &org,
+                "http://cirrus.invalid/hooks/y",
+                "s2",
+                &Previous {
+                    id: Some(first),
+                    url: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(first, moved);
+        let listed: Vec<Hook> = admin
+            .get(admin.url(&format!("/orgs/{org}/hooks")), "listing the hooks")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].config.url, "http://cirrus.invalid/hooks/y");
         let repo_hook = as_bot
-            .ensure_repo_hook(&format!("{org}/shop"), "http://cirrus.invalid/hooks/forgejo/x", "s")
+            .ensure_repo_hook(
+                &format!("{org}/shop"),
+                "http://cirrus.invalid/hooks/x",
+                "s",
+                &Previous::default(),
+            )
             .await
             .unwrap();
         as_bot

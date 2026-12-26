@@ -37,3 +37,18 @@ Meteorologist.
 
 This applies to `operators/cirrus/` only. The rest of the
 repository has its own terms: see [`../../LICENSE.md`](../../LICENSE.md).
+
+## Third-party files
+
+One file here is not ours and keeps its own licence.
+
+`src/hook_path/words.txt` is made from the
+[EFF Large Wordlist for Passphrases](https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt)
+(`eff_large_wordlist.txt`), by the Electronic Frontier Foundation,
+which is licensed under the **Creative Commons Attribution 3.0 United
+States** licence ([CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/)).
+It was changed: the dice number before each word was dropped, and so
+were the four words with a hyphen in them (`drop-down`, `felt-tip`,
+`t-shirt` and `yo-yo`), leaving 7,772 words in the EFF's order. Cirrus
+makes webhook addresses from them; `src/hook_path/mod.rs` says how,
+and carries the same attribution.
