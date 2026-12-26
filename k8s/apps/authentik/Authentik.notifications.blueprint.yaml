@@ -1,0 +1,317 @@
+# Telling the cluster's administrators when sign in is being probed, or
+# is broken.
+#
+# Not a Kubernetes manifest. This is an Authentik blueprint, applied by
+# the authentik package through Authentik's worker, after its branding:
+# see installer/src/cli/commands/Authentik.ts.
+#
+# Authentik writes an event for a failed sign in, a request it finds
+# suspicious and a rule that threw, and then tells nobody. The rules it
+# ships for some of these have no group to tell: its own blueprint sets
+# "group", a field the rule no longer has, so "destination_group" stays
+# empty and nothing is ever sent. Those rules are left as they are.
+# Given a group they would send a message for every event, and one
+# broken rule on the sign in page is an event for every person who
+# opens it.
+#
+# The rules here go to the cluster administrators' group, in Authentik's
+# own notifications and, where there's a mail server, by email. Each
+# sends once an hour at most, by the clock: the first event of its kind
+# since the hour began is told, and the rest are in Authentik's event
+# log for whoever comes to look. A day of somebody trying every door is
+# a couple of dozen messages for each kind, not one for each try.
+#
+# A notification rule can only match an event, not count them, so each
+# rule's matching is an expression that looks at the hour so far. And a
+# notification says only what its event says, never which rule sent it,
+# so the two that would otherwise arrive as a bare "login_failed" write
+# an event of their own first, in words, and that is what's sent.
+version: 1
+metadata:
+  name: Community Cloud - Notifications
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+entries:
+  # Who is told. Made here in case nothing else has yet, and only made:
+  # "created" leaves one that's there alone, members and all. Someone
+  # has to be in it, with an address, to hear anything.
+  - model: authentik_core.group
+    id: administrators
+    state: created
+    identifiers:
+      name: {{ .Values.clusterAdminGroup | quote }}
+
+  # How: in Authentik itself, always
+  - model: authentik_events.notificationtransport
+    id: local
+    identifiers:
+      name: community-cloud-notify-local
+    attrs:
+      mode: local
+{{ if .Values.mail.enabled }}
+  # And by email, through the server Authentik already sends with
+  - model: authentik_events.notificationtransport
+    id: email
+    identifiers:
+      name: community-cloud-notify-email
+    attrs:
+      mode: email
+      # Authentik puts the event's kind straight after this, and drops
+      # a space left at the end of it
+      email_subject_prefix: "[Community Cloud]"
+{{ else }}
+  - model: authentik_events.notificationtransport
+    state: absent
+    identifiers:
+      name: community-cloud-notify-email
+{{ end }}
+
+  # A sign in as an administrator that failed: a superuser, or a member
+  # of the cluster administrators' group or of a group inside it. Once
+  # an hour for each account.
+  - model: authentik_policies_expression.expressionpolicy
+    id: administrator-match
+    identifiers:
+      name: community-cloud-notify-administrator-sign-in
+    attrs:
+      expression: |
+        from authentik.core.models import User
+        from authentik.events.models import Event
+        event = request.context["event"]
+        if event.action == "custom_administrator_sign_in_failed":
+            return True
+        if event.action != "login_failed":
+            return False
+        user = User.objects.filter(pk=event.user.get("pk")).first()
+        if user is None:
+            return False
+        groups = user.all_groups()
+        if not (groups.filter(is_superuser=True).exists() or groups.filter(name={{ .Values.clusterAdminGroup | quote }}).exists()):
+            return False
+        hour = event.created.replace(minute=0, second=0, microsecond=0)
+        if Event.objects.filter(action="login_failed", user__pk=user.pk, created__gte=hour, created__lt=event.created).exists():
+            return False
+        Event(
+            action="custom_administrator_sign_in_failed",
+            app="community-cloud",
+            user=event.user,
+            client_ip=event.client_ip,
+            context={
+                "message": f"A sign in as {user.username}, an administrator, failed, from {event.client_ip}. Further failures this hour are in the event log and won't be sent.",
+                "username": user.username,
+            },
+        ).save()
+        return False
+  - model: authentik_events.notificationrule
+    id: administrator
+    identifiers:
+      name: community-cloud-notify-administrator-sign-in
+    attrs:
+      severity: alert
+      destination_group: !KeyOf administrators
+      transports:
+        - !KeyOf local
+{{ if .Values.mail.enabled }}
+        - !KeyOf email
+{{ end }}
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf administrator
+      policy: !KeyOf administrator-match
+    attrs:
+      order: 0
+
+  # A password reset asked for a protected account, which the recovery
+  # flow refuses and writes down (Authentik.recovery.blueprint.yaml).
+  # Somebody typed an administrator's name into it.
+  - model: authentik_policies_expression.expressionpolicy
+    id: refused-match
+    identifiers:
+      name: community-cloud-notify-recovery-refused
+    attrs:
+      expression: |
+        from authentik.events.models import Event
+        event = request.context["event"]
+        if event.action != "custom_recovery_refused":
+            return False
+        hour = event.created.replace(minute=0, second=0, microsecond=0)
+        return not Event.objects.filter(action=event.action, created__gte=hour, created__lt=event.created).exists()
+  - model: authentik_events.notificationrule
+    id: refused
+    identifiers:
+      name: community-cloud-notify-recovery-refused
+    attrs:
+      severity: alert
+      destination_group: !KeyOf administrators
+      transports:
+        - !KeyOf local
+{{ if .Values.mail.enabled }}
+        - !KeyOf email
+{{ end }}
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf refused
+      policy: !KeyOf refused-match
+    attrs:
+      order: 0
+
+{{ if .Values.mail.enabled }}
+  # A password reset link sent to somebody. Usually a person who forgot
+  # theirs, which is why it's a notice and no more.
+  - model: authentik_policies_expression.expressionpolicy
+    id: asked-match
+    identifiers:
+      name: community-cloud-notify-recovery-asked
+    attrs:
+      expression: |
+        from authentik.events.models import Event
+        event = request.context["event"]
+        if event.action != "custom_recovery_asked":
+            return False
+        hour = event.created.replace(minute=0, second=0, microsecond=0)
+        return not Event.objects.filter(action=event.action, created__gte=hour, created__lt=event.created).exists()
+  - model: authentik_events.notificationrule
+    id: asked
+    identifiers:
+      name: community-cloud-notify-recovery-asked
+    attrs:
+      severity: notice
+      destination_group: !KeyOf administrators
+      transports:
+        - !KeyOf local
+        - !KeyOf email
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf asked
+      policy: !KeyOf asked-match
+    attrs:
+      order: 0
+{{ else }}
+  # No mail server, so no recovery flow, and nothing for this to hear
+  - model: authentik_events.notificationrule
+    state: absent
+    identifiers:
+      name: community-cloud-notify-recovery-asked
+  - model: authentik_policies_expression.expressionpolicy
+    state: absent
+    identifiers:
+      name: community-cloud-notify-recovery-asked
+{{ end }}
+
+  # A request Authentik itself calls suspicious: a token presented by
+  # something that shouldn't have it, mostly
+  - model: authentik_policies_expression.expressionpolicy
+    id: suspicious-match
+    identifiers:
+      name: community-cloud-notify-suspicious-request
+    attrs:
+      expression: |
+        from authentik.events.models import Event
+        event = request.context["event"]
+        if event.action != "suspicious_request":
+            return False
+        hour = event.created.replace(minute=0, second=0, microsecond=0)
+        return not Event.objects.filter(action=event.action, created__gte=hour, created__lt=event.created).exists()
+  - model: authentik_events.notificationrule
+    id: suspicious
+    identifiers:
+      name: community-cloud-notify-suspicious-request
+    attrs:
+      severity: warning
+      destination_group: !KeyOf administrators
+      transports:
+        - !KeyOf local
+{{ if .Values.mail.enabled }}
+        - !KeyOf email
+{{ end }}
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf suspicious
+      policy: !KeyOf suspicious-match
+    attrs:
+      order: 0
+
+  # Something in Authentik's own configuration is broken: a rule threw,
+  # or a stage couldn't do what it's set up to. Once an hour for each of
+  # the two. Authentik never sends these for a rule that is itself part
+  # of a notification rule, the ones in this file included, so a
+  # mistake here can't feed itself.
+  - model: authentik_policies_expression.expressionpolicy
+    id: broken-match
+    identifiers:
+      name: community-cloud-notify-broken
+    attrs:
+      expression: |
+        from authentik.events.models import Event
+        event = request.context["event"]
+        if event.action not in ("policy_exception", "configuration_error"):
+            return False
+        hour = event.created.replace(minute=0, second=0, microsecond=0)
+        return not Event.objects.filter(action=event.action, created__gte=hour, created__lt=event.created).exists()
+  - model: authentik_events.notificationrule
+    id: broken
+    identifiers:
+      name: community-cloud-notify-broken
+    attrs:
+      severity: alert
+      destination_group: !KeyOf administrators
+      transports:
+        - !KeyOf local
+{{ if .Values.mail.enabled }}
+        - !KeyOf email
+{{ end }}
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf broken
+      policy: !KeyOf broken-match
+    attrs:
+      order: 0
+
+  # A lot of trying, whoever it's aimed at: the twentieth failed sign in
+  # or password reset asked for in an hour, counting resets asked for
+  # names nobody has. Twenty is more than an office mistypes in an hour
+  # and far fewer than a campaign makes. A failed sign in with a name
+  # nobody has isn't counted, because Authentik writes no event for
+  # one.
+  - model: authentik_policies_expression.expressionpolicy
+    id: burst-match
+    identifiers:
+      name: community-cloud-notify-many-attempts
+    attrs:
+      expression: |
+        from authentik.events.models import Event
+        event = request.context["event"]
+        if event.action == "custom_many_attempts":
+            return True
+        counted = ("login_failed", "custom_recovery_asked", "custom_recovery_refused", "custom_recovery_unknown")
+        if event.action not in counted:
+            return False
+        hour = event.created.replace(minute=0, second=0, microsecond=0)
+        if Event.objects.filter(action__in=counted, created__gte=hour, created__lte=event.created).count() != 20:
+            return False
+        Event(
+            action="custom_many_attempts",
+            app="community-cloud",
+            context={
+                "message": "Twenty failed sign ins and password resets asked for since the hour began. Someone may be trying names and passwords: the event log has each one and where it came from. Nothing more is sent about it this hour.",
+            },
+        ).save()
+        return False
+  - model: authentik_events.notificationrule
+    id: burst
+    identifiers:
+      name: community-cloud-notify-many-attempts
+    attrs:
+      severity: warning
+      destination_group: !KeyOf administrators
+      transports:
+        - !KeyOf local
+{{ if .Values.mail.enabled }}
+        - !KeyOf email
+{{ end }}
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf burst
+      policy: !KeyOf burst-match
+    attrs:
+      order: 0

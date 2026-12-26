@@ -281,6 +281,15 @@ The cluster's API server trusts it too, for Headlamp and kubectl:
 | `Authentik.database.yaml` | CloudNative-PG `Database` CRD |
 | `Authentik.storage.yaml` | Its SeaweedFS bucket (20 Gi quota), user and keys |
 | `Authentik.network.yaml` | ListenerSet on the cluster Gateway, route and HTTPS redirect |
+| `Authentik.config.yaml` | The typefaces its pages are set in |
+| `Authentik.blueprint.yaml` | Authentik blueprint for its name and look — not a manifest |
+| `Authentik.recovery.blueprint.yaml` | Authentik blueprint for password reset by email, which never mails an administrator — not a manifest |
+| `Authentik.notifications.blueprint.yaml` | Authentik blueprint for who is told when sign in is probed — not a manifest |
+| `Authentik.secondfactor.blueprint.yaml` | Authentik blueprint that has administrators set up a second factor as they sign in — not a manifest |
+
+Resetting a password, getting an administrator back in from inside the
+cluster, their second factor, and what they are told about are in
+[the applications' README](../k8s/apps/README.md#authentik-authentik).
 
 #### Lago (`apps/lago/`)
 

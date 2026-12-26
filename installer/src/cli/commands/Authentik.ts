@@ -379,6 +379,154 @@ export function buildApplyBrandingCommand(): CommandSpec {
 }
 
 /**
+ * One of the blueprints that are Authentik's own, not an
+ * application's: how its recovery behaves, and who is told what.
+ *
+ * - name: the command's name
+ * - file: the template under k8s/
+ * - description: what the command says it is doing
+ * - done: what it says once it has
+ * - needs: the stages of Authentik's own making the blueprint refers
+ *   to, which a new Authentik takes a minute or two to make
+ */
+export interface OwnBlueprint {
+  name: string;
+  file: string;
+  description: string;
+  done: string;
+  needs: string[];
+}
+
+// Applied in this order after the branding, each on its own so that
+// one Authentik won't take doesn't hold up the others' report of why
+export const OWN_BLUEPRINTS: OwnBlueprint[] = [
+  {
+    name: "authentik-recovery",
+    file: "embed://apps/authentik/Authentik.recovery.blueprint.yaml",
+    description: "Give Authentik a password reset that never mails an administrator",
+    done: "Authentik's password reset is the installer's, and leaves administrators alone",
+    needs: [
+      "default-authentication-identification",
+      "default-password-change-prompt",
+      "default-password-change-write",
+    ],
+  },
+  {
+    name: "authentik-notifications",
+    file: "embed://apps/authentik/Authentik.notifications.blueprint.yaml",
+    description: "Have Authentik tell the cluster's administrators when sign in is being probed",
+    done: "Authentik tells the cluster's administrators when sign in is being probed, or is broken",
+    needs: [],
+  },
+  {
+    name: "authentik-second-factor",
+    file: "embed://apps/authentik/Authentik.secondfactor.blueprint.yaml",
+    description: "Have Authentik's administrators set up a second factor as they sign in",
+    done: "an administrator without a second factor sets one up the next time they sign in to Authentik",
+    needs: ["default-authenticator-totp-setup", "default-authenticator-webauthn-setup"],
+  },
+];
+
+// The recovery flow Authentik.recovery.blueprint.yaml makes
+export const RECOVERY_FLOW = "community-cloud-recovery";
+
+/**
+ * The Python that says whether Authentik has made its sign in flow and
+ * the stages a blueprint refers to.
+ *
+ * @param stages
+ * @returns
+ */
+function buildCheckDefaults(stages: string[]): string {
+  return [
+    "import sys",
+    "from authentik.flows.models import Flow, Stage",
+    `stages = ${JSON.stringify(stages)}`,
+    'flow = Flow.objects.filter(slug="default-authentication-flow").exists()',
+    "sys.exit(0 if flow and Stage.objects.filter(name__in=stages).count() == len(stages) else 1)",
+  ].join("\n");
+}
+
+/**
+ * Apply one of Authentik's own blueprints. The same way in as its
+ * branding: no client, so the two lines the importer reads
+ * credentials from are left empty.
+ *
+ * Rendered for Authentik's namespace, which the branding had no need
+ * of: whether there is a mail server is said per namespace, and these
+ * blueprints differ by it.
+ *
+ * @param blueprint
+ * @returns
+ */
+export function buildApplyOwnBlueprintCommand(blueprint: OwnBlueprint): CommandSpec {
+  const check = buildCheckDefaults(blueprint.needs);
+
+  return {
+    name: blueprint.name,
+    description: blueprint.description,
+    purpose: CommandPurpose.Apply,
+    runOn: CommandTarget.ControlPlane,
+    env: buildKubeEnv,
+    command: [
+      // A blueprint that refers to a stage Authentik hasn't made yet
+      // is refused. The look is given nothing to read, or it would
+      // take the blueprint waiting on this command's standard input.
+      `tries=0; until ${execInWorker()} ak shell -c ${quoteForShell(check)} < /dev/null > /dev/null 2>&1; do tries=$((tries + 1)); [ "$tries" -lt ${BRANDING_TRIES} ] || { echo "Authentik hasn't made the flows and stages of its own that ${blueprint.name} builds on. Run the authentik package again once it has." >&2; exit 1; }; sleep 10; done`,
+      "{",
+      "  echo",
+      "  echo",
+      "  cat",
+      `} | ${execInWorker()} ak shell -c ${quoteForShell(APPLY_BLUEPRINT)} || { echo "Authentik wouldn't take the blueprint ${blueprint.name}" >&2; exit 1; }`,
+      `echo ${quoteForShell(blueprint.done)}`,
+    ],
+    stdin: (config: CloudConfig, context: any) =>
+      renderInstallerFile(config, blueprint.file, {
+        ...(context ?? {}),
+        templateNamespace: AUTHENTIK_NAMESPACE,
+      }),
+    output: OutputType.Raw,
+  };
+}
+
+// Run in the worker by "ak shell": print the recovery flows that
+// aren't the installer's, on one line after a word that shows the
+// line is this script's and not something Authentik said on the way
+const CHECK_RECOVERY_FLOWS = [
+  "from authentik.flows.models import Flow",
+  `others = Flow.objects.filter(designation="recovery").exclude(slug=${JSON.stringify(RECOVERY_FLOW)})`,
+  'print("recovery-flows:" + " ".join(others.values_list("slug", flat=True)))',
+].join("\n");
+
+/**
+ * Check the only way to reset a password by email is the installer's.
+ *
+ * Its flow never mails an administrator. One made by hand beside it
+ * has no such rule unless somebody gave it one, and a flow answers at
+ * its address whether or not anything links to it: the sign in page
+ * pointing at the installer's flow doesn't stop a person who knows the
+ * other's address from opening it.
+ *
+ * @returns
+ */
+export function buildVerifyRecoveryCommand(): CommandSpec {
+  return {
+    name: "verify-authentik-recovery",
+    description: "Verify Authentik has no password reset besides the installer's",
+    purpose: CommandPurpose.Verify,
+    runOn: CommandTarget.ControlPlane,
+    env: buildKubeEnv,
+    command: [
+      `found=$(${execInWorker()} ak shell -c ${quoteForShell(CHECK_RECOVERY_FLOWS)} < /dev/null 2> /dev/null | tail -n 1)`,
+      `case "$found" in recovery-flows:*) others=\${found#recovery-flows:} ;; *) echo "Couldn't read Authentik's flows" >&2; exit 1 ;; esac`,
+      `[ -z "$others" ] || { echo "Authentik has a recovery flow the installer didn't make: $others. The installer's, ${RECOVERY_FLOW}, never mails an administrator; another answers at its own address, /if/flow/<slug>/, and may. Remove it in Authentik under Flows and Stages > Flows, or give it the same rule." >&2; exit 1; }`,
+      `echo "the only password reset in Authentik is the installer's, if there's one at all"`,
+    ],
+    output: OutputType.Raw,
+  };
+}
+
+/**
  * Check the application made it into Authentik.
  *
  * Asks Authentik rather than trusting the apply's exit status: the
