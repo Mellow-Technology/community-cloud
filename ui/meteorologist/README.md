@@ -12,7 +12,9 @@ know about:
   pipeline) is shown apart, as its forge status, so a running
   application with a broken webhook isn't called degraded. This, the
   applications list and each application's page update by themselves
-  (see [Live status](#live-status)). For cluster admins it
+  (see [Live status](#live-status)). The list, across namespaces or
+  in one, says when each application was last deployed, from Cirrus's
+  `status.deployedAt`, and sorts by it. For cluster admins it
   also shows the network map, without its tables, and choosing a site
   opens it on the map's own page.
 - **Releases**: an application's page says whether new images roll out

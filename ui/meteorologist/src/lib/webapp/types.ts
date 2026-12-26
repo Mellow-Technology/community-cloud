@@ -267,6 +267,8 @@ export interface WebApplicationStatus {
   conditions?: Condition[];
   release?: Release;
   deployedImage?: string;
+  // When the Deployment was last given a different image, as RFC 3339
+  deployedAt?: string;
   migrationJob?: string;
   url?: string;
   webhook?: WebhookStatus;

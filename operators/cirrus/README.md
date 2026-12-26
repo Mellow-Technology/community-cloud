@@ -1046,6 +1046,13 @@ GitLab has no webhook for an image being pushed, so Cirrus listens for
 4. Once the Job completes, the Deployment gets the new image, by
    digest.
 
+`status.deployedAt` is when the Deployment was last given a different
+image, whichever way it came: a release, or a changed `spec.image`. A
+restart isn't one, and neither is a tag pushed again under the same
+name when the application runs by tag. An application deployed before
+Cirrus kept this shows when its Deployment last rolled out, until its
+image next changes.
+
 ### What happened
 
 A condition holds only how things stand now. For how they got there,

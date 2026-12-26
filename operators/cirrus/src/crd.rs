@@ -662,6 +662,12 @@ pub struct WebApplicationStatus {
     /// The image the Deployment runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deployed_image: Option<String>,
+    /// When the Deployment was last given a different image to run,
+    /// as RFC 3339. A restart, or a tag pushed again under the same
+    /// name, isn't one. For an application deployed before this was
+    /// kept, when its Deployment last rolled out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deployed_at: Option<String>,
     /// The migration Job for the image being rolled out, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub migration_job: Option<String>,

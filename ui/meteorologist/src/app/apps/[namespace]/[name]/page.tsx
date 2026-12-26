@@ -291,6 +291,7 @@ export default async function AppPage({ params }: { params: Promise<Params> }) {
                   </>
                 ),
               },
+              { label: "Last deployed", value: when(status?.deployedAt) },
               { label: "Migration job", value: status?.migrationJob && <code>{status.migrationJob}</code> },
               { label: "Replicas", value: String(app.spec.replicas ?? 1) },
               { label: "Port", value: portLabel(app) },
