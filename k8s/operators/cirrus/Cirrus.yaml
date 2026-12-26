@@ -24,6 +24,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: cirrus
+        # Closed by the policy beside it, and left out of any for
+        # the whole namespace, which would let the rest of it in
+        network.community-cloud.technology/policy: own
     spec:
       serviceAccountName: cirrus
       # Beside an API server when there's room: it asks Cirrus before

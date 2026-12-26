@@ -1313,6 +1313,55 @@ connect to. Those are the namespace's network, which
 [namespace isolation](#closed-to-other-namespaces) and the builder's
 policies are for.
 
+### Who connects to Cirrus
+
+Cirrus listens on three ports, and a network policy on its pod
+(`k8s/operators/cirrus/Cirrus.network.yaml`) says who reaches each:
+
+| Port | What | From |
+|---|---|---|
+| 8080 | Forge webhooks, and the health checks | The Gateway, the cluster's own Forgejo, and the node for probes |
+| 9443 | Admission reviews | The API server |
+| 9090 | Metrics | Prometheus |
+
+Nothing else in the cluster can connect, including the rest of
+`community-cloud`. Cirrus's and the mailer's pods carry
+`network.community-cloud.technology/policy: own`, as a tenant's pods
+can, so a policy for the whole namespace leaves them to these. The
+policy says nothing about where Cirrus connects to; that's held as
+above.
+
+Every request to any of the three is logged (`src/access.rs`), as a
+line with the message `request`:
+
+| Field | What |
+|---|---|
+| `listener` | `hooks`, `admission` or `metrics` |
+| `peer` | The address that connected. For a webhook from outside that's the Gateway |
+| `forwarded` | Who the Gateway says it was for (`X-Forwarded-For`) |
+| `method`, `route`, `status`, `ms` | The route as declared, such as `/hooks/gitlab/{namespace}/{name}`, not as asked for |
+| `agent` | What the client calls itself |
+
+A path nothing is served at is written as asked for, cut to 120
+characters, without its query. The admission webhook's path is its
+secret, so there a stray path is only `(no such path)`. No header's
+value other than those two is written, and no body.
+
+Probes and scrapes that succeed are written at debug, so they don't
+fill the log; `RUST_LOG=debug` shows them. To see what's been asking:
+
+```bash
+kubectl -n community-cloud logs deploy/cirrus | jq -c 'select(.fields.message == "request") | .fields'
+```
+
+The log lasts as long as the pod's does. What the policy turned away
+never reaches Cirrus and so isn't in it; Hubble has those, for the
+minute or so it remembers:
+
+```bash
+hubble observe --to-pod community-cloud/cirrus --verdict DROPPED
+```
+
 ### Finding the image
 
 GitLab doesn't record which tags a pipeline pushed, so Cirrus matches
@@ -2022,6 +2071,7 @@ cluster, not a real one.
 | `src/reconcile/` | The reconciler. `mod.rs` runs the steps in order, with one module per thing it makes |
 | `src/forge/` | GitLab (webhooks, pipelines, registry digests), Forgejo, GitHub, and the builders |
 | `src/mailer/` | The mailer: the emails there are, their templates, sending, and who may ask. Cirrus's side of it is `client.rs` |
+| `src/access.rs` | A log line for each request to any of Cirrus's listeners, and what's kept out of it |
 | `src/webhook.rs` | The HTTP server: `/hooks/gitlab/<namespace>/<name>`, `/hooks/forgejo/<namespace>`, `/hooks/github/<namespace>/<name>`, `/healthz`, `/readyz` |
 | `src/resources.rs` | The other operators' kinds, and server-side apply |
 

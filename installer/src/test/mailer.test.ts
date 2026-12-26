@@ -64,7 +64,7 @@ describe("the mailer", () => {
       cirrusEnv["CIRRUS_MAILER_URL"],
       `http://${name}.${namespace}.svc.cluster.local:${service.spec.ports[0].port}`,
     );
-    assert.deepEqual(service.spec.selector, deployment.spec.template.metadata.labels);
+    assert.deepEqual(service.spec.selector, deployment.spec.selector.matchLabels);
 
     const pod = cirrus.spec.template.spec;
     const volume = pod.volumes.find((each: any) => each.name === "mailer-token");
@@ -95,7 +95,7 @@ describe("the mailer", () => {
     const { endpointSelector, ingress, egress } = of("CiliumNetworkPolicy").spec;
     assert.deepEqual(endpointSelector.matchLabels, { "app.kubernetes.io/name": "cirrus-mailer" });
     const from = ingress.flatMap((rule: any) => rule.fromEndpoints ?? []);
-    assert.deepEqual(from, [{ matchLabels: cirrus.spec.template.metadata.labels }]);
+    assert.deepEqual(from, [{ matchLabels: cirrus.spec.selector.matchLabels }]);
     const anywhere = egress.find((rule: any) => rule.toEntities?.includes("all"));
     assert.deepEqual(anywhere.toPorts, [{ ports: [{ port: "587", protocol: "TCP" }] }]);
   });
