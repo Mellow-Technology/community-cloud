@@ -721,6 +721,9 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
     let mut deployed = previous.deployed_image.clone();
     let mut migration_job = None;
     let mut rolled_out = false;
+    // When the Deployment last rolled out, for an application whose
+    // status doesn't say when it was deployed
+    let mut last_rollout = None;
     if provisioned {
         if let Some(port) = service_port {
             resources::apply(
@@ -830,6 +833,7 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
             );
             let applied = resources::apply(&deployments, &name, &deployment).await?;
             rolled_out = workload::rolled_out(&applied, app.spec.replicas) && image == desired;
+            last_rollout = workload::last_rollout(&applied);
             deployed = Some(image);
             if migration_job.is_none() && port_problem.is_none() {
                 let (reason, message) = if rolled_out {
@@ -895,6 +899,12 @@ async fn apply(ctx: &Context, original: &WebApplication) -> Result<Action> {
         "observedGeneration": generation,
         "conditions": conditions,
         "deployedImage": deployed,
+        "deployedAt": workload::deployed_at(
+            (previous.deployed_image.as_deref(), previous.deployed_at.as_deref()),
+            deployed.as_deref(),
+            last_rollout,
+            &Timestamp::now().to_string(),
+        ),
         "migrationJob": migration_job,
         "url": url,
         "port": service_port,

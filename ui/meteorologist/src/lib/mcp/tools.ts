@@ -137,6 +137,7 @@ export function describeApplication(app: WebApplication, publicUrl: string): Rec
     name: app.metadata.name,
     image: specImage(app),
     runningImage: app.status?.deployedImage,
+    lastDeployed: app.status?.deployedAt,
     health: health.label,
     healthMessage: health.message,
     url: app.status?.url,

@@ -4,6 +4,7 @@
  * Both the Applications page and a namespace's Applications tab show
  * it. It has no Image column: a digest is long enough to push the
  * columns after it out of sight, and an application's own page has it.
+ * When the image last changed says as much at a glance, and sorts.
  */
 import Link from "next/link";
 import { Table } from "gui-mellow/Table";
@@ -16,12 +17,13 @@ import { LiveRefresh } from "@/components/LiveRefresh";
 import { PlaceholderTable } from "@/components/Placeholder";
 import styles from "@/components/page.module.scss";
 import { getKube } from "@/lib/kube";
+import { when } from "@/lib/format";
 import { settle } from "@/lib/kube/client";
 import type { Namespace } from "@/lib/kube/types";
 import { acrossNamespaces } from "@/lib/namespace/access";
 import { FORGE_ORDER, forgeStatus } from "@/lib/webapp/forge";
 import { HEALTH_ORDER, appHealth } from "@/lib/webapp/health";
-import { appHref, requestedServices } from "@/lib/webapp/present";
+import { appHref, deployedOrder, requestedServices } from "@/lib/webapp/present";
 
 /**
  * @param props
@@ -76,6 +78,7 @@ export async function ApplicationList({
             { label: "Health", sortable: true },
             { label: "Forge status", sortable: true },
             ...(certificates.ok ? [{ label: "Certificate", sortable: true }] : []),
+            { label: "Last deployed", sortable: true },
             "Address",
             "Uses",
           ]}
@@ -91,6 +94,8 @@ export async function ApplicationList({
                 ? { value: FORGE_ORDER.indexOf(forge.state), display: <HealthBadge health={forge} /> }
                 : { value: FORGE_ORDER.length, display: "" },
               ...(certificates.ok ? [certificateCell(app, certificates.value)] : []),
+              // Sorted as a time, with those never deployed after every date
+              { value: deployedOrder(app.status?.deployedAt), display: when(app.status?.deployedAt) ?? "" },
               app.status?.url ? (
                 <a key="url" href={app.status.url} target="_blank" rel="noreferrer">
                   {app.status.url.replace(/^https?:\/\//, "")}
@@ -125,6 +130,7 @@ export function ApplicationListPlaceholder({ showNamespace = true }: { showNames
         "Health",
         "Forge status",
         "Certificate",
+        "Last deployed",
         "Address",
         "Uses",
       ]}
