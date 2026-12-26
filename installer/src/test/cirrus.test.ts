@@ -122,6 +122,85 @@ describe("installing Cirrus", () => {
     );
   });
 
+  it("lets in who each of Cirrus's ports is for, and nobody else", async () => {
+    const documents = await render(
+      "embed://operators/cirrus/Cirrus.yaml",
+      "embed://operators/cirrus/Cirrus.network.yaml",
+    );
+    const deployment = documents.find((each) => each.kind === "Deployment");
+    const policy = documents.find(
+      (each) =>
+        each.kind === "CiliumNetworkPolicy" && each.metadata.name === "cirrus",
+    );
+
+    assert.equal(policy.metadata.namespace, deployment.metadata.namespace);
+    assert.deepEqual(
+      policy.spec.endpointSelector.matchLabels,
+      deployment.spec.selector.matchLabels,
+    );
+
+    // Who reaches each port, as the rules that name it say
+    const reaching = new Map<string, string[]>();
+    for (const rule of policy.spec.ingress) {
+      const from = [
+        ...(rule.fromEntities ?? []),
+        ...(rule.fromEndpoints ?? []).map(
+          (each: any) =>
+            `${each.matchLabels["k8s:io.kubernetes.pod.namespace"]}/${
+              each.matchLabels["app.kubernetes.io/name"] ?? each.matchLabels.app
+            }`,
+        ),
+      ];
+      const ports = (rule.toPorts ?? []).flatMap((each: any) =>
+        each.ports.map((port: any) => port.port),
+      );
+      for (const port of ports.length > 0 ? ports : ["any"]) {
+        reaching.set(port, [...(reaching.get(port) ?? []), ...from].sort());
+      }
+    }
+    assert.deepEqual(Object.fromEntries(reaching), {
+      "8080": ["cc-office/forgejo", "ingress"],
+      "9443": ["kube-apiserver", "remote-node"],
+      "9090": ["community-cloud/prometheus"],
+      // The kubelet's probes
+      any: ["host"],
+    });
+
+    // A port Cirrus listens on with no rule would be closed to everyone
+    const listening = deployment.spec.template.spec.containers[0].ports.map(
+      (each: any) => String(each.containerPort),
+    );
+    assert.deepEqual(
+      listening.sort(),
+      [...reaching.keys()].filter((each) => each !== "any").sort(),
+    );
+
+    // What Cirrus connects to is held in its own code (outbound.rs)
+    assert.equal(policy.spec.egress, undefined);
+    assert.equal(policy.spec.egressDeny, undefined);
+  });
+
+  it("lets Forgejo in under the labels its pods carry", async () => {
+    const [forgejo, network] = await Promise.all([
+      render("embed://apps/forgejo/Forgejo.yaml"),
+      render("embed://operators/cirrus/Cirrus.network.yaml"),
+    ]);
+    const deployment = forgejo.find((each) => each.kind === "Deployment");
+    const policy = network.find((each) => each.kind === "CiliumNetworkPolicy");
+    const from = policy.spec.ingress
+      .flatMap((rule: any) => rule.fromEndpoints ?? [])
+      .find((each: any) => each.matchLabels.app !== undefined);
+
+    assert.equal(
+      from.matchLabels["k8s:io.kubernetes.pod.namespace"],
+      deployment.metadata.namespace,
+    );
+    assert.equal(
+      from.matchLabels.app,
+      deployment.spec.template.metadata.labels.app,
+    );
+  });
+
   it("registers webhooks on the hostname the Gateway routes to it, and routes nothing else", async () => {
     const documents = await render(
       "embed://operators/cirrus/Cirrus.yaml",

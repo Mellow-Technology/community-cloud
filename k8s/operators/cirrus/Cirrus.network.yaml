@@ -1,6 +1,7 @@
 # How code forges reach Cirrus: a ListenerSet on the cluster Gateway
 # for values.domain.cirrus, and a route for its webhooks and nothing
-# else. The health checks stay inside the cluster.
+# else. The health checks stay inside the cluster. Then who may
+# connect to its pod at all, at the end.
 #
 # The certificate is cert-manager's, asked for by the annotation, as
 # for the applications in k8s/apps.
@@ -81,3 +82,69 @@ spec:
           requestRedirect:
             scheme: https
             statusCode: 301
+---
+# Who may connect to Cirrus. Its pod can write to most of the cluster,
+# and until this any pod in any namespace could reach all three of its
+# ports.
+#
+# - Webhooks, on 8080: forges outside through the Gateway, and the
+#   cluster's own Forgejo directly (Forgejo.config.yaml lets it call
+#   this address).
+# - Admission reviews, on 9443: the API server. It runs on a node, so
+#   it arrives as that node when it isn't recognised as the API
+#   server, from Cirrus's own node or another.
+# - Metrics, on 9090: Prometheus.
+# - The node Cirrus is on, for the kubelet's probes.
+#
+# A port added to Cirrus.yaml needs a rule here, or nothing reaches
+# it; installer/src/test/cirrus.test.ts holds the two together.
+#
+# Nothing about what Cirrus connects to. It has to reach the API
+# server, forges and registries anywhere, and each namespace's own
+# services, and a rule loose enough for that would stop little. What a
+# tenant can have it call is held where the call is made
+# (operators/cirrus/src/outbound.rs).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cirrus
+  namespace: community-cloud
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  description: "Cirrus: webhooks from the Gateway and Forgejo, admission reviews from the API server, metrics for Prometheus"
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: cirrus
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: cc-office
+            app: forgejo
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    - fromEntities:
+        - kube-apiserver
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "9443"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: community-cloud
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports:
+            - port: "9090"
+              protocol: TCP
+    - fromEntities:
+        - host
