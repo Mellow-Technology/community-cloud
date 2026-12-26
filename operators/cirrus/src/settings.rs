@@ -84,6 +84,9 @@ pub struct Settings {
     /// build can reach (forge/builder.rs). On unless
     /// CIRRUS_BUILDER_POLICIES is "false".
     pub builder_policies: bool,
+    /// Whether hooks are still taken at the addresses they had before
+    /// addresses were five random words (webhook.rs)
+    pub old_hook_addresses: bool,
     /// Whether an application's hostnames have to be under a domain
     /// its namespace holds (domains/): CIRRUS_HOSTNAME_OWNERSHIP.
     pub hostname_ownership: HostnameOwnership,
@@ -225,6 +228,9 @@ impl Default for Settings {
                 .map(str::to_string)
                 .collect(),
             builder_policies: true,
+            // On, until nothing is delivered to them any more: turning
+            // them off is the step before taking them out
+            old_hook_addresses: true,
             hostname_ownership: HostnameOwnership::Report,
             dns_resolvers: Vec::new(),
             authentik_url: "http://authentik-server.cc-office.svc.cluster.local".to_string(),
@@ -339,6 +345,7 @@ impl Settings {
                 .unwrap_or(defaults.namespace_policies),
             trusted_namespaces: list("CIRRUS_TRUSTED_NAMESPACES", trusted),
             builder_policies: switch("CIRRUS_BUILDER_POLICIES", defaults.builder_policies),
+            old_hook_addresses: switch("CIRRUS_OLD_HOOK_ADDRESSES", defaults.old_hook_addresses),
             hostname_ownership: env::var("CIRRUS_HOSTNAME_OWNERSHIP")
                 .map(|v| HostnameOwnership::parse(&v))
                 .unwrap_or(defaults.hostname_ownership),
@@ -410,30 +417,26 @@ impl Settings {
         format!("{}.{}.svc", self.rabbitmq_cluster, self.services_namespace)
     }
 
-    pub fn webhook_url(&self, namespace: &str, name: &str) -> Option<String> {
+    /// Where a forge on the internet sends a hook: Cirrus's public
+    /// address and the hook's own path (hook_path/mod.rs), which is
+    /// all that tells one hook's address from another's. None when
+    /// Cirrus has no public address.
+    ///
+    /// @param path
+    /// @returns
+    pub fn hook_url(&self, path: &str) -> Option<String> {
         self.webhook_base_url
             .as_ref()
-            .map(|base| format!("{base}/hooks/gitlab/{namespace}/{name}"))
+            .map(|base| format!("{base}/hooks/{path}"))
     }
 
-    /// Where an application's GitHub hook goes, when Cirrus has a
-    /// public address for GitHub to reach.
-    pub fn github_hook_url(&self, namespace: &str, name: &str) -> Option<String> {
-        self.webhook_base_url
-            .as_ref()
-            .map(|base| format!("{base}/hooks/github/{namespace}/{name}"))
-    }
-
-    /// Where a namespace's Forgejo hooks go: inside the cluster for
-    /// the cluster's own Forgejo, and the public address for any
-    /// other, when Cirrus has one.
-    pub fn forgejo_hook_url(&self, namespace: &str, builtin: bool) -> Option<String> {
-        let base = if builtin {
-            Some(&self.internal_url)
-        } else {
-            self.webhook_base_url.as_ref()
-        };
-        base.map(|base| format!("{base}/hooks/forgejo/{namespace}"))
+    /// Where the cluster's own Forgejo sends a hook: Cirrus inside
+    /// the cluster, at the hook's own path.
+    ///
+    /// @param path
+    /// @returns
+    pub fn internal_hook_url(&self, path: &str) -> String {
+        format!("{}/hooks/{path}", self.internal_url)
     }
 }
 
@@ -454,6 +457,26 @@ mod tests {
         );
         assert_eq!(resolver_address("dns.example"), None);
         assert_eq!(resolver_address(""), None);
+    }
+
+    #[test]
+    fn a_hook_s_address_is_its_path_and_nothing_about_whose_it_is() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.hook_url("velvet-lantern-harbor-pebble-walnut"), None);
+        settings.webhook_base_url = Some("https://cirrus.example.org".to_string());
+        assert_eq!(
+            settings.hook_url("velvet-lantern-harbor-pebble-walnut").as_deref(),
+            Some("https://cirrus.example.org/hooks/velvet-lantern-harbor-pebble-walnut")
+        );
+        assert_eq!(
+            settings.internal_hook_url("velvet-lantern-harbor-pebble-walnut"),
+            "http://cirrus.community-cloud.svc.cluster.local:8080/hooks/velvet-lantern-harbor-pebble-walnut"
+        );
+    }
+
+    #[test]
+    fn old_hook_addresses_are_served_unless_turned_off() {
+        assert!(Settings::default().old_hook_addresses);
     }
 
     #[test]

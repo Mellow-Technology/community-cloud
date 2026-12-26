@@ -36,7 +36,7 @@ pub mod provision;
 use k8s_openapi::api::core::v1::Secret;
 use kube::{Api, Client};
 
-use crate::crd::{ForgejoSource, GitHubSource, GitLabSource, Release, WebApplication};
+use crate::crd::{ForgejoSource, GitHubSource, GitLabSource, Release, WebApplication, WebhookStatus};
 use crate::error::{Error, Result};
 use crate::reconcile::Context;
 use crate::registry::{ImageReference, Registry};
@@ -64,6 +64,55 @@ pub async fn read_secret_key(client: &Client, namespace: &str, name: &str, key: 
     String::from_utf8(value.0)
         .map(|text| text.trim().to_string())
         .map_err(|_| Error::Config(format!("\"{key}\" in {namespace}/{name} isn't text")))
+}
+
+/// Where Cirrus last left an application's hook at the forge: the id
+/// the forge gave it and the address it was sent to, as far as either
+/// is known. `status.webhook` for most; for a namespace's organization
+/// on the cluster's own Forgejo, only the id (./provision.rs).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Previous {
+    pub id: Option<u64>,
+    pub url: Option<String>,
+}
+
+impl Previous {
+    /// What an application's status says of its hook.
+    ///
+    /// @param status
+    /// @returns
+    pub fn recorded(status: Option<&WebhookStatus>) -> Self {
+        Self {
+            id: status.map(|hook| hook.hook_id),
+            url: status.map(|hook| hook.url.clone()),
+        }
+    }
+}
+
+/// Which of a forge's hooks to change so that there's one at `url`, if
+/// any of them: the one already there, else the one Cirrus made before
+/// by its id, else one at the address Cirrus used before. None means a
+/// new hook is needed.
+///
+/// This is what moves a hook when its address changes rather than
+/// leaving the old one behind, still being sent to and failing. The
+/// one already at `url` comes first so that a move whose record was
+/// never written is found again rather than made twice. `hooks` is
+/// each hook's id and address, as the forge lists them.
+///
+/// @param hooks
+/// @param url
+/// @param previous
+/// @returns
+pub fn hook_to_update<'a>(
+    hooks: impl Iterator<Item = (u64, &'a str)> + Clone,
+    url: &str,
+    previous: &Previous,
+) -> Option<u64> {
+    let at = |wanted: &str| hooks.clone().find(|(_, each)| *each == wanted).map(|(id, _)| id);
+    at(url)
+        .or_else(|| previous.id.filter(|known| hooks.clone().any(|(id, _)| id == *known)))
+        .or_else(|| previous.url.as_deref().and_then(at))
 }
 
 /// What a pipeline left to roll out.
@@ -390,6 +439,40 @@ pub async fn github_newest(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picks_the_hook_to_change_before_making_another() {
+        let hooks = [
+            (2, "https://ci.example/other"),
+            (3, "https://c/old"),
+            (4, "https://c/new"),
+        ];
+        let pick = |hooks: &[(u64, &'static str)], url: &str, id: Option<u64>, old: Option<&str>| {
+            hook_to_update(
+                hooks.iter().copied(),
+                url,
+                &Previous {
+                    id,
+                    url: old.map(str::to_string),
+                },
+            )
+        };
+        // The one already there, whatever was recorded
+        assert_eq!(pick(&hooks, "https://c/new", Some(3), Some("https://c/old")), Some(4));
+        // Else the one recorded, by id, then by its address
+        assert_eq!(pick(&hooks[..2], "https://c/new", Some(3), None), Some(3));
+        assert_eq!(
+            pick(&hooks[..2], "https://c/new", Some(99), Some("https://c/old")),
+            Some(3)
+        );
+        assert_eq!(pick(&hooks[..2], "https://c/new", None, Some("https://c/old")), Some(3));
+        // Never someone else's
+        assert_eq!(
+            pick(&hooks[..1], "https://c/new", Some(99), Some("https://c/old")),
+            None
+        );
+        assert_eq!(pick(&hooks[..2], "https://c/new", None, None), None);
+    }
 
     #[test]
     fn forgejo_tags_follow_the_template_or_the_usual_ones() {
