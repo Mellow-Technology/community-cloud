@@ -934,6 +934,14 @@ that need closing have policies from the installer
 (`k8s/networking/policies`). `cc-office` is not one of them: it's
 closed like any other tenant's.
 
+The platform's namespaces are closed by the installer instead
+(`k8s/networking/policies/Platform.policy.yaml`): they reach one
+another, and the Gateway, the nodes and the API server reach them, and
+no tenant's pod does. Prometheus has no sign in and holds every
+namespace's pods, images and Secret names, and Hubble's relay answers
+with every connection on the cluster, so until those policies any pod
+could read both. `kube-system` is closed the same way apart from DNS.
+
 For other software in a namespace of its own:
 
 - **Nothing to do,** in the default mode, if it only needs to be
