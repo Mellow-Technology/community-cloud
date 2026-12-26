@@ -1,0 +1,146 @@
+# The cluster's own namespaces, closed to everyone else's pods.
+#
+# They hold what runs the cluster, and none of it was closed. Any pod
+# in any namespace could ask Prometheus, which has no sign in, for
+# everything it holds: every pod, image and label, and the name of
+# every Secret, in every namespace. It could tell Prometheus to reload
+# or stop, read Alertmanager, ask Hubble's relay for every connection
+# made on the cluster, and reach each operator's own ports. Cirrus
+# closes tenants' namespaces to one another
+# (operators/cirrus/src/isolation.rs) and leaves the cluster's own
+# alone, since what reaches each differs. This is what reaches these.
+#
+# - One another. Nobody but the cluster's administrators has a role in
+#   any of them, Prometheus scrapes all of them, and Meteorologist
+#   asks Hubble's relay. One rule for the lot, rather than one for
+#   each pair that happens to talk today.
+# - The Gateway, for what's routed: Grafana, Meteorologist, Headlamp,
+#   Cirrus's webhooks.
+# - The nodes: the pod's own for probes, and the others and the API
+#   server for the admission webhooks (cert-manager's, the operators')
+#   and the API server's proxy, which is how Headlamp reaches
+#   Prometheus. From another node the API server arrives as that node,
+#   so naming it alone lets it in on one node and not the next.
+#
+# No tenant's pod has a reason to connect to anything in them: what
+# tenants use of the platform is in cc-office, behind the Gateway, or
+# one of the two exceptions below.
+#
+# Not every namespace the installer calls the platform's
+# (PLATFORM_NAMESPACES in installer/src/cli/commands/packages.ts):
+#
+# - seaweedfs has policies of its own (SeaweedFS.policy.yaml), since
+#   its S3 port is for every namespace.
+# - tailscale's proxies carry what pods send to the tailnet, so who
+#   reaches them is whoever was given a Service for one.
+#
+# Policies add up, so these would let the rest of the platform back in
+# to pods meant to be reached by fewer: Cirrus and its mailer. Those
+# carry network.community-cloud.technology/policy: own, as a tenant's
+# pods can, and are left to the policies beside them
+# (k8s/operators/cirrus).
+#
+# For the whole cluster rather than in each namespace: they're there
+# before the namespaces are, so whatever lands in one starts closed,
+# and a namespace the cluster doesn't have costs nothing.
+#
+# Only ingress. What these pods connect to is everything: Prometheus
+# scrapes every namespace, and the operators reach what they run.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: cc-platform-namespaces
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  description: "The platform's namespaces: one another, the Gateway, the nodes and the API server, and no tenant's pods"
+  endpointSelector:
+    matchExpressions:
+      - key: k8s:io.kubernetes.pod.namespace
+        operator: In
+        values:
+          - community-cloud
+          - cert-manager
+          - cnpg-system
+          - external-dns
+          - nvidia-device-plugin
+          - rabbitmq-system
+          - topolvm-system
+      - key: network.community-cloud.technology/policy
+        operator: NotIn
+        values:
+          - own
+  ingress:
+    - fromEndpoints:
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values:
+                - community-cloud
+                - cert-manager
+                - cnpg-system
+                - external-dns
+                - nvidia-device-plugin
+                - rabbitmq-system
+                - topolvm-system
+                - kube-system
+    - fromEntities:
+        - ingress
+        - host
+        - remote-node
+        - kube-apiserver
+---
+# kube-system, the same way, with the one thing in it that's for
+# everybody: DNS. Every pod asks CoreDNS, and nothing else in here is
+# theirs to ask. Hubble's relay answers anyone who connects with every
+# connection on the cluster, and the metrics server with what every
+# pod uses.
+#
+# Port 53 is open on every pod in the namespace rather than on
+# CoreDNS's by label, so a CoreDNS installed some other way, under
+# other labels, still answers; nothing else in here listens on it.
+#
+# Cilium's own agents, its operator and Envoy are on the host's
+# network, so they aren't selected by this or any policy.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: cc-kube-system
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+spec:
+  description: "kube-system: DNS for every pod, and the rest for the platform's namespaces, the nodes and the API server"
+  endpointSelector:
+    matchLabels:
+      k8s:io.kubernetes.pod.namespace: kube-system
+    matchExpressions:
+      - key: network.community-cloud.technology/policy
+        operator: NotIn
+        values:
+          - own
+  ingress:
+    - fromEntities:
+        - cluster
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - fromEndpoints:
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values:
+                - community-cloud
+                - cert-manager
+                - cnpg-system
+                - external-dns
+                - nvidia-device-plugin
+                - rabbitmq-system
+                - topolvm-system
+                - kube-system
+    - fromEntities:
+        - host
+        - remote-node
+        - kube-apiserver

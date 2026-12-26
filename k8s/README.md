@@ -86,6 +86,7 @@ k8s/
 | `coredns/CoreDNS.yaml` | The cluster's DNS, in place of K3s's: a CoreDNS for each zone the nodes are in, held to one a zone, behind the `kube-dns` Service on the address K3s gives pods. The Service asks for lookups to stay in the asker's zone, which `loadBalancer.serviceTopology` in Cilium's values makes Cilium follow. Applied by the `cluster-dns` bundle. |
 | `cilium/gateway/Gateway.namespace.yaml` | `community-cloud`, for what runs the cluster: the Gateway, operators without a namespace of their own, and Headlamp. Labelled so Headlamp's ListenerSet may attach. |
 | `cilium/gateway/Gateway.yaml` | The cluster's Gateway, `cc-letsencrypt-web-gateway`, served by Cilium's Envoy. Made by the `gateway` bundle, after its namespace. Uses `allowedListeners` so only namespaces labelled `whereWereGoing=weDontNeedRoads` may attach listeners. |
+| `policies/Platform.policy.yaml` | Two policies for the whole cluster, applied with Cilium: the platform's namespaces (`community-cloud`, cert-manager's, the operators') are reached by one another, the Gateway, the nodes and the API server, and by no tenant's pod; `kube-system` the same, apart from DNS, which every pod asks. A pod labelled `network.community-cloud.technology/policy: own` is left to a policy of its own. |
 | `tailscale/Tailscale.values.yaml` | The Tailscale operator's Helm values, for the `tailscale-operator` package. |
 | `tailscale/Tailscale.proxy.yaml` | A Tailscale ingress ProxyGroup, for reaching cluster services over a tailnet. Needs the `tailscale-operator` package, and is applied by hand. |
 
