@@ -30,6 +30,7 @@ pub mod forgejo;
 pub mod github;
 pub mod gitlab;
 pub mod gitlab_builder;
+pub mod pace;
 pub mod provision;
 
 use k8s_openapi::api::core::v1::Secret;

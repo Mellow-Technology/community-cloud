@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { describeGitLabFailure } from "./errors";
+import { describeGitLabFailure, gitLabLimit } from "./errors";
 
 const GRANULAR =
   '{"error":"insufficient_granular_scope","error_description":"Access denied: This operation requires a fine-grained personal access token with the following project permissions: [Project: Read]."}';
@@ -52,5 +52,53 @@ describe("describeGitLabFailure", () => {
     expect(describeGitLabFailure(404, '{"message":"404 Project Not Found"}', "reading a project")).toBe(
       "GitLab answered 404: 404 Project Not Found",
     );
+  });
+
+  test("a rate limit says when to try again", () => {
+    const now = Date.parse("2026-12-26T01:50:10Z");
+    const limit = { resetsAt: now + 600_000, name: "throttle_authenticated_api" };
+    expect(describeGitLabFailure(429, "Rate limit exceeded", "reading a project", limit, now)).toBe(
+      "GitLab is limiting requests made with this token (throttle_authenticated_api) until 02:01 UTC, about 10 minutes from now. Try again then.",
+    );
+    // Tomorrow's reset names the day
+    expect(describeGitLabFailure(429, "", "listing projects", { resetsAt: now + 23 * 3_600_000 }, now)).toContain(
+      "until 2026-12-27 00:51 UTC",
+    );
+  });
+
+  test("a rate limit GitLab gave no time for says so", () => {
+    const now = Date.parse("2026-12-26T01:50:10Z");
+    expect(describeGitLabFailure(429, "Rate limit exceeded", "listing projects", {}, now)).toBe(
+      "GitLab is limiting requests made with this token and didn't say until when. Try again in a few minutes.",
+    );
+    // A reset already past is no better than none
+    expect(describeGitLabFailure(429, "", "listing projects", { resetsAt: now - 1 }, now)).toContain(
+      "didn't say until when",
+    );
+  });
+});
+
+describe("gitLabLimit", () => {
+  const now = Date.parse("2026-12-26T01:50:10Z");
+
+  test("Retry-After, in seconds, comes first", () => {
+    const headers = new Headers({
+      "Retry-After": "30",
+      "RateLimit-Reset": "1798250070",
+      "RateLimit-Name": "throttle_authenticated_api",
+    });
+    expect(gitLabLimit(headers, now)).toEqual({ resetsAt: now + 30_000, name: "throttle_authenticated_api" });
+  });
+
+  test("the reset time, a Unix time, otherwise", () => {
+    expect(gitLabLimit(new Headers({ "RateLimit-Reset": "1798250070" }), now)).toEqual({
+      resetsAt: 1_798_250_070_000,
+      name: undefined,
+    });
+  });
+
+  test("nothing when GitLab sends nothing, or something else", () => {
+    expect(gitLabLimit(new Headers(), now)).toEqual({ resetsAt: undefined, name: undefined });
+    expect(gitLabLimit(new Headers({ "Retry-After": "Sat, 26 Dec 2026 02:00:00 GMT" }), now).resetsAt).toBeUndefined();
   });
 });
