@@ -190,6 +190,9 @@ mod tests {
 
     /// Serve a router as Cirrus does, and collect what it logs at info.
     async fn serve(router: Router) -> (String, Lines, tracing::subscriber::DefaultGuard) {
+        // The client below needs one, and no other test is sure to
+        // have run first
+        crate::install_crypto_provider();
         let lines = Lines::default();
         let writer = lines.clone();
         let guard = tracing::subscriber::set_default(
