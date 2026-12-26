@@ -1,0 +1,58 @@
+# What Grafana may read from the cluster: ConfigMaps, in the namespaces
+# a dashboard is kept in, and nothing else.
+#
+# Grafana itself never talks to Kubernetes. The two sidecars beside it
+# do, to find the ConfigMaps labelled "grafana_dashboard" and
+# "grafana_datasource" and write them out where Grafana loads them
+# from. For that the chart gives Grafana's ServiceAccount a ClusterRole
+# to get, list and watch ConfigMaps and Secrets in every namespace.
+# Grafana is on the internet, so a flaw in it, or in a plugin, was
+# worth every Secret in the cluster. The chart's other arrangement, a
+# Role in Grafana's namespace, has the same rule with Secrets in it and
+# no setting to take them out, so the chart's RBAC is switched off in
+# Monitoring.values.yaml and this is all there is.
+#
+# One Role and RoleBinding for each namespace in
+# "dashboardNamespaces": community-cloud, where the chart's dashboards
+# and datasource and Monitoring.dashboards.yaml are; kube-system, for
+# Cilium's; and the namespaces of the installed packages whose charts
+# keep a dashboard beside themselves (CloudNativePG, SeaweedFS). The
+# sidecar is told to look in the same list and nowhere else, so a
+# dashboard in any other namespace isn't found.
+#
+# It's every ConfigMap in those namespaces, not only the dashboards.
+# The sidecars find theirs by listing and watching with a label, and a
+# Role can only narrow list and watch to named objects for a client
+# that asks for them one name at a time, which these don't.
+#
+# The ServiceAccount is the chart's, named after the release.
+{{ range .Values.dashboardNamespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: grafana-configmaps
+  namespace: "{{ . }}"
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: grafana-configmaps
+  namespace: "{{ . }}"
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: grafana-configmaps
+subjects:
+  - kind: ServiceAccount
+    name: monitoring-grafana
+    namespace: community-cloud
+{{ end }}

@@ -266,6 +266,34 @@ grafana:
       role_attribute_path: {{ printf "contains(groups[*], '%s') && 'Admin' || 'Viewer'" .Values.clusterAdminGroup | quote }}
       allow_assign_grafana_admin: false
 
+  # What Grafana's ServiceAccount may read is in Monitoring.rbac.yaml:
+  # ConfigMaps, in the namespaces listed below. Left to itself the
+  # chart gives it a ClusterRole to get, list and watch every ConfigMap
+  # and every Secret in the cluster, for the two sidecars that load
+  # dashboards and datasources, and Grafana faces the internet. Its
+  # "namespaced" setting isn't enough: the Role that makes still has
+  # Secrets in it. So the chart makes none of it.
+  rbac:
+    create: false
+
+  # The sidecars, told to ask for no more than that allows. By default
+  # they look at ConfigMaps and Secrets both, and the dashboards one in
+  # every namespace; either would now be refused, over and over.
+  sidecar:
+    dashboards:
+      resource: configmap
+      # Grafana's own namespace, and the ones something else keeps a
+      # dashboard in: Cilium, and the packages with a chart that ships
+      # one. A dashboard anywhere else isn't loaded.
+      searchNamespace:
+{{ range .Values.dashboardNamespaces }}
+        - "{{ . }}"
+{{ end }}
+    # The chart's datasource is a ConfigMap in this namespace, which is
+    # where the sidecar looks when it isn't told where
+    datasources:
+      resource: configmap
+
   resources:
     requests:
       cpu: 50m

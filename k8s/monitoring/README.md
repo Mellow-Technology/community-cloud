@@ -25,9 +25,74 @@ kubectl -n community-cloud port-forward svc/monitoring-kube-prometheus-alertmana
 | `Monitoring.values.yaml` | Helm values: storage, retention, Grafana's sign in, Alertmanager's mail. |
 | `Monitoring.blueprint.yaml` | Grafana's client in Authentik — a blueprint, not a manifest. |
 | `Monitoring.network.yaml` | The ListenerSet and routes for Grafana. |
+| `Monitoring.rbac.yaml` | What Grafana may read from the cluster: ConfigMaps in the namespaces dashboards are kept in. See below. |
 | `Monitoring.monitors.yaml` | What's scraped beyond the chart's own; see below. |
 | `Monitoring.rules.yaml` | Alerts of our own, for certificates, node storage, Prometheus itself, links between nodes and applications that can't reach their forge. |
 | `Monitoring.dashboards.yaml` | Dashboards for what doesn't ship its own: certificates, node storage, RabbitMQ, Authentik, MariaDB, ClickHouse, Redis and forge checks. |
+
+## What Grafana can read
+
+Grafana is on the internet, so its ServiceAccount is given as little
+of the cluster as loading dashboards takes. Two sidecars beside Grafana
+find the ConfigMaps labelled `grafana_dashboard` and
+`grafana_datasource` and hand them to it. Left to itself the chart
+lets that ServiceAccount get, list and watch every ConfigMap and every
+Secret in the cluster for them. Here the chart's RBAC for Grafana is
+switched off (`grafana.rbac.create: false`) and
+`Monitoring.rbac.yaml` is all there is:
+
+- No ClusterRole, and no Secrets anywhere.
+- `get`, `list` and `watch` on ConfigMaps in `community-cloud`, where
+  the chart's dashboards and datasource and `Monitoring.dashboards.yaml`
+  are.
+- The same in each namespace something else keeps a dashboard in:
+  `kube-system` for Cilium's, and `cnpg-system` and `seaweedfs` when
+  those packages are installed. A package says so with
+  `dashboards: true` in `installer/src/cli/commands/packages.ts`.
+
+That's every ConfigMap in those namespaces, not only the dashboards:
+the sidecars list and watch by label, and a Role can't narrow that to
+named objects. To have Grafana read `community-cloud` alone, empty
+`STANDING_DASHBOARD_NAMESPACES` and take `dashboards` off the two
+packages; Cilium's, CloudNativePG's and SeaweedFS's dashboards then
+stop loading.
+
+### Adding a dashboard
+
+Put it in a ConfigMap labelled `grafana_dashboard: "1"` in
+`community-cloud`, as `Monitoring.dashboards.yaml` does. A ConfigMap
+in any other namespace isn't found, and neither is a Secret in any
+namespace; nor is a datasource (`grafana_datasource: "1"`) anywhere
+but in a ConfigMap in `community-cloud`. A chart that can only put its
+dashboard beside itself needs its package marked `dashboards: true`,
+and `monitoring` run again so the Role is there.
+
+### Upgrading from a release that had the ClusterRole
+
+Running the `monitoring` bundle is all it takes. It applies
+`Monitoring.rbac.yaml`, then upgrades the chart, and Helm deletes the
+ClusterRole `monitoring-grafana-clusterrole` and its
+ClusterRoleBinding because they've left the release. Grafana restarts
+once, since its sidecars' settings changed. Afterwards the first of
+these prints nothing and the second prints `no`:
+
+```sh
+kubectl get clusterrolebinding | grep grafana
+kubectl auth can-i list secrets -A --as=system:serviceaccount:community-cloud:monitoring-grafana
+```
+
+Anything that was loaded from a labelled Secret, or from a namespace
+not listed above, is gone from Grafana after the restart. Look first:
+
+```sh
+kubectl get configmap,secret -A -l grafana_dashboard
+kubectl get configmap,secret -A -l grafana_datasource
+```
+
+The Roles for `cnpg-system` and `seaweedfs` are made when the
+configuration has those packages, and the namespaces have to exist by
+then. Installed in the same run they go first. If one is added later,
+run `monitoring` again afterwards for its dashboard to appear.
 
 ## Alerts
 
