@@ -1308,8 +1308,12 @@ Cirrus listens on three ports, and a network policy on its pod
 | 9443 | Admission reviews | The API server |
 | 9090 | Metrics | Prometheus |
 
-Nothing else in the cluster can connect. The policy says nothing about
-where Cirrus connects to; that's held as above.
+Nothing else in the cluster can connect, including the rest of
+`community-cloud`. Cirrus's and the mailer's pods carry
+`network.community-cloud.technology/policy: own`, as a tenant's pods
+can, so a policy for the whole namespace leaves them to these. The
+policy says nothing about where Cirrus connects to; that's held as
+above.
 
 Every request to any of the three is logged (`src/access.rs`), as a
 line with the message `request`:

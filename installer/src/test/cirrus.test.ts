@@ -180,6 +180,40 @@ describe("installing Cirrus", () => {
     assert.equal(policy.spec.egressDeny, undefined);
   });
 
+  it("has a policy of its own for each pod that opts out of its namespace's", async () => {
+    // network.community-cloud.technology/policy: own leaves a pod out
+    // of a policy for the whole namespace (isolation.rs), so one with
+    // no policy of its own would be open to the cluster
+    const documents = await render(
+      "embed://operators/cirrus/Cirrus.yaml",
+      "embed://operators/cirrus/Mailer.yaml",
+      "embed://operators/cirrus/Cirrus.network.yaml",
+    );
+    const opted = documents.filter(
+      (each) =>
+        each.kind === "Deployment" &&
+        each.spec.template.metadata.labels[
+          "network.community-cloud.technology/policy"
+        ] === "own",
+    );
+
+    assert.deepEqual(opted.map((each) => each.metadata.name).sort(), [
+      "cirrus",
+      "cirrus-mailer",
+    ]);
+    for (const deployment of opted) {
+      const policies = documents.filter(
+        (each) =>
+          each.kind === "CiliumNetworkPolicy" &&
+          each.metadata.namespace === deployment.metadata.namespace &&
+          JSON.stringify(each.spec.endpointSelector.matchLabels) ===
+            JSON.stringify(deployment.spec.selector.matchLabels),
+      );
+      assert.equal(policies.length, 1, deployment.metadata.name);
+      assert.ok(policies[0].spec.ingress.length > 0, deployment.metadata.name);
+    }
+  });
+
   it("lets Forgejo in under the labels its pods carry", async () => {
     const [forgejo, network] = await Promise.all([
       render("embed://apps/forgejo/Forgejo.yaml"),
