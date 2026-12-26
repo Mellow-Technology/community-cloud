@@ -22,7 +22,12 @@ context="${CI_PROJECT_DIR:-.}/${CC_CONTEXT:-.}"
 
 work=$(mktemp -d)
 socket="unix://$work/buildkitd.sock"
-trap 'kill "$daemon" 2> /dev/null || true; rm -rf "$work"' EXIT
+# Tidying up mustn't decide how the job ends: with "set -e" a command
+# that fails in here becomes the script's exit status, after a build
+# that worked. BuildKit takes its own socket away as it stops, which
+# "rm" could trip over while going through the directory, so it's
+# waited for first, and neither command's failure counts.
+trap 'kill "${daemon:-}" 2> /dev/null || true; wait "${daemon:-}" 2> /dev/null || true; rm -rf "$work" 2> /dev/null || true' EXIT
 
 sh /opt/cc/cc-buildkitd "$socket" > "$work/buildkitd.log" 2>&1 &
 daemon=$!

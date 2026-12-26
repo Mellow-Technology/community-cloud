@@ -13,7 +13,9 @@ image="$CC_REGISTRY/$repository"
 context="${CC_CONTEXT:-.}"
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# Tidying up mustn't decide how the build ends: with "set -e" a
+# failure in here becomes the script's exit status
+trap 'rm -rf "$work" 2> /dev/null || true' EXIT
 git clone --quiet --no-checkout "${CC_FORGEJO_URL%/}/$GITHUB_REPOSITORY.git" "$work/src" \
   -c "http.extraHeader=Authorization: Basic $(printf '%s:%s' "$user" "$token" | base64 | tr -d '\n')"
 git -C "$work/src" checkout --quiet "$GITHUB_SHA"
