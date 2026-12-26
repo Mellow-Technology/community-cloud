@@ -1,0 +1,369 @@
+# Resetting a forgotten password by email, for everyone but the people
+# it would be worth an attacker's while to do it to.
+#
+# Not a Kubernetes manifest. This is an Authentik blueprint, applied by
+# the authentik package through Authentik's worker, after its branding:
+# see installer/src/cli/commands/Authentik.ts.
+#
+# A recovery flow sends a link to whoever's name is typed into it, and
+# whoever opens the link chooses a new password. For an administrator
+# that makes the mailbox the credential: anyone who can type "akadmin"
+# has a reset sent there, and anyone who can read that mailbox owns the
+# cluster. So this flow never mails an administrator, and never lets one
+# through. Administrators get back in from inside the cluster instead
+# (k8s/apps/README.md, "Recovering an administrator"), which asks for
+# nothing an attacker with that access doesn't already have.
+#
+# From outside it answers the same whoever is named. Authentik's email
+# stage already says "email sent" and sends nothing when the name
+# matches nobody, so the page doesn't tell a stranger which names
+# exist. The rule here turns a protected account into exactly that
+# case before the email stage runs: the same code answers, and the
+# answer is the same bytes.
+#
+# The flow has a slug of its own, and isn't laid over one made by hand.
+# A blueprint changes only what it names, so a flow taken over in place
+# keeps whatever else was bound to it, and one stage this file didn't
+# know about would be a way round. A flow that is all this file's has
+# no such corners. The address made by hand on the first cluster,
+# "password-reset", is removed at the end, since it would otherwise go
+# on mailing administrators for anyone who had it written down.
+#
+# Without a mail server there is nothing to send a link with, so there
+# is no flow, and one made by an earlier install is taken away.
+version: 1
+metadata:
+  name: Community Cloud - Recovery
+  labels:
+    app.kubernetes.io/managed-by: "community-cloud"
+entries:
+{{ if .Values.mail.enabled }}
+  # Only for someone who isn't signed in: a person who is can change
+  # their password from their settings
+  - model: authentik_flows.flow
+    id: flow
+    identifiers:
+      slug: community-cloud-recovery
+    attrs:
+      name: Reset a password
+      title: Reset your password
+      designation: recovery
+      authentication: require_unauthenticated
+
+  # Who it's for. A name that matches nobody is taken as though it had,
+  # and nothing about the account found is shown, so the next page is
+  # the same either way.
+  - model: authentik_stages_identification.identificationstage
+    id: identification
+    identifiers:
+      name: community-cloud-recovery-identification
+    attrs:
+      user_fields:
+        - username
+        - email
+      case_insensitive_matching: true
+      pretend_user_exists: true
+      show_matched_user: false
+
+  # The link, good for half an hour. It doesn't switch an account back
+  # on: Authentik's own example does, which would let someone who has
+  # been deactivated let themselves back in.
+  - model: authentik_stages_email.emailstage
+    id: email
+    identifiers:
+      name: community-cloud-recovery-email
+    attrs:
+      use_global_settings: true
+      subject: Reset your password
+      template: email/password_reset.html
+      token_expiry: minutes=30
+      activate_user_on_success: false
+      recovery_max_attempts: 5
+      recovery_cache_timeout: minutes=5
+
+  # What someone holding a link for a protected account is told. Only
+  # reached with a link made some other way, an administrator's
+  # "recovery link" button or one sent before this flow was here, since
+  # this flow sends them none.
+  - model: authentik_stages_deny.denystage
+    id: deny
+    identifiers:
+      name: community-cloud-recovery-deny
+    attrs:
+      deny_message: This account's password can't be reset by email. Ask whoever runs the cluster.
+
+  # Whose password can't be reset this way: a superuser, a member of the
+  # cluster administrators' group or of a group inside it, an account
+  # that has been deactivated, and one that isn't a person's. Said once,
+  # here, and asked by the rules below.
+  - model: authentik_policies_expression.expressionpolicy
+    id: protected
+    identifiers:
+      name: community-cloud-recovery-protected
+    attrs:
+      expression: |
+        from guardian.shortcuts import get_anonymous_user
+        plan = request.context.get("flow_plan")
+        user = plan.context.get("pending_user") if plan else None
+        if user is None:
+            return False
+        # For a name that matched nobody, the same looking is done for
+        # an account that is always there, and the answer thrown away
+        known = user.pk is not None
+        groups = (user if known else get_anonymous_user()).all_groups()
+        administrator = len(groups.filter(is_superuser=True)[:1]) + len(groups.filter(name={{ .Values.clusterAdminGroup | quote }})[:1]) > 0
+        if not known:
+            return False
+        return administrator or not user.is_active or user.type not in ("internal", "external")
+
+  # Run as the email stage is reached. It always lets the stage go on;
+  # what it changes is who the stage thinks it is writing to. A
+  # protected account is swapped for the same stand-in Authentik uses
+  # for a name that matched nobody, which the email stage answers
+  # without sending anything.
+  #
+  # It also writes down that recovery was asked for, as an event, for
+  # the notification rules to tell someone (see
+  # Authentik.notifications.blueprint.yaml). Every asking gets one,
+  # whoever was named and whether or not there's such a person, so the
+  # work done doesn't depend on it. The email's own event isn't used
+  # for that: it carries the link. Authentik keeps events a year;
+  # these go after a month, since anyone can cause one.
+  - model: authentik_policies_expression.expressionpolicy
+    id: spare
+    identifiers:
+      name: community-cloud-recovery-spare
+    attrs:
+      expression: |
+        from datetime import timedelta
+        from django.utils.timezone import now
+        from authentik.core.models import User
+        from authentik.events.models import Event
+        plan = request.context.get("flow_plan")
+        if plan is None:
+            return True
+        context = plan.context
+        user = context.get("pending_user")
+        # Someone back with a link, or a second look at the same asking
+        if user is None or "is_restored" in context or "community_cloud_recovery_asked" in context:
+            return True
+        context["community_cloud_recovery_asked"] = True
+        asked = context.get("pending_user_identifier") or user.username
+        protected = ak_call_policy("community-cloud-recovery-protected").passing
+        if user.pk is None:
+            kind, said = "recovery_unknown", f"A password reset was asked for {asked}, which is nobody's name or address. Nothing was sent."
+        elif protected:
+            kind, said = "recovery_refused", f"A password reset was asked for {user.username}, a protected account, and refused. Nothing was sent."
+            context["pending_user"] = User(username=asked, email=asked)
+        else:
+            kind, said = "recovery_asked", f"A password reset was asked for {user.username}, and a link sent to the account's address."
+        event = Event.new(kind, app="community-cloud", message=said, username=asked)
+        event.expires = now() + timedelta(days=30)
+        if request.http_request is not None:
+            event.from_http(request.http_request)
+        else:
+            event.save()
+        return True
+
+  # Run as a name is handed in. Authentik hashes a password when the
+  # name matches nobody and does nothing of the kind when it matches
+  # someone, here where no password is asked for, so the answer to a
+  # real name comes back a tenth of a second sooner: enough to list
+  # who has an account. This does the same hashing for a name that is
+  # somebody's, and both take as long. Authentik also marks a name
+  # nobody has against the address that sent it, in its reputation
+  # scores; the same is written for a real name, with nothing taken
+  # off, so that write is made either way too.
+  #
+  # Someone who came with a link has said who they are by holding it,
+  # and isn't asked: the stage is passed over.
+  - model: authentik_policies_expression.expressionpolicy
+    id: even
+    identifiers:
+      name: community-cloud-recovery-even
+    attrs:
+      expression: |
+        import json
+        from django.contrib.auth.hashers import make_password
+        from django.db.models import Q
+        from authentik.core.models import User
+        from authentik.policies.reputation.signals import update_score
+        plan = request.context.get("flow_plan")
+        if plan is not None and "is_restored" in plan.context:
+            return False
+        http = request.http_request
+        if http is None or http.method != "POST":
+            return True
+        try:
+            asked = json.loads(http.body).get("uid_field")
+        except (ValueError, AttributeError):
+            return True
+        if asked and User.objects.filter(Q(username__iexact=asked) | Q(email__iexact=asked)).exists():
+            make_password(make_password(None))
+            update_score(http, asked, 0)
+        return True
+
+  # Whether a new password may be chosen: only by someone who came back
+  # with a link, for an account that isn't protected. The stages that
+  # take and write the password each ask, so that if the email stage
+  # were ever skipped, by a rule above failing or by somebody's edit,
+  # they are skipped with it and nothing is changed. Authentik's way
+  # with a stage whose rule fails is to pass over it, which for a
+  # stage that proves who someone is would otherwise mean going on
+  # without the proof.
+  - model: authentik_policies_expression.expressionpolicy
+    id: proven
+    identifiers:
+      name: community-cloud-recovery-proven
+    attrs:
+      expression: |
+        plan = request.context.get("flow_plan")
+        if plan is None or "is_restored" not in plan.context:
+            return False
+        return not ak_call_policy("community-cloud-recovery-protected").passing
+
+  - model: authentik_flows.flowstagebinding
+    id: identification-binding
+    identifiers:
+      target: !KeyOf flow
+      stage: !KeyOf identification
+      order: 10
+    attrs:
+      evaluate_on_plan: false
+      re_evaluate_policies: true
+  - model: authentik_flows.flowstagebinding
+    id: email-binding
+    identifiers:
+      target: !KeyOf flow
+      stage: !KeyOf email
+      order: 20
+    attrs:
+      evaluate_on_plan: false
+      re_evaluate_policies: true
+  - model: authentik_flows.flowstagebinding
+    id: deny-binding
+    identifiers:
+      target: !KeyOf flow
+      stage: !KeyOf deny
+      order: 25
+    attrs:
+      evaluate_on_plan: false
+      re_evaluate_policies: true
+  # Choosing the password and writing it are the stages Authentik's own
+  # "change password" uses, so the rules for what a password must be
+  # are kept in one place. The second only changes an account that's
+  # there. There's no signing in at the end: the person signs in with
+  # the new password like anyone else, second factor and all.
+  - model: authentik_flows.flowstagebinding
+    id: prompt-binding
+    identifiers:
+      target: !KeyOf flow
+      stage: !Find [authentik_stages_prompt.promptstage, [name, default-password-change-prompt]]
+      order: 30
+    attrs:
+      evaluate_on_plan: false
+      re_evaluate_policies: true
+  - model: authentik_flows.flowstagebinding
+    id: write-binding
+    identifiers:
+      target: !KeyOf flow
+      stage: !Find [authentik_stages_user_write.userwritestage, [name, default-password-change-write]]
+      order: 40
+    attrs:
+      evaluate_on_plan: false
+      re_evaluate_policies: true
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf identification-binding
+      policy: !KeyOf even
+    attrs:
+      order: 0
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf email-binding
+      policy: !KeyOf spare
+    attrs:
+      order: 0
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf prompt-binding
+      policy: !KeyOf proven
+    attrs:
+      order: 0
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf write-binding
+      policy: !KeyOf proven
+    attrs:
+      order: 0
+  # The stage that refuses is only in the way of a protected account
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf deny-binding
+      policy: !KeyOf protected
+    attrs:
+      order: 0
+
+  # "Forgot password?" on the sign in page, and what an administrator's
+  # "recovery link" for somebody else uses. Authentik won't take a
+  # change to the sign in page that doesn't say what people sign in
+  # with, so that's named too, as Authentik's own blueprint has it.
+  - model: authentik_stages_identification.identificationstage
+    identifiers:
+      name: default-authentication-identification
+    attrs:
+      user_fields:
+        - email
+        - username
+      recovery_flow: !KeyOf flow
+  - model: authentik_brands.brand
+    identifiers:
+      domain: authentik-default
+    attrs:
+      flow_recovery: !KeyOf flow
+{{ else }}
+  # No mail server, so no recovery by email. Removing the flow takes its
+  # bindings and the link on the sign in page with it.
+  - model: authentik_flows.flow
+    state: absent
+    identifiers:
+      slug: community-cloud-recovery
+  - model: authentik_stages_identification.identificationstage
+    state: absent
+    identifiers:
+      name: community-cloud-recovery-identification
+  - model: authentik_stages_email.emailstage
+    state: absent
+    identifiers:
+      name: community-cloud-recovery-email
+  - model: authentik_stages_deny.denystage
+    state: absent
+    identifiers:
+      name: community-cloud-recovery-deny
+  - model: authentik_policies_expression.expressionpolicy
+    state: absent
+    identifiers:
+      name: community-cloud-recovery-spare
+  - model: authentik_policies_expression.expressionpolicy
+    state: absent
+    identifiers:
+      name: community-cloud-recovery-even
+  - model: authentik_policies_expression.expressionpolicy
+    state: absent
+    identifiers:
+      name: community-cloud-recovery-proven
+  - model: authentik_policies_expression.expressionpolicy
+    state: absent
+    identifiers:
+      name: community-cloud-recovery-protected
+{{ end }}
+
+  # The recovery flow made by hand on the first cluster, before the
+  # installer had one. It mailed whoever was named, administrators
+  # included, and its address is known to people who have tried it.
+  # Its two stages are left where they are, bound to nothing.
+  - model: authentik_flows.flow
+    state: absent
+    identifiers:
+      slug: password-reset
