@@ -32,6 +32,7 @@ import { buildMailValues } from "./mail.ts";
 import { getHeadlampPlugins, getHeadlampPluginsRevision } from "./headlampPlugins.ts";
 import { DEFAULT_CLUSTER_ADMIN_GROUP } from "../cli/commands/ClusterSignIn.ts";
 import { getExemptNamespaces } from "../cli/commands/PodSecurity.ts";
+import { getDashboardNamespaces } from "../cli/commands/packages.ts";
 import {
   STORAGE_NODE_SELECTOR,
   buildCompleteOrUnlabelledAffinity,
@@ -493,6 +494,13 @@ export function buildTemplateValues(config: CloudConfig, context?: any) {
       host: OBJECT_STORAGE_HOST,
       region: "us-east-1",
     };
+  }
+
+  // The namespaces Grafana reads dashboards from: its own, and those
+  // of whatever here keeps a dashboard beside itself. See
+  // getDashboardNamespaces.
+  if (values.dashboardNamespaces === undefined) {
+    values.dashboardNamespaces = getDashboardNamespaces(config);
   }
 
   // Where ProjectSend keeps its files, from "projectsend.storage", as
