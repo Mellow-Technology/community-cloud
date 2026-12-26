@@ -1,7 +1,8 @@
 /**
  * @file
  * Agent tokens: what lets an agent manage one namespace's applications
- * over MCP (../mcp/).
+ * over MCP (../mcp/). An organization's agents, which work in several
+ * namespaces, are made another way: ../organizations/agents.ts.
  *
  * Each agent is a ServiceAccount in the namespace, labelled as one,
  * with a RoleBinding to cirrus-webapplications-edit and nothing else,
@@ -97,9 +98,19 @@ const SERVICE_ACCOUNT_PREFIX = "system:serviceaccount:";
  * @returns nothing for anyone who isn't a ServiceAccount
  */
 export function serviceAccountNamespace(username: string): string | undefined {
+  return serviceAccountOf(username)?.namespace;
+}
+
+/**
+ * The ServiceAccount a username is.
+ *
+ * @param username as the API server gives it
+ * @returns nothing for anyone who isn't a ServiceAccount
+ */
+export function serviceAccountOf(username: string): { namespace: string; name: string } | undefined {
   if (!username.startsWith(SERVICE_ACCOUNT_PREFIX)) return undefined;
   const [namespace, name, ...rest] = username.slice(SERVICE_ACCOUNT_PREFIX.length).split(":");
-  return namespace && name && rest.length === 0 ? namespace : undefined;
+  return namespace && name && rest.length === 0 ? { namespace, name } : undefined;
 }
 
 /**

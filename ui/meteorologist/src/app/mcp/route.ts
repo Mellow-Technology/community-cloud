@@ -1,6 +1,7 @@
 /**
  * @file
- * The MCP endpoint agents manage a namespace's applications through.
+ * The MCP endpoint agents manage applications through, in a
+ * namespace or across an organization's.
  * See src/lib/mcp/server.ts for the protocol and tools.ts for the
  * tools.
  *
@@ -18,7 +19,7 @@ import {
   rpcError,
   type JsonRpcResponse,
 } from "@/lib/mcp/server";
-import type { ToolContext } from "@/lib/mcp/tools";
+import type { AgentContext } from "@/lib/mcp/tools";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +37,7 @@ const KEEPALIVE_MS = 15_000;
  * @param signal the client going away
  * @returns
  */
-function streamed(message: unknown, resolve: () => Promise<ToolContext>, signal: AbortSignal): Response {
+function streamed(message: unknown, resolve: () => Promise<AgentContext>, signal: AbortSignal): Response {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -102,7 +103,7 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   // Worked out once a request needs it, and then once for all of it
-  let context: Promise<ToolContext> | undefined;
+  let context: Promise<AgentContext> | undefined;
   const resolve = () => (context ??= contextFor(request));
 
   try {

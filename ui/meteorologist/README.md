@@ -321,9 +321,11 @@ know about:
   the `OrganizationPlan`s their limits can come from, under a tab each
   (plans at `?show=plans`). Each can be made, changed and deleted here. An organization's page shows how much of its
   limits is used, the state of each of its namespaces, and where each of
-  its people has got to, from its status. See "Organizations" in
-  `operators/cirrus/README.md` for what Cirrus does with one, and
-  `src/lib/organizations/`.
+  its people has got to, from its status, and its agents, which its
+  owners look after too, from a page of their own (see
+  [An organization's agents](#an-organizations-agents)). See
+  "Organizations" in `operators/cirrus/README.md` for what Cirrus does
+  with one, and `src/lib/organizations/`.
 
   A namespace that's there already is warned about and never labelled
   from here, since the label gives an organization's people everything
@@ -739,7 +741,10 @@ secret ones by name, and use them through `shared`.
 
 `/mcp` is an [MCP](https://modelcontextprotocol.io) server that lets
 an AI agent, such as Claude Code working in a project's repository,
-manage one namespace's applications. It has ten tools (in
+manage one namespace's applications, or those in several of an
+organization's namespaces (see
+[An organization's agents](#an-organizations-agents) below for what
+differs). It has ten tools (in
 `src/lib/mcp/tools.ts`), seven for applications and three for
 offerings:
 
@@ -858,7 +863,9 @@ token only when a watch starts, a token revoked mid-wait still sees
 that wait out, which is at most ten minutes. `src/proxy.ts` lets `/mcp` through, and a request carrying a
 browser's `Origin` other than Meteorologist's own is refused. In the
 development modes there's no token, and the namespace comes from the
-address: `/mcp?namespace=team-shop`.
+address: `/mcp?namespace=team-shop`, or `/mcp?organization=acme` for
+every namespace an organization has, with `&agent=staging-bot` for the
+namespaces of one of its agents.
 
 Beyond its applications, the token may read only that one ConfigMap.
 How much more of the cluster an agent should see, such as a failed
@@ -867,6 +874,74 @@ migration's logs, is CC-58.
 The token's role would also let it delete applications through the
 API server directly; only the tools hold that back. That's no more
 than `edit` gives a person.
+
+#### An organization's agents
+
+An agent made on a namespace's Agents tab works in that namespace. An
+organization's works in several of its namespaces: all of them, as
+they come and go, or the ones chosen for it. Cirrus makes them real
+("Its agents" in `operators/cirrus/README.md`): each is an
+`OrganizationAgent` in a namespace Cirrus keeps for the organization,
+`cirrus-org-<organization>`, where Cirrus makes it a ServiceAccount and
+binds that to `cirrus-webapplications-edit` in each of its namespaces.
+
+**Who looks after them.** The organization's owners, and cluster
+admins. An owner can't read their Organization, so they have a page of
+their own, **Agents** in the header for anyone in a
+`k8s-org-<organization>-owner` group (`/organization-agents`, straight
+to the organization when there's one), and a cluster admin has the
+same section on the organization's page. It lists the agents with
+where each works and anything Cirrus refused it, adds one (for every
+namespace, or some), makes a new token, changes its namespaces, and
+revokes it (`src/components/OrganizationAgents.tsx`,
+`src/lib/organizations/agents.ts`). All of it is done as the signed-in
+person: adding one writes the OrganizationAgent, a token is a
+TokenRequest for the ServiceAccount Cirrus made, shown once with the
+same client setup as a namespace's, and revoking deletes the
+OrganizationAgent, which ends its tokens. The header's link goes by
+the person's groups and decides nothing; the API server refuses anyone
+who isn't an owner, and the page says so. Admins, members and viewers
+of the organization can't see its agents. Cirrus takes a moment to
+make a new agent's ServiceAccount: adding one waits a few seconds for
+it, and says to use **New token** if it isn't there by then.
+
+**Where a token works.** `/mcp` takes the ServiceAccount from the API
+server's answer about the token, as before. One in a `cirrus-org-`
+namespace is an organization's agent: its own OrganizationAgent is read
+with its own token, and its `status`, which only Cirrus writes, names
+the organization and the namespaces it's let in to
+(`src/lib/mcp/scope.ts`). A token there with no agent to read, such as
+the namespace's `default` ServiceAccount's, is refused. Any other
+ServiceAccount is a namespace's agent, exactly as it was. Nothing
+rests on the name: nobody but Cirrus and a cluster admin can put a
+ServiceAccount in such a namespace or write a status there, and a
+status that listed more than the token has would only have the tools
+offer namespaces the API server then refuses, since every call is
+made with the token. `src/lib/mcp/identity.ts` has the reasoning.
+
+**What the tools look like.** The same ten, plus `get_organization`,
+which names the organization and the namespaces the token works in.
+Each of the ten takes one more argument, `namespace`, required, whose
+schema lists those namespaces, and a call is refused, with the list,
+for any other, an agent limited to one namespace included.
+`list_applications` alone may leave it out, and then lists every
+namespace's applications, each with its namespace; a namespace that
+can't be read is named under `unread` rather than failing the rest.
+A call is then run just as a namespace's agent's would be there, waits
+and progress included. The instructions open by saying which
+namespaces the token has, that each call names one, and to ask a
+person rather than guess between, say, live and staging.
+
+`create_application` and `update_application` aren't trimmed in
+`tools/list` for an organization's agent. Which namespace a call is
+for isn't known when the tools are listed, and reading every
+namespace's capabilities to list them would be a request for each on
+every connection. Every field is shown; what the named namespace can't
+have is refused when asked for, with Cirrus's reason, and
+`get_capabilities` says for each namespace beforehand.
+
+For a namespace's agent nothing changes: the same tools, schemas and
+instructions, byte for byte, and no `get_organization`.
 
 ### Development without signing in
 
@@ -879,7 +954,10 @@ by name:
   not yet seen by Cirrus). Changes
   last until the server restarts. Nothing reaches a real cluster.
   `METEOROLOGIST_FIXTURE_NAMESPACES=team-shop,sandbox` shows the pages
-  as someone with the `edit` role in only those namespaces.
+  as someone with the `edit` role in only those namespaces. The
+  organization `acme` has two namespaces and two agents, one for both
+  and one for `agency` alone, on its page and at
+  `/organization-agents/acme`.
 - `METEOROLOGIST_KUBE_MODE=kubeconfig` makes every request as the user
   in the file that `METEOROLOGIST_KUBECONFIG` names. That variable is
   the only one read. `KUBECONFIG` and `~/.kube/config` are never picked

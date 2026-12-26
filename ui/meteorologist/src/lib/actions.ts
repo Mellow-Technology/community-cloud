@@ -17,7 +17,7 @@
 import { revalidatePath } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 
-import { TOKEN_LIFETIMES, agentNameProblem, type AgentToken } from "./agents/tokens";
+import { CREATED_BY_ANNOTATION, TOKEN_LIFETIMES, agentNameProblem, type AgentToken } from "./agents/tokens";
 import { CAPABILITIES, capabilityLabelPatch, type CapabilityId } from "./capabilities";
 import { forgejoFor } from "./forgejo/api";
 import { WORKFLOW_PATH, buildWorkflow } from "./forgejo/workflow";
@@ -119,6 +119,7 @@ import {
   type OrganizationForm,
   type PlanForm,
 } from "./organizations/form";
+import { AGENT_KIND, agentsNamespace } from "./organizations/agents";
 import { titleOf } from "./organizations/present";
 import { fromBucketForm, validateBucketForm, type BucketForm } from "./storage/form";
 import { newKeyNames, secretNameProblem } from "./storage/keys";
@@ -2010,6 +2011,164 @@ export async function deleteOrganizationPlan(name: string, typed: string): Promi
       throw new Error(`Move ${on.map(titleOf).join(", ")} to another plan first.`);
     }
     await kube.deleteOrganizationPlan(name);
+    return undefined;
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+// How long making an agent waits for Cirrus to make its
+// ServiceAccount before handing back without a token, and how often
+// it looks. Cirrus is told at once, so this is seconds at most; any
+// longer and the person is better told to ask again
+const AGENT_WAIT_MS = 6_000;
+const AGENT_POLL_MS = 500;
+
+/**
+ * Whether a lifetime is one that's offered.
+ *
+ * @param days
+ * @returns
+ */
+function isLifetime(days: number): boolean {
+  return TOKEN_LIFETIMES.includes(days as (typeof TOKEN_LIFETIMES)[number]);
+}
+
+/**
+ * A token for an organization's agent, waiting a moment for Cirrus to
+ * have made its ServiceAccount.
+ *
+ * @param namespace the agents'
+ * @param name
+ * @param seconds
+ * @returns nothing when Cirrus hasn't in time
+ */
+async function tokenOnceMade(namespace: string, name: string, seconds: number): Promise<AgentToken | undefined> {
+  const kube = await getKube();
+  for (const until = Date.now() + AGENT_WAIT_MS; ;) {
+    try {
+      return await kube.requestOrganizationAgentToken(namespace, name, seconds);
+    } catch (error) {
+      const unmade = error instanceof KubeError && error.status === 409;
+      if (!unmade || Date.now() >= until) {
+        if (unmade) return undefined;
+        throw error;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, AGENT_POLL_MS));
+  }
+}
+
+/**
+ * Makes an agent for an organization, and its first token if Cirrus
+ * has made its ServiceAccount by then. The token is handed back this
+ * once and kept nowhere.
+ *
+ * @param organization
+ * @param name
+ * @param namespaces where it works; none for every namespace the
+ *   organization has
+ * @param days how long the token lasts
+ * @returns the token, or nothing when Cirrus hasn't made the
+ *   ServiceAccount yet and one has to be asked for again
+ */
+export async function createOrganizationAgent(
+  organization: string,
+  name: string,
+  namespaces: string[],
+  days: number,
+): Promise<ActionResult<AgentToken | undefined>> {
+  const agent = name.trim();
+  const problem = agentNameProblem(agent);
+  if (problem !== undefined) {
+    return { ok: false, error: problem };
+  }
+  if (!isLifetime(days)) {
+    return { ok: false, error: "Choose how long the token lasts." };
+  }
+  const namespace = agentsNamespace(organization);
+  const result = await run(async () => {
+    const kube = await getKube();
+    const viewer = await getViewer();
+    await kube.createOrganizationAgent({
+      apiVersion: API_VERSION,
+      kind: AGENT_KIND,
+      metadata: {
+        name: agent,
+        namespace,
+        annotations: { [CREATED_BY_ANNOTATION]: viewer?.username ?? "someone" },
+      },
+      spec: namespaces.length > 0 ? { namespaces } : {},
+    });
+    return tokenOnceMade(namespace, agent, days * 24 * 60 * 60);
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * Another token for an organization's agent. Those made before stay
+ * good until they expire.
+ *
+ * @param organization
+ * @param name
+ * @param days
+ * @returns
+ */
+export async function renewOrganizationAgentToken(
+  organization: string,
+  name: string,
+  days: number,
+): Promise<ActionResult<AgentToken>> {
+  if (!isLifetime(days)) {
+    return { ok: false, error: "Choose how long the token lasts." };
+  }
+  const result = await run(async () => {
+    const token = await tokenOnceMade(agentsNamespace(organization), name, days * 24 * 60 * 60);
+    if (token === undefined) {
+      throw new Error(
+        `Cirrus hasn't made ${name}'s ServiceAccount yet, so there's nothing to make a token for. Try again in a moment; if it stays this way, the agent's status says why.`,
+      );
+    }
+    return token;
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * Changes where an organization's agent works. Cirrus lets it in to
+ * what's listed of the organization's namespaces and takes it out of
+ * the rest; its tokens go on working.
+ *
+ * @param organization
+ * @param name
+ * @param namespaces none for every namespace the organization has
+ * @returns
+ */
+export async function setOrganizationAgentNamespaces(
+  organization: string,
+  name: string,
+  namespaces: string[],
+): Promise<ActionResult> {
+  const result = await run(async () => {
+    await (await getKube()).setOrganizationAgentNamespaces(agentsNamespace(organization), name, namespaces);
+    return undefined;
+  });
+  revalidatePath("/", "layout");
+  return result;
+}
+
+/**
+ * Deletes an organization's agent, which ends every token it has.
+ *
+ * @param organization
+ * @param name
+ * @returns
+ */
+export async function deleteOrganizationAgent(organization: string, name: string): Promise<ActionResult> {
+  const result = await run(async () => {
+    await (await getKube()).deleteOrganizationAgent(agentsNamespace(organization), name);
     return undefined;
   });
   revalidatePath("/", "layout");

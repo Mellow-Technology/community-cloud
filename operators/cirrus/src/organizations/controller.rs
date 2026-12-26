@@ -1,9 +1,10 @@
 //! @file
 //! The Organization controller: its namespaces, then their limits,
 //! then who's let in, in that order, so nobody has a namespace before
-//! it has a quota. Its people's groups in Authentik come last: they're
-//! what lets someone in, and the only part that can fail for a reason
-//! outside the cluster's own API.
+//! it has a quota. Its agents come after its people's access, into the
+//! same namespaces (agents.rs). Its people's groups in Authentik come
+//! last: they're what lets someone in, and the only part that can fail
+//! for a reason outside the cluster's own API.
 //!
 //! A namespace that can't be the organization's doesn't hold up the
 //! rest. A spec that can't be read, or a plan that isn't there, does:
@@ -30,7 +31,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use k8s_openapi::api::core::v1::{LimitRange, Namespace, ResourceQuota};
+use k8s_openapi::api::core::v1::{ConfigMap, LimitRange, Namespace, ResourceQuota, ServiceAccount};
 use k8s_openapi::api::rbac::v1::RoleBinding;
 use k8s_openapi::jiff::Timestamp;
 use kube::api::{Api, DeleteParams, ListParams, Patch, PatchParams, PostParams};
@@ -41,20 +42,24 @@ use kube::runtime::watcher;
 use kube::{Client, Resource, ResourceExt};
 use serde_json::json;
 
+use super::agents::{self, AGENTS_LABEL, Agents};
 use super::authentik::Authentik;
 use super::ledger::Ledger;
 use super::people::{self, Post, Report};
 use super::pool::{self, Amounts};
 use super::{
-    ContainerDefaults, MemberState, NamespaceState, ORGANIZATION_LABEL, Organization, OrganizationGroupStatus,
-    OrganizationMemberStatus, OrganizationNamespaceStatus, OrganizationPlan, OrganizationStatus, POOLED_LABEL, Role,
-    amounts, objects,
+    ContainerDefaults, MemberState, NamespaceState, ORGANIZATION_LABEL, Organization, OrganizationAgent,
+    OrganizationGroupStatus, OrganizationMemberStatus, OrganizationNamespaceStatus, OrganizationPlan,
+    OrganizationStatus, POOLED_LABEL, Role, amounts, objects,
 };
-use crate::conditions::{self, ACCESS_BOUND, LIMITS_APPLIED, NAMESPACES_READY, PEOPLE_READY, READY, WITHIN_LIMITS};
+use crate::conditions::{
+    self, ACCESS_BOUND, AGENTS_READY, LIMITS_APPLIED, NAMESPACES_READY, PEOPLE_READY, READY, WITHIN_LIMITS,
+};
 use crate::error::{Error, Result};
 use crate::forge::builder::is_builds_namespace;
 use crate::isolation::is_platform;
 use crate::mailer::client::Mailer;
+use crate::naming::organization_namespace;
 use crate::resources::{self, FIELD_MANAGER, is_not_found};
 use crate::settings::Settings;
 
@@ -122,9 +127,12 @@ pub async fn run(client: Client, settings: Settings, ledger: Arc<Ledger>) {
         people: Mutex::default(),
     });
     let labelled = || watcher::Config::default().labels(ORGANIZATION_LABEL);
+    // What's in an organization's agents' namespace, and the namespace
+    let agents = || watcher::Config::default().labels(AGENTS_LABEL);
     let organizations_controller =
         Controller::new(Api::<Organization>::all(client.clone()), watcher::Config::default());
     let organizations = organizations_controller.store();
+    let homes = organizations.clone();
     organizations_controller
         .watches(Api::<Namespace>::all(client.clone()), labelled(), |each| owner(&each))
         .watches(Api::<ResourceQuota>::all(client.clone()), labelled(), |each| {
@@ -132,6 +140,33 @@ pub async fn run(client: Client, settings: Settings, ledger: Arc<Ledger>) {
         })
         .watches(Api::<LimitRange>::all(client.clone()), labelled(), |each| owner(&each))
         .watches(Api::<RoleBinding>::all(client.clone()), labelled(), |each| owner(&each))
+        // An agent carries no label saying whose it is: its owners
+        // write it, and it's the namespace that says
+        .watches(
+            Api::<OrganizationAgent>::all(client.clone()),
+            watcher::Config::default(),
+            move |agent| {
+                let namespace = agent.namespace().unwrap_or_default();
+                homes
+                    .state()
+                    .into_iter()
+                    .filter(|organization| organization_namespace(&organization.name_any()) == namespace)
+                    .map(|organization| ObjectRef::from_obj(organization.as_ref()))
+                    .collect::<Vec<_>>()
+            },
+        )
+        .watches(Api::<Namespace>::all(client.clone()), agents(), |each| {
+            agents_owner(&each)
+        })
+        .watches(Api::<ServiceAccount>::all(client.clone()), agents(), |each| {
+            agents_owner(&each)
+        })
+        .watches(Api::<ConfigMap>::all(client.clone()), agents(), |each| {
+            agents_owner(&each)
+        })
+        .watches(Api::<RoleBinding>::all(client.clone()), agents(), |each| {
+            agents_owner(&each)
+        })
         .watches(
             Api::<OrganizationPlan>::all(client),
             watcher::Config::default(),
@@ -169,6 +204,16 @@ fn owner<K: Resource>(object: &K) -> Option<ObjectRef<Organization>> {
         .labels
         .as_ref()?
         .get(ORGANIZATION_LABEL)
+        .map(|name| ObjectRef::new(name))
+}
+
+/// The organization whose agents something is labelled as being for.
+fn agents_owner<K: Resource>(object: &K) -> Option<ObjectRef<Organization>> {
+    object
+        .meta()
+        .labels
+        .as_ref()?
+        .get(AGENTS_LABEL)
         .map(|name| ObjectRef::new(name))
 }
 
@@ -576,13 +621,14 @@ async fn reconcile(organization: Arc<Organization>, ctx: Arc<Context>) -> Result
 }
 
 /// End an organization that's being deleted: its people's access to its
-/// namespaces, then their groups.
+/// namespaces and its agents', its agents themselves, then its groups.
 async fn cleanup(ctx: &Context, organization: &Organization) -> Result<()> {
     let name = organization.name_any();
     ctx.people.lock().unwrap_or_else(PoisonError::into_inner).remove(&name);
     // Not left to the owner references, which wait for the organization
     // to be gone, and so for Authentik
     revoke_access(ctx, &name, &[]).await?;
+    agents::remove(&ctx.client, &name).await?;
     let removed = match Authentik::connect(&ctx.client, &ctx.settings).await {
         Ok(Some(authentik)) => people::remove(&authentik, &name).await,
         // Nothing was made there, or the account that made it is gone
@@ -648,6 +694,13 @@ async fn apply(ctx: &Context, organization: &Organization) -> Result<Action> {
     // Whatever else is wrong: a mistake in one line of the spec mustn't
     // hold up taking someone out of a namespace on another
     revoke_access(ctx, &name, &open).await?;
+    // After the sweep, which has taken them out of a namespace that
+    // left. An agent that's gone goes whatever else is wrong, too
+    let agents = if super::is_label(&name) {
+        agents::settle(&ctx.client, organization, &open, wanted.is_ok()).await?
+    } else {
+        Agents::Unused
+    };
 
     let waiting: Vec<String> = status
         .namespaces
@@ -670,6 +723,23 @@ async fn apply(ctx: &Context, organization: &Organization) -> Result<Action> {
     };
 
     let conditions = &mut status.conditions;
+    let unmade = match agents {
+        Agents::Unused => {
+            conditions::remove(conditions, AGENTS_READY);
+            status.agents_namespace = None;
+            None
+        }
+        Agents::Ready(home) => {
+            conditions::set(conditions, AGENTS_READY, true, "Done", "", generation);
+            status.agents_namespace = Some(home);
+            None
+        }
+        Agents::Problem(reason, message) => {
+            conditions::set(conditions, AGENTS_READY, false, reason, message.clone(), generation);
+            status.agents_namespace = None;
+            Some((reason, message))
+        }
+    };
     let unsettled = match people {
         People::Unused => {
             conditions::remove(conditions, PEOPLE_READY);
@@ -718,7 +788,7 @@ async fn apply(ctx: &Context, organization: &Organization) -> Result<Action> {
             match (unready, kept) {
                 (Some(message), _) => Err(("NamespacesUnavailable", message)),
                 (None, Some(message)) => Err(("BelowUse", message)),
-                (None, None) => unsettled.map_or(Ok(()), Err),
+                (None, None) => unmade.or(unsettled).map_or(Ok(()), Err),
             }
         }
     };
