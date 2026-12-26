@@ -166,6 +166,12 @@ export function buildVerifyMailSecretCommand(namespace: string): CommandSpec {
   };
 }
 
+// How long one address gets to answer. Long enough for a slow
+// handshake across the world, short enough that a server with a few
+// addresses that all drop packets is still given up on within the
+// time a person will wait for a check-up.
+const ATTEMPT_SECONDS = 5;
+
 /**
  * Check a namespace's mail server can be reached.
  *
@@ -180,6 +186,14 @@ export function buildVerifyMailSecretCommand(namespace: string): CommandSpec {
  * bounded by timeout so a port that drops packets rather than
  * refusing them doesn't hang the check-up.
  *
+ * Each of the name's addresses is tried in turn, and one that answers
+ * is enough. Given the name, bash takes the first address the
+ * resolver hands it and the timeout ends the attempt there, so a
+ * server with an IPv6 address failed the check from a node whose IPv6
+ * goes nowhere, though its pods, which only have IPv4, could send. A
+ * name that doesn't resolve is tried as written, which is also how an
+ * address given in place of a name gets through.
+ *
  * @param namespace
  * @returns
  */
@@ -193,9 +207,16 @@ export function buildVerifyMailReachableCommand(namespace: string): CommandSpec 
     command: (config: CloudConfig) => {
       const { host, port } = buildMailValues(config.getConfig(), namespace);
 
+      const target = quoteForShell(host);
+      const attempt = quoteForShell("exec 3<>/dev/tcp/$0/$1");
+
       return [
-        `timeout 5 bash -c ${quoteForShell(`exec 3<>/dev/tcp/${host}/${port}`)} 2> /dev/null || { echo "Couldn't connect to ${namespace}'s mail server at ${host}:${port} from the control plane. If it's right, something between here and there is blocking the port — mail ports are often blocked by home and cloud networks alike." >&2; exit 1; }`,
-        `echo "${namespace}'s mail server at ${host}:${port} answers"`,
+        `addresses=$(getent ahosts ${target} 2> /dev/null | awk '!seen[$1]++ { print $1 }')`,
+        `[ -n "$addresses" ] || addresses=${target}`,
+        `answered=""`,
+        `for address in $addresses; do timeout ${ATTEMPT_SECONDS} bash -c ${attempt} "$address" ${port} 2> /dev/null && { answered=$address; break; }; done`,
+        `[ -n "$answered" ] || { echo "Couldn't connect to ${namespace}'s mail server at ${host}:${port} from the control plane, at any of its addresses: $(echo $addresses). If it's right, something between here and there is blocking the port — mail ports are often blocked by home and cloud networks alike." >&2; exit 1; }`,
+        `echo "${namespace}'s mail server at ${host}:${port} answers, at $answered"`,
       ];
     },
     output: OutputType.Raw,
