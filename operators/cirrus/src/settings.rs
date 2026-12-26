@@ -84,6 +84,9 @@ pub struct Settings {
     /// build can reach (forge/builder.rs). On unless
     /// CIRRUS_BUILDER_POLICIES is "false".
     pub builder_policies: bool,
+    /// Whether hooks are still taken at the addresses they had before
+    /// addresses were five random words (webhook.rs)
+    pub old_hook_addresses: bool,
     /// Whether an application's hostnames have to be under a domain
     /// its namespace holds (domains/): CIRRUS_HOSTNAME_OWNERSHIP.
     pub hostname_ownership: HostnameOwnership,
@@ -225,6 +228,9 @@ impl Default for Settings {
                 .map(str::to_string)
                 .collect(),
             builder_policies: true,
+            // On, until nothing is delivered to them any more: turning
+            // them off is the step before taking them out
+            old_hook_addresses: true,
             hostname_ownership: HostnameOwnership::Report,
             dns_resolvers: Vec::new(),
             authentik_url: "http://authentik-server.cc-office.svc.cluster.local".to_string(),
@@ -339,6 +345,7 @@ impl Settings {
                 .unwrap_or(defaults.namespace_policies),
             trusted_namespaces: list("CIRRUS_TRUSTED_NAMESPACES", trusted),
             builder_policies: switch("CIRRUS_BUILDER_POLICIES", defaults.builder_policies),
+            old_hook_addresses: switch("CIRRUS_OLD_HOOK_ADDRESSES", defaults.old_hook_addresses),
             hostname_ownership: env::var("CIRRUS_HOSTNAME_OWNERSHIP")
                 .map(|v| HostnameOwnership::parse(&v))
                 .unwrap_or(defaults.hostname_ownership),
@@ -465,6 +472,11 @@ mod tests {
             settings.internal_hook_url("velvet-lantern-harbor-pebble-walnut"),
             "http://cirrus.community-cloud.svc.cluster.local:8080/hooks/velvet-lantern-harbor-pebble-walnut"
         );
+    }
+
+    #[test]
+    fn old_hook_addresses_are_served_unless_turned_off() {
+        assert!(Settings::default().old_hook_addresses);
     }
 
     #[test]

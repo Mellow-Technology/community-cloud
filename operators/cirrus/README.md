@@ -141,6 +141,7 @@ The same is published for Prometheus on port 9090, at `/metrics`
 | `cirrus_forge_check_failing{namespace, name, forge, reason}` | 1 while the last attempt to ask the forge failed. `reason` is `rate_limited`, `token_refused`, `forbidden` or `other`; only GitLab's failures are told apart, the others are `other` |
 | `cirrus_forge_last_checked_timestamp_seconds{namespace, name, forge}` | when the forge last answered |
 | `cirrus_forge_tokens_waiting{url, reason}` | how many tokens Cirrus is making no requests with, for a forge |
+| `cirrus_webhook_deliveries_total{address, forge}` | webhook deliveries that proved they were from their forge, since Cirrus started. `address` is `new` or `old`: see [Webhook addresses and answers](#webhook-addresses-and-answers) |
 
 The installer's monitoring package scrapes it and alerts when a
 namespace's applications have been failing for an hour
@@ -1340,13 +1341,17 @@ line with the message `request`:
 | `listener` | `hooks`, `admission` or `metrics` |
 | `peer` | The address that connected. For a webhook from outside that's the Gateway |
 | `forwarded` | Who the Gateway says it was for (`X-Forwarded-For`) |
-| `method`, `route`, `status`, `ms` | The route as declared, such as `/hooks/gitlab/{namespace}/{name}`, not as asked for |
+| `method`, `route`, `status`, `ms` | The route as declared, such as `/hooks/{path}` or `/hooks/gitlab/{namespace}/{name}`, not as asked for |
 | `agent` | What the client calls itself |
 
-A path nothing is served at is written as asked for, cut to 120
-characters, without its query. The admission webhook's path is its
-secret, so there a stray path is only `(no such path)`. No header's
-value other than those two is written, and no body.
+So a webhook's five words are never in the log, nor the namespace and
+application an old address names. A path nothing is served at is
+written as asked for on the metrics port, cut to 120 characters,
+without its query. On the other two it's only `(no such path)`: the
+admission webhook's path is its secret, and so is a hook's, where a
+path with a slash or another segment after the five words matches no
+route and would otherwise be written whole. No header's value other
+than those two is written, and no body.
 
 Probes and scrapes that succeed are written at debug, so they don't
 fill the log; `RUST_LOG=debug` shows them. To see what's been asking:
@@ -1463,16 +1468,19 @@ path that never existed gets:
 
 | The request | Status | Body |
 |---|---|---|
-| Any path that isn't `/hooks/<five words from the list>` (the addresses hooks had before among them) | 404 | empty |
+| Any path that isn't `/hooks/<five words from the list>` or an address a hook had before | 404 | empty |
+| An address a hook had before, with `CIRRUS_OLD_HOOK_ADDRESSES` off | 404 | empty |
+| An address a hook had before, for a namespace or application that isn't there, or one that has no hook | 404 | empty |
+| An address a hook had before, with another forge's proof than the one it names | 404 | empty |
 | Any method but POST | 404 | empty |
 | A body over 2 MiB, or one that stops short | 404 | empty |
 | No hook has the path | 404 | empty |
 | More than one Secret claims the path, or the one that does isn't one Cirrus made | 404 | empty |
 | The token or signature is missing or wrong | 404 | empty |
 | It proved itself, but the hook's application is gone, or follows a forge the proof wasn't for | 404 | empty |
-| Kubernetes couldn't be asked whose path it is | 503 | `try again later` |
+| Kubernetes couldn't be asked whose path it is, or for the hook an old address names | 503 | `try again later` |
 
-Once it has:
+Once it has, at either kind of address:
 
 | The request | Status | Body |
 |---|---|---|
@@ -1495,20 +1503,40 @@ that gives away only what a path looks like.
 
 **Hooks made before addresses were random** were at
 `/hooks/gitlab/<namespace>/<name>`, `/hooks/github/<namespace>/<name>`
-and `/hooks/forgejo/<namespace>`. Those addresses are gone, not kept
-alongside. On each application's first pass under a Cirrus with random
-addresses, its Secret is given a path (its token is left as it is) and
-the hook at the forge is changed in place to the new address: found
-by the id in `status.webhook`, or else by its old address, so no
-second hook is made. A namespace's organization hook on the cluster's
-own Forgejo is moved the same way, by the id recorded on
-`cirrus-forgejo`, the next time its capabilities are looked at, which
-needs the namespace to still have the Forgejo capability. Until a hook
-is moved, the forge's deliveries to the old address are answered 404
-and the ten-minute poll covers. GitLab temporarily disables a hook
-after four failures in a row and re-enables it by itself, a minute
-later at first; its documentation doesn't say whether changing a hook
-re-enables it sooner.
+and `/hooks/forgejo/<namespace>`. They are moved by themselves: on
+each application's first pass under a Cirrus with random addresses,
+its Secret is given a path (its token is left as it is) and the hook
+at the forge is changed in place to the new address, found by the id
+in `status.webhook`, or else by its old address, so no second hook is
+made. A namespace's organization hook on the cluster's own Forgejo is
+moved the same way, by the id recorded on `cirrus-forgejo`, the next
+time its capabilities are looked at, which needs the namespace to
+still have the Forgejo capability.
+
+**The old addresses are still served, for now, and are going away.**
+They're kept so that no delivery is lost before a hook is moved, and
+so that one Cirrus couldn't move keeps working: its forge was
+unreachable or rate limiting at the time, or its namespace has given
+the Forgejo capability up. A delivery to one is checked and handled
+exactly as at a new address and gets the same answers, above, with one
+more rule: an old address takes only the proof of the forge it names.
+They no longer say what exists. A namespace or an application that
+isn't there, one that follows another forge, and a wrong or missing
+token all get the same empty 404 as a path that never existed.
+
+To tell whether anything still uses them:
+
+- each delivery to an old address that proved itself is logged at
+  info, `a delivery came to the hook's old address`, with `forge`,
+  `namespace` and, for GitLab and GitHub, `name`;
+- `cirrus_webhook_deliveries_total{address="old"}` counts them, by
+  forge, beside `address="new"`. It starts from zero with Cirrus.
+
+An application that keeps turning up there has a hook that wasn't
+moved, and its `WebhookRegistered` condition says why. When nothing
+has for a while, set `CIRRUS_OLD_HOOK_ADDRESSES=false`: the three old
+routes are then not served at all, and are paths like any other
+nothing is at. Taking them out of Cirrus comes after that.
 
 ### From Forgejo
 
@@ -2138,6 +2166,7 @@ names the installer uses.
 | `CIRRUS_NAMESPACE_POLICIES` | `labelled`: a namespace labelled `network.community-cloud.technology/isolation: "on"` gets a CiliumNetworkPolicy closing it to the others. `all` closes every namespace that isn't the cluster's own or labelled `"off"`. `false` takes the policies away |
 | `CIRRUS_TRUSTED_NAMESPACES` | the namespaces let in to every closed one by name: Prometheus's, `cnpg-system`, `rabbitmq-system`, `tailscale`. Commas between; replaces the list. Namespaces labelled `network.community-cloud.technology/trusted: "true"` are let in as well |
 | `CIRRUS_BUILDER_POLICIES` | `true`: each builds namespace gets policies limiting what a build can reach. `false` takes them away |
+| `CIRRUS_OLD_HOOK_ADDRESSES` | `true`: webhooks are still taken at the addresses they had before addresses were five random words, and answered the same way. `false` stops serving those. See [Webhook addresses and answers](#webhook-addresses-and-answers) for how to tell when nothing uses them |
 | `CIRRUS_HOSTNAME_OWNERSHIP` | `report`: a hostname outside its namespace's domains is served and said to be. `enforce` refuses it; `off` checks nothing. See [Whose hostname it is](#whose-hostname-it-is) |
 | `CIRRUS_AUTHENTIK_URL` | `http://authentik-server.cc-office.svc.cluster.local`, where Cirrus reaches Authentik, for [organizations'](#organizations) people |
 | `CIRRUS_AUTHENTIK_PUBLIC_URL` | unset: nobody can be invited. Where people reach it, for an invitation's link. The installer sets `https://{values.domain.auth}` |
