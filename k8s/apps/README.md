@@ -109,6 +109,99 @@ Browsers load its icons and backgrounds straight from its bucket on
 `values.domain.storage`. Those links aren't signed, so the bucket
 allows anonymous reads of its objects, though not listing them.
 
+### Upgrading Authentik
+
+The package pins Authentik's chart (`packages.ts`), and the chart's
+version is the Authentik it runs: 2026.11.1. A newer installer that
+pins a newer one upgrades Authentik the next time the `authentik`
+package is run. Three things about that are Authentik's own rules, and
+worth knowing before running it.
+
+**One release line at a time.** Authentik's lines are named for their
+year and month (2026.5, 2026.8, 2026.11), and it only upgrades from
+one line to the next. A 2026.11 server pointed at a 2026.5 database
+exits as it starts, saying "Major version skips are not allowed", and
+changes nothing. The installer looks first: it reads the version off
+the running server's image and stops, before touching anything, when
+the pinned version can't be reached from it. A cluster on 2026.5 gets
+to 2026.11 through the newest 2026.8, by pinning that in its
+configuration for one run:
+
+```json
+"packages": { "authentik": { "enabled": true, "version": "2026.8.7" } }
+```
+
+```bash
+community-cloud run-bundle helm-charts server-1 cc.config.json --packages authentik
+```
+
+Then take the `version` out, and run the same command again for
+2026.11.1. Sign in between the two, to see the first went well. Each
+run replaces the server and worker pods. The old server goes on
+answering until the new one is ready, but the new pods migrate the
+database as they start, and the old server can fail on what it then
+finds: expect sign in to fail for a short spell in each run, a
+quarter of a minute on a small database, longer where Authentik has
+millions of events to re-index.
+
+**No way back but a backup.** Authentik migrates its database as it
+starts and can't migrate it down, so the version it was on won't run
+against it afterwards. The way back is a copy of the database from
+before. Nothing on the cluster takes one: `cc-postgres` has no backups
+yet. Take one by hand before each run:
+
+```bash
+primary=$(kubectl -n cc-office get pods -l cnpg.io/cluster=cc-postgres,cnpg.io/instanceRole=primary -o name)
+kubectl -n cc-office exec "$primary" -c postgres -- pg_dump -Fc -d authentik > authentik-before-upgrade.dump
+```
+
+To go back, stop Authentik, put the copy in place of the database, and
+install the version it came from:
+
+```bash
+kubectl -n cc-office scale deployment/authentik-server deployment/authentik-worker --replicas=0
+kubectl -n cc-office exec "$primary" -c postgres -- psql -c 'DROP DATABASE authentik' -c 'CREATE DATABASE authentik OWNER authentik'
+kubectl -n cc-office exec -i "$primary" -c postgres -- pg_restore --no-owner --role=authentik -d authentik < authentik-before-upgrade.dump
+```
+
+Then run the `authentik` package with the installer release that
+pinned the version the copy is from. Everything done in Authentik
+since the copy was taken is lost with it: accounts made, passwords
+changed, second factors set up. The dump holds password hashes and
+every client's secret, so keep it as carefully as the configuration.
+
+**Authentik puts its own blueprints back.** On an upgrade it applies
+the blueprints it ships with again, which sets the things they
+describe back to how Authentik makes them. The installer's blueprints
+are applied after the chart, in the same run, and set them back again.
+In between, a minute or so, the sign in page's title reads "Welcome to
+authentik!". Nothing else of the installer's is undone by it: going
+from 2026.5 to 2026.8 and from 2026.8 to 2026.11, the stages in the
+sign in flow, and what each application's client allows, were the same
+before the installer's blueprints were applied again as after. If the
+run stops between the chart and the blueprints, run the `authentik`
+package again.
+
+Two things the installer sets up for 2026.11, which won't start
+without them:
+
+- The address people reach it at, `https://<values.domain.auth>`, as
+  its base URL (`Authentik.values.yaml`). It fills the setting in only
+  while that is empty.
+- It takes the scheme and host of a request from the forwarding
+  headers only when the request comes from an address it trusts as a
+  proxy, and trusts the private ranges unless told otherwise. The
+  cluster Gateway reaches it from the pod network, which is inside
+  them with K3s's own `10.42.0.0/16`. A cluster whose `k3s.clusterCidr`
+  is outside 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16 has to name
+  it, as `authentik.listen.trusted_proxy_cidrs` in the values, or
+  Authentik takes every request for plain HTTP.
+
+Notifications for events in the moments before the step to 2026.11
+may not be sent: the tasks that send them, if still queued when the
+old worker stops, are in a shape the new one refuses. The events
+themselves are kept.
+
 ## Twenty CRM (`twenty/`)
 
 [Twenty](https://twenty.com) is an open-source CRM, deployed as a

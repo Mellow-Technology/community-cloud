@@ -47,6 +47,7 @@ import {
   buildApplyBrandingCommand,
   buildFixUsernamesCommand,
   buildRequireAuthentikCommand,
+  buildRequireUpgradePathCommand,
   buildVerifyAuthentikCommand,
   buildVerifyUsernamesCommand,
 } from "./Authentik.ts";
@@ -750,6 +751,12 @@ export function buildPackageCommands(
   // running with nothing anyone can sign in to it through
   if (authentik !== undefined || gate !== undefined) {
     commands.push(buildRequireAuthentikCommand(definition.name));
+  }
+
+  // Authentik's own: whether the one that's running can be upgraded
+  // to this one at all, said before anything of its is touched
+  if (definition.name === AUTHENTIK_PACKAGE && definition.version !== undefined) {
+    commands.push(buildRequireUpgradePathCommand(definition.version));
   }
 
   // What the chart needs to find already there. Authentik's database

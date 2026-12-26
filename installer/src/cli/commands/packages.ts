@@ -375,9 +375,10 @@ const builtInPackages: PackageDefinition[] = [
     description: "Single sign on, for the applications and for the cluster itself",
     chart: { repo: "https://charts.goauthentik.io", name: "authentik" },
     // Pinned. Authentik migrates its database on start and has no way
-    // back, so an upgrade should be one somebody chose. The last chart
-    // of its line; Authentik.values.yaml has it run a later Authentik.
-    version: "2026.5.6",
+    // back, so an upgrade should be one somebody chose. It also only
+    // upgrades one release line at a time: k8s/apps/README.md,
+    // "Upgrading Authentik", has what a cluster on an older line does.
+    version: "2026.11.1",
     namespace: "cc-office",
     valuesFile: "embed://apps/authentik/Authentik.values.yaml",
 

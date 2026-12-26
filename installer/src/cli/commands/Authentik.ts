@@ -180,27 +180,108 @@ export function buildRequireAuthentikCommand(owner: string): CommandSpec {
   };
 }
 
+// The chart names its server after the release too. Its image is how
+// the Authentik that's running is known before anything is changed.
+export const AUTHENTIK_SERVER = "authentik-server";
+
+// Authentik upgrades one release line at a time and refuses to start
+// on a database from further back: each line here, and the only older
+// line it can be reached from. A line that isn't here isn't checked,
+// so add the next one with the version that pins it (packages.ts).
+export const AUTHENTIK_UPGRADES_FROM: Record<string, string> = {
+  "2026.8": "2026.5",
+  "2026.11": "2026.8",
+};
+
+/**
+ * A release line as one number that sorts, in shell arithmetic: the
+ * year times a hundred, plus the month.
+ *
+ * @param line such as "2026.11"
+ * @returns
+ */
+function lineNumber(line: string): string {
+  const [year, month] = line.split(".");
+
+  return `$(( ${year} * 100 + ${month} ))`;
+}
+
+/**
+ * Check the Authentik that's running can be upgraded to the one about
+ * to be installed, before anything is changed.
+ *
+ * Authentik won't skip a release line. A new server pointed at a
+ * database from two lines back exits as it starts, and since the old
+ * pods are only replaced once new ones are ready, what the person
+ * running the install would see is the chart waiting until it gives
+ * up, with the reason in a pod's log. This says it in so many words
+ * instead, with what to do. Going back a line is refused too:
+ * Authentik has no way to migrate its database down.
+ *
+ * Asked of the server's image, not of Authentik itself, so it answers
+ * when Authentik is down. An image whose tag isn't a version is let
+ * through, since somebody chose it.
+ *
+ * @param version the chart version about to be installed
+ * @returns
+ */
+export function buildRequireUpgradePathCommand(version: string): CommandSpec {
+  const line = version.split(".").slice(0, 2).join(".");
+  const from = AUTHENTIK_UPGRADES_FROM[line];
+
+  return {
+    name: "require-authentik-upgrade-path",
+    description: `Check the Authentik that's running can be upgraded to ${version}`,
+    purpose: CommandPurpose.Require,
+    runOn: CommandTarget.ControlPlane,
+    env: buildKubeEnv,
+    command: [
+      `image=$(kubectl -n ${AUTHENTIK_NAMESPACE} get deployment ${AUTHENTIK_SERVER} -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null)`,
+      `[ -n "$image" ] || { echo "Authentik isn't installed yet, so there's nothing to upgrade from"; exit 0; }`,
+      'running="${image##*:}"',
+      `case "$running" in [0-9][0-9][0-9][0-9].[0-9]*.[0-9]*) ;; *) echo "Authentik is running $image, which doesn't say its version, so the way to ${version} isn't checked"; exit 0 ;; esac`,
+      'has=$(( $(echo "$running" | cut -d. -f1) * 100 + $(echo "$running" | cut -d. -f2) ))',
+      `[ "$has" -le ${lineNumber(line)} ] || { echo "Authentik is running $running, which is newer than the ${version} this would install, and Authentik can't migrate its database back. Pin the version it's on, packages.authentik.version in the configuration, or restore a backup of its database from before it was upgraded." >&2; exit 1; }`,
+      ...(from !== undefined
+        ? [
+            `[ "$has" -ge ${lineNumber(from)} ] || { echo "Authentik is running $running, and ${version} can only be reached from ${from}: Authentik upgrades one release line at a time and won't start on a database from further back. Install the newest ${from} release first, by setting packages.authentik.version to it in the configuration and running the authentik package, then take that out and run it again. k8s/apps/README.md has the steps under \\"Upgrading Authentik\\"." >&2; exit 1; }`,
+          ]
+        : []),
+      `echo "Authentik $running can be upgraded to ${version}"`,
+    ],
+    output: OutputType.Raw,
+  };
+}
+
 // Run in the worker by "ak shell": stop people renaming themselves,
-// and print how many tenants that changed. It's a setting of each
-// tenant, of which a stock Authentik has one.
+// and print how many rows that changed.
 //
-// Where the setting lives is Authentik's own business and has moved
-// before: this is right for the 2026.5 the authentik package pins, and
-// 2026.11 keeps it somewhere else. An Authentik it can't be read from
-// is said to be that, not passed.
+// Where the setting lives is Authentik's own business and has moved:
+// 2026.11 keeps it with the rest of its system settings, and before
+// that it was a setting of each tenant, of which a stock Authentik
+// had one. Both are looked for, newest first, because a cluster on its
+// way to the pinned version passes through 2026.8 with this installer
+// (k8s/apps/README.md, "Upgrading Authentik"). An Authentik it can't
+// be read from is said to be that, not passed.
+const FIND_USERNAME_SETTING = [
+  "try:",
+  "    from authentik.admin.models import SystemSettings as Settings",
+  "except ImportError:",
+  "    from authentik.tenants.models import Tenant as Settings",
+];
+
 const FIX_USERNAMES = [
-  "from authentik.tenants.models import Tenant",
-  "print(Tenant.objects.filter(default_user_change_username=True).update(default_user_change_username=False))",
+  ...FIND_USERNAME_SETTING,
+  "print(Settings.objects.filter(default_user_change_username=True).update(default_user_change_username=False))",
 ].join("\n");
 
-// Exits 1 when any tenant lets people rename themselves
-// and 2 when this Authentik doesn't keep the setting where it's looked
-// for
+// Exits 1 when people are let rename themselves and 2 when this
+// Authentik doesn't keep the setting where it's looked for
 const CHECK_USERNAMES = [
   "import sys",
   "try:",
-  "    from authentik.tenants.models import Tenant",
-  "    allowed = Tenant.objects.filter(default_user_change_username=True).exists()",
+  ...FIND_USERNAME_SETTING.map((line) => `    ${line}`),
+  "    allowed = Settings.objects.filter(default_user_change_username=True).exists()",
   "except Exception:",
   "    sys.exit(2)",
   "sys.exit(1 if allowed else 0)",
