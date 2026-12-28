@@ -71,6 +71,7 @@ use crate::error::Result;
 use crate::naming::{builds_namespace, short_hash};
 use crate::offerings::policy::CILIUM_NETWORK_POLICY;
 use crate::resources::{self, is_not_found};
+use crate::settings::Settings;
 
 /// The builder, its runner's registration, and its scripts.
 pub const BUILDER: &str = "cirrus-builder";
@@ -114,9 +115,32 @@ const RUNC_WRAPPER: &str = include_str!("builder/runc-nokeyring");
 const RUNNER_CONFIG: &str = include_str!("builder/config.yaml");
 const BUILDKIT_CONFIG: &str = include_str!("builder/buildkitd.toml");
 
-// The most BuildKit's cache may take of the node's disk. It trims to
-// 15 GB itself (builder/buildkitd.toml); this is the hard stop.
-pub const CACHE_LIMIT: &str = "20Gi";
+// What a build may take of the node's disk unless the cluster says
+// otherwise, in GiB: enough for an ordinary image with its layers kept
+// for the next build, on a node with a small disk
+pub const DEFAULT_CACHE_GIB: u32 = 20;
+
+// The least that leaves BuildKit room over what it always keeps
+// (builder/buildkitd.toml), so a smaller figure is taken as a mistake
+pub const LEAST_CACHE_GIB: u32 = 10;
+
+/// The hard stop on a build's disk, as Kubernetes writes a size: the
+/// kubelet evicts the pod that goes over it.
+///
+/// @param gib
+/// @returns
+pub fn cache_limit(gib: u32) -> String {
+    format!("{gib}Gi")
+}
+
+/// BuildKit's settings, with what it trims its cache to: three
+/// quarters of the limit, so what earlier builds left never fills it.
+///
+/// @param gib
+/// @returns
+pub fn buildkit_config(gib: u32) -> String {
+    BUILDKIT_CONFIG.replace("@TRIM@", &(u64::from(gib) * 3 / 4).to_string())
+}
 
 /// Where a builder runs, and how.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -247,7 +271,7 @@ fn copied(secret: &Secret, namespace: &str) -> Secret {
 }
 
 /// The scripts and the runner's settings.
-pub fn config_map(namespace: &str) -> ConfigMap {
+pub fn config_map(namespace: &str, cache_gib: u32) -> ConfigMap {
     ConfigMap {
         metadata: ObjectMeta {
             name: Some(BUILDER.to_string()),
@@ -259,7 +283,7 @@ pub fn config_map(namespace: &str) -> ConfigMap {
             ("cc-build".to_string(), CC_BUILD.to_string()),
             ("runc-nokeyring".to_string(), RUNC_WRAPPER.to_string()),
             ("config.yaml".to_string(), RUNNER_CONFIG.to_string()),
-            ("buildkitd.toml".to_string(), BUILDKIT_CONFIG.to_string()),
+            ("buildkitd.toml".to_string(), buildkit_config(cache_gib)),
         ])),
         ..Default::default()
     }
@@ -290,8 +314,9 @@ pub(super) fn quantities(pairs: &[(&str, &str)]) -> BTreeMap<String, Quantity> {
 }
 
 /// The builder's Deployment.
-pub fn deployment(namespace: &str, forge: &BuiltinForgejo, placement: &Placement) -> Deployment {
-    let scripts_hash = short_hash(&format!("{CC_BUILD}{RUNC_WRAPPER}{RUNNER_CONFIG}{BUILDKIT_CONFIG}"), 12);
+pub fn deployment(namespace: &str, forge: &BuiltinForgejo, placement: &Placement, cache_gib: u32) -> Deployment {
+    let buildkit = buildkit_config(cache_gib);
+    let scripts_hash = short_hash(&format!("{CC_BUILD}{RUNC_WRAPPER}{RUNNER_CONFIG}{buildkit}"), 12);
     let app_armor = if placement.profile {
         AppArmorProfile {
             type_: "Localhost".to_string(),
@@ -438,7 +463,7 @@ pub fn deployment(namespace: &str, forge: &BuiltinForgejo, placement: &Placement
             Volume {
                 name: "state".to_string(),
                 empty_dir: Some(EmptyDirVolumeSource {
-                    size_limit: Some(Quantity(CACHE_LIMIT.to_string())),
+                    size_limit: Some(Quantity(cache_limit(cache_gib))),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -715,13 +740,14 @@ pub async fn ensure(
     org: &str,
     forge: &BuiltinForgejo,
     admin: &Forgejo,
-    policies: bool,
-    s3_endpoint: &str,
+    settings: &Settings,
 ) -> Result<BuildsReport> {
+    let policies = settings.builder_policies;
+    let cache_gib = settings.build_cache_gib;
     let apply = PatchParams::apply("cirrus").force();
 
     // Its own namespace, first, and what it may reach
-    let (builds, placed) = ensure_namespace(client, namespace, policies, s3_endpoint).await?;
+    let (builds, placed) = ensure_namespace(client, namespace, policies, &settings.s3_endpoint).await?;
     let (forgejo_namespace, port) = service_address(&forge.api_url).ok_or_else(|| {
         crate::error::Error::Config(format!(
             "the cluster's Forgejo is recorded at {}, which isn't a Service's address, so its builder can't be let through to it",
@@ -769,11 +795,15 @@ pub async fn ensure(
     }
 
     Api::<ConfigMap>::namespaced(client.clone(), &builds)
-        .patch(BUILDER, &apply, &Patch::Apply(&config_map(&builds)))
+        .patch(BUILDER, &apply, &Patch::Apply(&config_map(&builds, cache_gib)))
         .await?;
     let deployments = Api::<Deployment>::namespaced(client.clone(), &builds);
     let applied = deployments
-        .patch(BUILDER, &apply, &Patch::Apply(&deployment(&builds, forge, &placed)))
+        .patch(
+            BUILDER,
+            &apply,
+            &Patch::Apply(&deployment(&builds, forge, &placed, cache_gib)),
+        )
         .await?;
 
     // The builder from before it moved, now that its replacement is
@@ -944,6 +974,7 @@ mod tests {
                 build_nodes: false,
                 profile: false,
             },
+            DEFAULT_CACHE_GIB,
         );
         let pod = shared.spec.unwrap().template.spec.unwrap();
         assert_eq!(pod.host_users, Some(false));
@@ -983,6 +1014,7 @@ mod tests {
                 build_nodes: false,
                 profile: false,
             },
+            DEFAULT_CACHE_GIB,
         )
         .spec
         .unwrap()
@@ -995,16 +1027,62 @@ mod tests {
             .into_iter()
             .find(|volume| volume.name == "state")
             .unwrap();
-        assert_eq!(
-            state.empty_dir.unwrap().size_limit,
-            Some(Quantity(CACHE_LIMIT.to_string()))
-        );
-        let settings = config_map("team").data.unwrap();
+        assert_eq!(state.empty_dir.unwrap().size_limit, Some(Quantity("20Gi".to_string())));
+        let settings = config_map("team", DEFAULT_CACHE_GIB).data.unwrap();
         let toml = &settings["buildkitd.toml"];
         assert!(
             toml.contains("gc = true") && toml.contains("maxUsedSpace = \"15GB\""),
             "{toml}"
         );
+    }
+
+    #[test]
+    fn a_cluster_that_gives_builds_more_disk_has_the_limit_and_the_trim_follow() {
+        let pod = deployment(
+            "team",
+            &forge(),
+            &Placement {
+                build_nodes: false,
+                profile: false,
+            },
+            60,
+        )
+        .spec
+        .unwrap()
+        .template
+        .spec
+        .unwrap();
+        let state = pod
+            .volumes
+            .unwrap()
+            .into_iter()
+            .find(|volume| volume.name == "state")
+            .unwrap();
+        assert_eq!(state.empty_dir.unwrap().size_limit, Some(Quantity("60Gi".to_string())));
+        let toml = buildkit_config(60);
+        assert!(toml.contains("maxUsedSpace = \"45GB\""), "{toml}");
+        assert!(!toml.contains("@TRIM@"));
+        // What BuildKit reads has to stay TOML whatever the figure
+        toml::from_str::<toml::Value>(&toml).unwrap();
+        // A builder restarts for it: its stamp covers the settings
+        let stamp = |gib| {
+            deployment(
+                "team",
+                &forge(),
+                &Placement {
+                    build_nodes: false,
+                    profile: false,
+                },
+                gib,
+            )
+            .spec
+            .unwrap()
+            .template
+            .metadata
+            .unwrap()
+            .annotations
+        };
+        assert_ne!(stamp(20), stamp(60));
     }
 
     #[test]
@@ -1016,6 +1094,7 @@ mod tests {
                 build_nodes: true,
                 profile: true,
             },
+            DEFAULT_CACHE_GIB,
         );
         let pod = kept.spec.unwrap().template.spec.unwrap();
         assert_eq!(

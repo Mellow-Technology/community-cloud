@@ -34,7 +34,7 @@ import { AFFINITIES, getPlacement } from "../util/placement.ts";
 import { findHomeProblems, findObjectStorageWarnings, getObjectStorageShape } from "../util/objectStorage.ts";
 import { checkMailConfig, getMailSecurity, getNamespaceMail } from "../util/mail.ts";
 import { checkDnsConfig } from "../util/dns.ts";
-import { DEFAULT_HOSTNAME_OWNERSHIP, HOSTNAME_OWNERSHIP } from "../util/template.ts";
+import { DEFAULT_HOSTNAME_OWNERSHIP, HOSTNAME_OWNERSHIP, LEAST_BUILD_CACHE_GIB } from "../util/template.ts";
 import { checkProjectSendConfig } from "../util/projectsend.ts";
 import { checkTwentyConfig } from "../util/twenty.ts";
 import { checkSchema } from "../util/configSchema.ts";
@@ -399,6 +399,13 @@ export function checkConfiguration(config: CloudConfig): Problem[] {
   const ownership = raw.values?.hostnameOwnership ?? DEFAULT_HOSTNAME_OWNERSHIP;
   if (!HOSTNAME_OWNERSHIP.includes(ownership)) {
     say(`"values.hostnameOwnership" is ${JSON.stringify(ownership)}, where it can be ${HOSTNAME_OWNERSHIP.map((each) => `"${each}"`).join(", ")}.`);
+  }
+
+  // Cirrus takes anything but a whole number of at least this as its
+  // default, so a size written "60Gi" would quietly change nothing
+  const buildCache = raw.values?.buildCacheGib;
+  if (buildCache !== undefined && !(Number.isInteger(buildCache) && buildCache >= LEAST_BUILD_CACHE_GIB)) {
+    say(`"values.buildCacheGib" is ${JSON.stringify(buildCache)}, where it is a whole number of GiB, ${LEAST_BUILD_CACHE_GIB} or more, such as 60.`);
   }
 
   return problems;

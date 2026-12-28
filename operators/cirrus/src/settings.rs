@@ -84,6 +84,11 @@ pub struct Settings {
     /// build can reach (forge/builder.rs). On unless
     /// CIRRUS_BUILDER_POLICIES is "false".
     pub builder_policies: bool,
+    /// How much of a node's disk one build may take, in GiB
+    /// (forge/builder.rs): CIRRUS_BUILD_CACHE_GIB. An image with large
+    /// layers, as one carrying a GPU's libraries has, needs more than
+    /// the default.
+    pub build_cache_gib: u32,
     /// Whether hooks are still taken at the addresses they had before
     /// addresses were five random words (webhook.rs)
     pub old_hook_addresses: bool,
@@ -230,6 +235,7 @@ impl Default for Settings {
                 .map(str::to_string)
                 .collect(),
             builder_policies: true,
+            build_cache_gib: crate::forge::builder::DEFAULT_CACHE_GIB,
             // On, until nothing is delivered to them any more: turning
             // them off is the step before taking them out
             old_hook_addresses: true,
@@ -347,6 +353,8 @@ impl Settings {
                 .unwrap_or(defaults.namespace_policies),
             trusted_namespaces: list("CIRRUS_TRUSTED_NAMESPACES", trusted),
             builder_policies: switch("CIRRUS_BUILDER_POLICIES", defaults.builder_policies),
+            build_cache_gib: build_cache_gib(env::var("CIRRUS_BUILD_CACHE_GIB").ok().as_deref())
+                .unwrap_or(defaults.build_cache_gib),
             old_hook_addresses: switch("CIRRUS_OLD_HOOK_ADDRESSES", defaults.old_hook_addresses),
             hostname_ownership: env::var("CIRRUS_HOSTNAME_OWNERSHIP")
                 .map(|v| HostnameOwnership::parse(&v))
@@ -442,9 +450,37 @@ impl Settings {
     }
 }
 
+/// How much disk a build gets, from what CIRRUS_BUILD_CACHE_GIB holds:
+/// a whole number of GiB. Anything else, and a figure too small for
+/// BuildKit to work in, is no answer, so the default stands in place of
+/// a builder that can't build.
+///
+/// @param value
+/// @returns
+fn build_cache_gib(value: Option<&str>) -> Option<u32> {
+    value?
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|gib| *gib >= crate::forge::builder::LEAST_CACHE_GIB)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_build_s_disk_is_a_whole_number_of_gib_and_anything_else_is_the_default() {
+        assert_eq!(build_cache_gib(Some("60")), Some(60));
+        assert_eq!(build_cache_gib(Some(" 40 ")), Some(40));
+        assert_eq!(build_cache_gib(Some("10")), Some(10));
+        // Too small for BuildKit, a size as Kubernetes writes one, nothing
+        for wrong in ["9", "0", "60Gi", "-5", "", "lots"] {
+            assert_eq!(build_cache_gib(Some(wrong)), None, "{wrong}");
+        }
+        assert_eq!(build_cache_gib(None), None);
+        assert_eq!(Settings::default().build_cache_gib, 20);
+    }
 
     #[test]
     fn a_resolver_is_an_address_with_or_without_a_port() {

@@ -106,6 +106,13 @@ spec:
             - name: CIRRUS_OUTBOUND_ALLOW
               value: "{{ .Values.cirrusOutboundAllow }}"
 {{ end }}
+{{ if .Values.buildCacheGib }}
+            # How much of a node's disk one build may take, in GiB. An
+            # image with very large layers needs more than Cirrus's own
+            # 20 (operators/cirrus/src/forge/builder.rs)
+            - name: CIRRUS_BUILD_CACHE_GIB
+              value: "{{ .Values.buildCacheGib }}"
+{{ end }}
             - name: RUST_LOG
               value: info
           readinessProbe:

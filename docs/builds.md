@@ -50,7 +50,8 @@ namespace instead:
 - it's labelled `privileged`;
 - it's owned by the namespace it builds for, and goes when that does;
 - it isn't under that namespace's quota. The builder's own limits apply:
-  4 GiB of memory for BuildKit, and 20 GiB of cache.
+  4 GiB of memory for BuildKit, and 20 GiB of disk unless the cluster
+  gives builds more.
 
 A builder made before this, in the namespace itself, is moved by
 Cirrus. Its runner registration is carried over, so it isn't registered
@@ -60,6 +61,27 @@ BuildKit's cache is on the builder's node, in a directory limited to
 20 GiB. BuildKit trims it to about 15 GB itself, and sooner if the node's
 disk drops below 5 GB free, so builds stay quick without the cache
 filling the node.
+
+### A build that needs more disk
+
+The limit is on everything one build writes: each stage's layers, the
+image being put together, and the compressed copy that is pushed.
+BuildKit can trim what earlier builds left, not what a build is using,
+so a single build that needs more than the limit is evicted by its
+node. On GitLab the job ends with a system failure and no error from
+the build; the builds namespace's events say `Usage of EmptyDir volume
+"buildkit" exceeds the limit`. An image holding a GPU's libraries is
+the usual case: the Python environment is several GiB, and a
+multi-stage Dockerfile holds it once in the stage that installs it and
+again in the stage it's copied to.
+
+`values.buildCacheGib` in the cluster's configuration raises the limit
+for every builder (`CIRRUS_BUILD_CACHE_GIB` on Cirrus), and the figure
+BuildKit trims to follows at three quarters of it. Cirrus rewrites each
+builder's settings when it restarts with the new value. It's a limit,
+not a reservation: nothing is set aside, and every build running at
+once on a node may take that much, so keep it well under the smallest
+disk builds run on.
 
 ## The risk
 
@@ -280,6 +302,7 @@ pod that runs every build in its namespace.
 | The runner's token | readable by a build | not in a job's pod |
 | BuildKit's cache | on the builder's node | in the project's registry, at `<image>/cache` |
 | Limits | 4 GiB memory, 20 GiB cache | 4 GiB memory and 20 GiB disk for each job |
+| With `values.buildCacheGib` | that much cache | that much disk for each job |
 
 So one project's build can't reach another's on GitLab, where on
 Forgejo the builds of one namespace share a pod. The risk is otherwise

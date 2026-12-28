@@ -52,6 +52,15 @@ hostnameOwnership: "report"
 # is allowed.
 # cirrusOutboundAllow: "gitlab.lan, 10.20.0.0/16"
 
+# How much of a node's disk one image build may take, in GiB: the
+# layers it makes, and on the cluster's own forge the ones it keeps for
+# next time. A build that goes over is stopped by its node. Left out,
+# it is 20, which suits ordinary images; one carrying a GPU's libraries
+# or model files can need several times that. Every build running at
+# once on a node may take this much, so keep it well under the smallest
+# disk builds run on.
+# buildCacheGib: 60
+
 # -------------------------------------------------------------------
 # Domains
 # -------------------------------------------------------------------
