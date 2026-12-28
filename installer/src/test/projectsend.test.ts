@@ -24,7 +24,7 @@ import { MAIL_SECRET } from "../util/mail.ts";
 import {
   buildProjectSendValues,
   checkProjectSendConfig,
-  getProjectSendAiConnector,
+  getProjectSendOauthRegistration,
   getProjectSendStorage,
 } from "../util/projectsend.ts";
 import { renderInstallerFile } from "../util/template.ts";
@@ -78,7 +78,12 @@ describe("where ProjectSend keeps its files", () => {
   it("is a volume unless the configuration says a bucket", () => {
     assert.equal(getProjectSendStorage({}), "local");
     assert.equal(getProjectSendStorage({ values: { projectsend: { storage: "s3" } } }), "s3");
-    assert.deepEqual(buildProjectSendValues({}), { storage: "local", s3: false, aiConnector: false });
+    assert.deepEqual(buildProjectSendValues({}), {
+      storage: "local",
+      s3: false,
+      oauthRegistration: false,
+      registrationClosed: true,
+    });
     assert.equal(buildProjectSendValues({ values: { projectsend: { storage: "s3" } } })["s3"], true);
   });
 
@@ -235,41 +240,83 @@ describe("ProjectSend's provisioning script", () => {
   });
 });
 
-describe("ProjectSend's AI assistant connector", () => {
-  const ON = { projectsend: { aiConnector: true } };
+describe("ProjectSend's open client registration", () => {
+  /**
+   * The rules of ProjectSend's HTTPS route.
+   */
+  async function rules(overrides: Record<string, unknown> = {}): Promise<any[]> {
+    const documents = await render(overrides, "embed://apps/projectsend/ProjectSend.network.yaml");
+    return documents.find((document) => document.kind === "HTTPRoute" && document.metadata.name === "projectsend").spec
+      .rules;
+  }
 
-  it("is off unless the configuration asks for it", () => {
-    assert.equal(getProjectSendAiConnector({}), false);
-    assert.equal(getProjectSendAiConnector({ values: { projectsend: { aiConnector: false } } }), false);
-    assert.equal(getProjectSendAiConnector({ values: { projectsend: { aiConnector: true } } }), true);
-    assert.equal(buildProjectSendValues({})["aiConnector"], false);
+  it("is closed unless the configuration asks for it", () => {
+    assert.equal(getProjectSendOauthRegistration({}), false);
+    assert.equal(getProjectSendOauthRegistration({ values: { projectsend: { oauthRegistration: true } } }), true);
+    assert.equal(buildProjectSendValues({ values: { projectsend: { oauthRegistration: true } } })["registrationClosed"], false);
   });
 
   it("is refused as anything but true or false", () => {
-    // "false" in quotes is truthy to a template, and would switch it on
-    assert.throws(() => getProjectSendAiConnector({ values: { projectsend: { aiConnector: "false" } } }), /true or false/);
-    assert.match(checkProjectSendConfig({ values: { projectsend: { aiConnector: "yes" } } }, [])[0]!, /aiConnector/);
+    // "false" in quotes would be taken for yes by anything testing it
+    assert.throws(
+      () => getProjectSendOauthRegistration({ values: { projectsend: { oauthRegistration: "false" } } }),
+      /true or false/,
+    );
+    assert.match(checkProjectSendConfig({ values: { projectsend: { oauthRegistration: "no" } } }, [])[0]!, /oauthRegistration/);
   });
 
-  it("reaches the provisioning script, which writes it on every start", async () => {
-    const [off] = await render({}, "embed://apps/projectsend/ProjectSend.config.yaml");
-    const [on] = await render(ON, "embed://apps/projectsend/ProjectSend.config.yaml");
-    assert.equal(off.data.CC_AI_CONNECTOR, "off");
-    assert.equal(on.data.CC_AI_CONNECTOR, "on");
-
-    const [provision] = await render({}, "embed://apps/projectsend/ProjectSend.provision.yaml");
-    const php: string = provision.data["provision.php"];
-    assert.match(php, /set\(Setting::AiConnectorEnabled, \$connector\)/);
-    // Not inside the "first time only" block: an installation made
-    // before this has to be switched off too
-    assert.ok(php.indexOf("AiConnectorEnabled, $connector") > php.lastIndexOf("if ($first)"));
+  it("is closed before the rule that sends everything to ProjectSend", async () => {
+    const [closed, everything] = await rules();
+    assert.equal((await rules()).length, 2);
+    assert.equal(closed.matches[0].path.type, "RegularExpression");
+    assert.equal(closed.filters[0].urlRewrite.path.replaceFullPath, "/oauth/mcp/registration-is-closed");
+    assert.deepEqual(closed.backendRefs, everything.backendRefs);
+    assert.deepEqual(everything.matches[0].path, { type: "PathPrefix", value: "/" });
   });
 
-  it("replaces the pod when it changes, since only a starting pod provisions", async () => {
-    const annotation = async (overrides: Record<string, unknown>) =>
-      (await deployment(overrides)).spec.template.metadata.annotations["community-cloud/ai-connector"];
-    assert.equal(await annotation({}), "off");
-    assert.equal(await annotation(ON), "on");
+  it("is closed however the address is spelt, and the rest of the connector isn't", async () => {
+    // The Gateway matches the whole path, after undoing "." and ".."
+    // and the encoding of letters, but not of slashes. Every spelling
+    // here that's closed reached ProjectSend's handler when it was
+    // tried against the image; the last two didn't, and aren't.
+    const pattern = (await rules())[0].matches[0].path.value as string;
+    assert.ok(pattern.startsWith("(?i)"));
+    const whole = new RegExp(`^${pattern.slice("(?i)".length)}$`, "i");
+
+    for (const path of [
+      "/oauth/mcp/register",
+      "/oauth/mcp/register/",
+      "/oauth/mcp/register//",
+      "/index.php/oauth/mcp/register",
+      "/index.php/oauth/mcp/register/",
+      "/oauth/mcp%2Fregister",
+      "/oauth/mcp%2fregister",
+      "/oauth%2Fmcp%2Fregister",
+      "/oauth/mcp/register%2F",
+      "/OAuth/MCP/Register",
+    ]) {
+      assert.ok(whole.test(path), `${path} isn't closed`);
+    }
+    for (const path of [
+      "/oauth/mcp/token",
+      "/oauth/mcp/revoke",
+      "/oauth/mcp/authorize",
+      "/oauth/mcp/registered",
+      "/oauth/mcp/registration-is-closed",
+      "/mcp",
+      "/.well-known/oauth-authorization-server",
+      "/login",
+      "/oauth/mcp%252Fregister",
+      "/oauth/mcp%5Cregister",
+    ]) {
+      assert.ok(!whole.test(path), `${path} is closed`);
+    }
+  });
+
+  it("is left open when asked for", async () => {
+    const open = await rules({ projectsend: { oauthRegistration: true } });
+    assert.equal(open.length, 1);
+    assert.deepEqual(open[0].matches[0].path, { type: "PathPrefix", value: "/" });
   });
 });
 

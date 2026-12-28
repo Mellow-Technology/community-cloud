@@ -14,13 +14,16 @@
  * or false, and preflight refuses anything but the two names rather
  * than have a typo quietly mean the volume.
  *
- * And whether it offers its AI assistant connector, under
- * "values.projectsend.aiConnector". ProjectSend ships with it on, and
- * part of it is an address where anyone on the internet can register
- * an OAuth client without signing in. That's how the protocol means a
- * connector to be found, and it's also a write into the database that
- * nobody asked for, by whoever finds the hostname. So an installation
- * here has it off until the configuration says it's wanted.
+ * And whether it takes OAuth clients from anyone, under
+ * "values.projectsend.oauthRegistration". Its AI assistant connector
+ * answers POST /oauth/mcp/register without a sign in, as Twenty's does
+ * (see twenty.ts, which has the reasoning), and its only setting for
+ * that is the connector's own, which takes the connector away with it.
+ * So the connector stays, and the address is closed at the Gateway
+ * (see k8s/apps/projectsend/ProjectSend.network.yaml) unless the
+ * configuration asks for it. Closed, an assistant connects by naming
+ * itself with the address of a client metadata document, which
+ * ProjectSend reads when someone signed in is asked to approve it.
  */
 
 export enum ProjectSendStorage {
@@ -55,21 +58,21 @@ export function getProjectSendStorage(rawConfig: any): ProjectSendStorage {
 }
 
 /**
- * Whether the configuration asks for ProjectSend's AI assistant
- * connector, which is off unless it says true.
+ * Whether the configuration asks for ProjectSend's open client
+ * registration, which is closed unless it says true.
  *
  * @param rawConfig
  * @returns
  */
-export function getProjectSendAiConnector(rawConfig: any): boolean {
-  const wanted = rawConfig?.values?.projectsend?.aiConnector ?? rawConfig?.projectsend?.aiConnector;
+export function getProjectSendOauthRegistration(rawConfig: any): boolean {
+  const wanted = rawConfig?.values?.projectsend?.oauthRegistration ?? rawConfig?.projectsend?.oauthRegistration;
 
   if (wanted === undefined || wanted === null) {
     return false;
   }
 
   if (typeof wanted !== "boolean") {
-    throw new Error(`"values.projectsend.aiConnector" is ${JSON.stringify(wanted)}, and has to be true or false.`);
+    throw new Error(`"values.projectsend.oauthRegistration" is ${JSON.stringify(wanted)}, and has to be true or false.`);
   }
 
   return wanted;
@@ -87,11 +90,14 @@ export function buildProjectSendValues(rawConfig: any): Record<string, any> {
   const configured = rawConfig?.values?.projectsend ?? rawConfig?.projectsend ?? {};
   const storage = getProjectSendStorage(rawConfig);
 
+  const oauthRegistration = getProjectSendOauthRegistration(rawConfig);
+
   return {
     ...configured,
     storage,
     s3: storage === ProjectSendStorage.S3,
-    aiConnector: getProjectSendAiConnector(rawConfig),
+    oauthRegistration,
+    registrationClosed: !oauthRegistration,
   };
 }
 
@@ -110,7 +116,7 @@ export function checkProjectSendConfig(rawConfig: any, enabled: string[]): strin
   let storage: ProjectSendStorage;
   try {
     storage = getProjectSendStorage(rawConfig);
-    getProjectSendAiConnector(rawConfig);
+    getProjectSendOauthRegistration(rawConfig);
   } catch (error: any) {
     return [error.message];
   }

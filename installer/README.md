@@ -943,12 +943,12 @@ one of two places, chosen with `values.projectsend.storage`:
   link signed for the bucket, so it talks to SeaweedFS on
   `values.domain.storage`, where a browser can follow the link.
 
-Its AI assistant connector is switched off, since with it comes an
-address anyone can register an OAuth client at.
-`values.projectsend.aiConnector: true` switches it on. Twenty has the
-same kind of address and no switch, so the Gateway closes it unless
+ProjectSend and Twenty each have an address where anyone can register
+an OAuth client without signing in, for AI assistants to introduce
+themselves at. The Gateway closes both, unless
+`values.projectsend.oauthRegistration` or
 `values.twenty.oauthRegistration` is `true`. `k8s/apps/README.md` says
-what each closes.
+what closing each leaves working.
   Preflight checks that `seaweedfs` is enabled and that hostname is
   set.
 
@@ -1251,7 +1251,7 @@ would have been worked out:
 | `storageControllerReplicas` | How many TopoLVM controllers run: one per `storage-local` node, at least 1 and at most 2. They insist on separate nodes, so a replica with no node of its own never schedules and the install waits for it forever. Set it to run more on a larger cluster. |
 | `mail` | [`smtp`](#smtp), for the namespace being rendered. |
 | `databaseVolumeSize`, `objectStorageVolumeSize`, `mariadbVolumeSize`, `clickhouseVolumeSize`, `projectsendVolumeSize`, `forgejoVolumeSize` | `storage.allocations`: `databaseGb` (30 by default), `objectStorageGb` (50), `mariadbGb` (10), `clickhouseGb` (10), `projectsendGb` (50) and `forgejoGb` (20). |
-| `projectsend` | `projectsend.storage`, `local` unless it's `s3`, and `projectsend.s3` for the manifests to test. `projectsend.aiConnector`, `false` unless it's `true`: whether ProjectSend offers its AI assistant connector, and the open client registration that comes with it. |
+| `projectsend` | `projectsend.storage`, `local` unless it's `s3`, and `projectsend.s3` for the manifests to test. `projectsend.oauthRegistration`, `false` unless it's `true`: whether ProjectSend's `/oauth/mcp/register` is left open to anyone, and `projectsend.registrationClosed`, its opposite. |
 | `twenty` | `twenty.oauthRegistration`, `false` unless it's `true`: whether Twenty's `/oauth/register` is left open to anyone, and `twenty.registrationClosed`, its opposite, for the manifests to test. |
 | `objectStorage` | The cluster's S3 gateway: `endpoint`, `host` (`seaweed-s3.seaweedfs.svc:8333`) and `region`. |
 | `clusterAdminGroup` | `k8s-admins`, unless `values.clusterAdminGroup` names another `k8s-` group. |

@@ -54,6 +54,35 @@ spec:
   hostnames:
     - {{ .Values.domain.files }}
   rules:
+{{ if .Values.projectsend.registrationClosed }}
+    # ProjectSend's AI assistant connector lets anyone register an
+    # OAuth client at /oauth/mcp/register without signing in, as
+    # Twenty does (Twenty.network.yaml has the reasoning). Its only
+    # setting for that switches the whole connector off, so the
+    # connector is left and the address closed here, unless
+    # "values.projectsend.oauthRegistration" asks for it. A request for
+    # it is sent on as one for an address ProjectSend doesn't have, and
+    # gets its 404.
+    #
+    # The pattern is the whole path, and wider than Twenty's because
+    # ProjectSend's router takes more. Each of these reached the
+    # handler when tried: a slash on the end, /index.php in front, and
+    # %2F for any slash, which the Gateway passes on as written.
+    # Anything in front is taken, rather than /index.php by name.
+    - matches:
+        - path:
+            type: RegularExpression
+            value: "(?i).*(/|%2f)+oauth(/|%2f)+mcp(/|%2f)+register(/|%2f)*"
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplaceFullPath
+              replaceFullPath: /oauth/mcp/registration-is-closed
+      backendRefs:
+        - name: projectsend
+          port: 80
+{{ end }}
     - matches:
         - path:
             type: PathPrefix

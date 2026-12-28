@@ -598,13 +598,15 @@ and the bucket are kept in step on every start. Whether the sign in is
 on, and whether it makes accounts, are set the first time only, and
 are an administrator's to change after that.
 
-ProjectSend ships with its AI assistant connector switched on, and
-with it an address where anyone can register an OAuth client without
-signing in. The first container switches the connector off on every
-start, so every address of it answers 404, unless
-`values.projectsend.aiConnector` is `true`. That value is the place to
-ask for it: switched on from ProjectSend's admin page, it lasts until
-the pod next starts.
+ProjectSend's AI assistant connector lets anyone register an OAuth
+client at `/oauth/mcp/register` without signing in, as Twenty does. Its
+own setting for that switches the whole connector off, so the route
+closes the address and leaves the connector: a request for it, however
+it's spelt, gets ProjectSend's own 404. An assistant then connects by
+naming itself with the address of a client metadata document, which
+ProjectSend reads when someone signed in is asked to approve it.
+`values.projectsend.oauthRegistration` set to `true` leaves the
+address open to everyone.
 
 It signs in through Authentik with OpenID Connect, or with a password.
 The first administrator is made with `values.adminEmail` and the

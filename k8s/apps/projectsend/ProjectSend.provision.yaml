@@ -12,17 +12,14 @@
 # 2. points the OpenID Connect sign in at Authentik, with the client in
 #    the projectsend-oidc Secret;
 # 3. with "values.projectsend.storage" "s3", points uploads at the
-#    bucket, with its keys from projectsend-s3;
-# 4. switches the AI assistant connector off, or on with
-#    "values.projectsend.aiConnector".
+#    bucket, with its keys from projectsend-s3.
 #
 # Through ProjectSend's own models rather than SQL, so the client
 # secret and the bucket's key are encrypted with its application key
 # the way the admin pages would, and its caches of both are cleared.
 #
 # What's the installer's is kept in step on every start: the client's
-# ID, secret and issuer, the bucket, and whether the connector is
-# offered. What's an administrator's —
+# ID, secret and issuer, and the bucket. What's an administrator's —
 # whether the sign in is switched on, who it lets in — is only set the
 # first time, and left alone after.
 apiVersion: v1
@@ -65,8 +62,6 @@ data:
     use App\Modules\Identity\Social\SocialSettings;
     use App\Modules\Platform\Settings\ExternalStorageConfigApplier;
     use App\Modules\Platform\Settings\ExternalStorageSettings;
-    use App\Modules\Platform\Settings\Setting;
-    use App\Modules\Platform\Settings\Settings;
     use App\Modules\Platform\Settings\StorageProvider;
 
     // ProjectSend's application, booted as artisan boots it, without a
@@ -127,12 +122,3 @@ data:
         app(ExternalStorageConfigApplier::class)->flush();
         echo "projectsend: keeping files in the {$storage->bucket} bucket at {$storage->endpoint}\n";
     }
-
-    // The AI assistant connector, which ProjectSend ships switched on,
-    // and with it an address anyone can register an OAuth client at.
-    // The configuration's to say, on every start, so switching it on
-    // from the admin page lasts until the pod next starts: the place
-    // to ask for it is "values.projectsend.aiConnector".
-    $connector = $required('CC_AI_CONNECTOR') === 'on';
-    app(Settings::class)->set(Setting::AiConnectorEnabled, $connector);
-    echo 'projectsend: the AI assistant connector is '.($connector ? 'on' : 'off')."\n";

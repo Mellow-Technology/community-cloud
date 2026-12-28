@@ -52,14 +52,6 @@ spec:
         # starts with the new one. Nothing restarts it for a changed
         # ConfigMap or Secret otherwise.
         community-cloud/smtp: {{ .Values.mail.revision | quote }}
-        # And when the connector is switched on or off: the first
-        # container is what writes that, and it only runs as a pod
-        # starts
-{{ if .Values.projectsend.aiConnector }}
-        community-cloud/ai-connector: "on"
-{{ else }}
-        community-cloud/ai-connector: "off"
-{{ end }}
     spec:
       nodeSelector:
         node-role.kubernetes.io/worker: worker
