@@ -50,7 +50,7 @@ spec:
           # Pinned, so the operator and the CRD beside it move together.
           # Released from a cirrus-v<version> tag; see
           # .github/workflows/cirrus.yml.
-          image: ghcr.io/mellow-technology/cirrus:0.25.0
+          image: ghcr.io/mellow-technology/cirrus:0.26.0
           ports:
             - name: http
               containerPort: 8080
@@ -105,6 +105,13 @@ spec:
             # application's say-so (operators/cirrus/src/outbound.rs)
             - name: CIRRUS_OUTBOUND_ALLOW
               value: "{{ .Values.cirrusOutboundAllow }}"
+{{ end }}
+{{ if .Values.buildCacheGib }}
+            # How much of a node's disk one build may take, in GiB. An
+            # image with very large layers needs more than Cirrus's own
+            # 20 (operators/cirrus/src/forge/builder.rs)
+            - name: CIRRUS_BUILD_CACHE_GIB
+              value: "{{ .Values.buildCacheGib }}"
 {{ end }}
             - name: RUST_LOG
               value: info

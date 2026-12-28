@@ -1611,7 +1611,8 @@ A repository's workflow runs `cc-build` on it, which builds the
 Dockerfile and pushes the image tagged with the commit. The pod runs in a
 user namespace, under the default seccomp profile, with BuildKit's runc
 told not to make a keyring or use `pivot_root`. Its cache is limited
-to 20 GiB on the node, and BuildKit trims it to 15 GB
+to 20 GiB on the node unless `CIRRUS_BUILD_CACHE_GIB` says otherwise,
+and BuildKit trims it to three quarters of that
 (`src/forge/builder/buildkitd.toml`). It goes on nodes with the
 `build` role, under their `cc-buildkit` AppArmor profile, when the
 cluster has any. Otherwise it runs with AppArmor off. See
@@ -2166,6 +2167,7 @@ names the installer uses.
 | `CIRRUS_NAMESPACE_POLICIES` | `labelled`: a namespace labelled `network.community-cloud.technology/isolation: "on"` gets a CiliumNetworkPolicy closing it to the others. `all` closes every namespace that isn't the cluster's own or labelled `"off"`. `false` takes the policies away |
 | `CIRRUS_TRUSTED_NAMESPACES` | the namespaces let in to every closed one by name: Prometheus's, `cnpg-system`, `rabbitmq-system`. Commas between; replaces the list. Namespaces labelled `network.community-cloud.technology/trusted: "true"` are let in as well |
 | `CIRRUS_BUILDER_POLICIES` | `true`: each builds namespace gets policies limiting what a build can reach. `false` takes them away |
+| `CIRRUS_BUILD_CACHE_GIB` | `20`: how much of a node's disk one build may take, as a whole number of GiB, 10 or more. BuildKit trims its cache to three quarters of it. The installer sets `{values.buildCacheGib}` when there is one |
 | `CIRRUS_OLD_HOOK_ADDRESSES` | `true`: webhooks are still taken at the addresses they had before addresses were five random words, and answered the same way. `false` stops serving those. See [Webhook addresses and answers](#webhook-addresses-and-answers) for how to tell when nothing uses them |
 | `CIRRUS_HOSTNAME_OWNERSHIP` | `report`: a hostname outside its namespace's domains is served and said to be. `enforce` refuses it; `off` checks nothing. See [Whose hostname it is](#whose-hostname-it-is) |
 | `CIRRUS_AUTHENTIK_URL` | `http://authentik-server.cc-office.svc.cluster.local`, where Cirrus reaches Authentik, for [organizations'](#organizations) people |

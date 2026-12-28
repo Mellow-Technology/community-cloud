@@ -79,7 +79,7 @@ spec:
         - name: mailer
           # Cirrus's, and always the same version: they speak to each
           # other. scripts/release/cirrus.ts moves both
-          image: ghcr.io/mellow-technology/cirrus:0.25.0
+          image: ghcr.io/mellow-technology/cirrus:0.26.0
           command: ["/usr/local/bin/cirrus-mailer"]
           ports:
             - name: http

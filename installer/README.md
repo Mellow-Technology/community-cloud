@@ -857,6 +857,14 @@ have it call the cluster's own services for them. The cluster's own
 Forgejo needs no entry. See "Where Cirrus will connect" in Cirrus's
 README.
 
+`values.buildCacheGib` is how much of a node's disk one image build may
+take, as a whole number of GiB. Left out, it is 20. A build that goes
+over is stopped by its node, which the forge shows as the job failing
+with no error from the build itself; an image carrying a GPU's
+libraries or model files can need 40 to 60. Every build running at once
+on a node may take this much. See
+[docs/builds.md](../docs/builds.md).
+
 `meteorologist` installs Meteorologist, Community Cloud's web
 interface, into `community-cloud` on `values.domain.meteorologist`. It
 makes namespaces and WebApplications, and like Headlamp it signs people

@@ -26,7 +26,7 @@ import { OAUTH2_PROXY_IMAGE } from "../cli/commands/OAuth2Proxy.ts";
 import { getPackage, resolveInstallOrder } from "../cli/commands/packages.ts";
 import { DNS_NAMESPACE } from "../util/dns.ts";
 import { checkConfiguration } from "../runners/preflight.ts";
-import { renderInstallerFile } from "../util/template.ts";
+import { LEAST_BUILD_CACHE_GIB, renderInstallerFile } from "../util/template.ts";
 import { configFrom, loadFixtureConfig, withoutConsole } from "./helpers.ts";
 
 const CIRRUS = getPackage("cirrus")!;
@@ -648,6 +648,50 @@ describe("whether hostnames have to be under a namespace's domains", () => {
       problems.some((problem) => problem.includes("hostnameOwnership")),
       problems.join("\n"),
     );
+  });
+
+  it("gives a build the disk the configuration says, and Cirrus's own figure when it says nothing", async () => {
+    const cache = async (values: Record<string, unknown> = {}) => {
+      const base = await loadFixtureConfig();
+      const config = await loadFixtureConfig({ values: { ...base.getConfig().values, ...values } });
+      const deployment = parseAllDocuments(
+        renderInstallerFile(config, "embed://operators/cirrus/Cirrus.yaml", { templateNamespace: "community-cloud" }),
+      )
+        .map((document) => document.toJS() as any)
+        .find((each) => each?.kind === "Deployment");
+      return deployment.spec.template.spec.containers[0].env.find(
+        (each: any) => each.name === "CIRRUS_BUILD_CACHE_GIB",
+      )?.value;
+    };
+
+    assert.equal(await cache({ buildCacheGib: undefined }), undefined);
+    assert.equal(await cache({ buildCacheGib: 60 }), "60");
+  });
+
+  it("has to be a whole number of GiB Cirrus will take, since it ignores anything else", async () => {
+    const base = await loadFixtureConfig();
+    const problems = (buildCacheGib: unknown) =>
+      checkConfiguration(
+        configFrom({ ...base.getConfig(), values: { ...base.getConfig().values, buildCacheGib } }),
+      )
+        .map((problem) => problem.what)
+        .filter((problem) => problem.includes("buildCacheGib"));
+
+    assert.deepEqual(problems(undefined), []);
+    assert.deepEqual(problems(60), []);
+    for (const wrong of ["60Gi", 5, 12.5, "60"]) {
+      assert.equal(problems(wrong).length, 1, JSON.stringify(wrong));
+    }
+  });
+
+  it("refuses the same figures as too small that Cirrus would ignore", () => {
+    const builder = readFileSync(
+      new URL("../../../operators/cirrus/src/forge/builder.rs", import.meta.url),
+      "utf8",
+    );
+    const least = /pub const LEAST_CACHE_GIB: u32 = (\d+);/.exec(builder);
+    assert.ok(least, "Cirrus no longer says the least a build's disk may be");
+    assert.equal(Number(least[1]), LEAST_BUILD_CACHE_GIB);
   });
 });
 

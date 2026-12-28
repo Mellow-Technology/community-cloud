@@ -80,7 +80,7 @@ use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::builder::{self, BUILDKIT_IMAGE, BuildsReport, CACHE_LIMIT, Placement};
+use super::builder::{self, BUILDKIT_IMAGE, BuildsReport, Placement};
 use super::provision::MANAGED_BY;
 use crate::error::{Error, Result};
 use crate::naming::{builds_namespace, short_hash};
@@ -131,7 +131,6 @@ const CC_BUILD: &str = include_str!("builder/cc-build-gitlab");
 const CC_BUILDKITD: &str = include_str!("builder/cc-buildkitd");
 const CC_BUILDX: &str = include_str!("builder/cc-buildx");
 const RUNC_WRAPPER: &str = include_str!("builder/runc-nokeyring");
-const BUILDKIT_CONFIG: &str = include_str!("builder/buildkitd.toml");
 
 // GitLab is asked whether it knows the token before a runner is
 // started with it. Not long: it's asked again in a few minutes.
@@ -198,7 +197,14 @@ fn toml_string(text: &str) -> String {
 
 /// GitLab Runner's settings: one runner, each job in a pod in the
 /// builds namespace, sandboxed and placed as the Forgejo builder is.
-pub fn config_toml(registration: &Registration, name: &str, builds: &str, placement: &Placement) -> String {
+pub fn config_toml(
+    registration: &Registration,
+    name: &str,
+    builds: &str,
+    placement: &Placement,
+    cache_gib: u32,
+) -> String {
+    let cache_limit = builder::cache_limit(cache_gib);
     let mut lines = vec![
         "# Made by Cirrus (operators/cirrus/src/forge/gitlab_builder.rs) from the".to_string(),
         format!("# Secret {RUNNER_SECRET} in the namespace this builds for."),
@@ -227,7 +233,7 @@ pub fn config_toml(registration: &Registration, name: &str, builds: &str, placem
         "    cpu_request = \"250m\"".to_string(),
         "    memory_request = \"512Mi\"".to_string(),
         "    memory_limit = \"4Gi\"".to_string(),
-        format!("    ephemeral_storage_limit = {}", toml_string(CACHE_LIMIT)),
+        format!("    ephemeral_storage_limit = {}", toml_string(&cache_limit)),
         "    helper_cpu_request = \"50m\"".to_string(),
         "    helper_memory_request = \"64Mi\"".to_string(),
         "    helper_memory_limit = \"512Mi\"".to_string(),
@@ -261,7 +267,7 @@ pub fn config_toml(registration: &Registration, name: &str, builds: &str, placem
         "    [[runners.kubernetes.volumes.empty_dir]]".to_string(),
         "      name = \"buildkit\"".to_string(),
         "      mount_path = \"/var/lib/buildkit\"".to_string(),
-        format!("      size_limit = {}", toml_string(CACHE_LIMIT)),
+        format!("      size_limit = {}", toml_string(&cache_limit)),
         String::new(),
     ]);
     lines.join("\n")
@@ -285,7 +291,7 @@ pub fn config_secret(builds: &str, config: &str) -> Secret {
 }
 
 /// The scripts a job's pod is given, and BuildKit's settings.
-pub fn config_map(builds: &str) -> ConfigMap {
+pub fn config_map(builds: &str, cache_gib: u32) -> ConfigMap {
     ConfigMap {
         metadata: ObjectMeta {
             name: Some(BUILDER.to_string()),
@@ -298,7 +304,7 @@ pub fn config_map(builds: &str) -> ConfigMap {
             ("cc-buildkitd".to_string(), CC_BUILDKITD.to_string()),
             ("cc-buildx".to_string(), CC_BUILDX.to_string()),
             ("runc-nokeyring".to_string(), RUNC_WRAPPER.to_string()),
-            ("buildkitd.toml".to_string(), BUILDKIT_CONFIG.to_string()),
+            ("buildkitd.toml".to_string(), builder::buildkit_config(cache_gib)),
         ])),
         ..Default::default()
     }
@@ -556,7 +562,14 @@ async fn build(
     let apply = PatchParams::apply("cirrus").force();
     let (builds, placed) = builder::ensure_namespace(client, namespace, policies, &settings.s3_endpoint).await?;
     builder::ensure_policy(client, policies, runner_policy(&builds)).await?;
-    let config = config_toml(&registration, &format!("cirrus-{namespace}"), &builds, &placed);
+    let cache_gib = settings.build_cache_gib;
+    let config = config_toml(
+        &registration,
+        &format!("cirrus-{namespace}"),
+        &builds,
+        &placed,
+        cache_gib,
+    );
     Api::<ServiceAccount>::namespaced(client.clone(), &builds)
         .patch(BUILDER, &apply, &Patch::Apply(&service_account(&builds)))
         .await?;
@@ -567,7 +580,7 @@ async fn build(
         .patch(BUILDER, &apply, &Patch::Apply(&config_secret(&builds, &config)))
         .await?;
     Api::<ConfigMap>::namespaced(client.clone(), &builds)
-        .patch(BUILDER, &apply, &Patch::Apply(&config_map(&builds)))
+        .patch(BUILDER, &apply, &Patch::Apply(&config_map(&builds, cache_gib)))
         .await?;
     let applied = Api::<Deployment>::namespaced(client.clone(), &builds)
         .patch(BUILDER, &apply, &Patch::Apply(&deployment(&builds, &config)))
@@ -697,6 +710,7 @@ mod tests {
             "cirrus-shop",
             "cirrus-builds-shop",
             placement,
+            builder::DEFAULT_CACHE_GIB,
         )
     }
 
@@ -750,6 +764,25 @@ mod tests {
         );
         assert!(config.contains("mount_path = \"/var/lib/buildkit\"\n      size_limit = \"20Gi\""));
         assert!(config.contains("memory_limit = \"4Gi\""));
+        assert!(config.contains("ephemeral_storage_limit = \"20Gi\""));
+    }
+
+    #[test]
+    fn a_job_gets_the_disk_the_cluster_gives_builds() {
+        let config = config_toml(
+            &Registration {
+                url: "https://git.example.org".into(),
+                token: "glrt-abc".into(),
+            },
+            "cirrus-shop",
+            "cirrus-builds-shop",
+            &shared(),
+            60,
+        );
+        assert!(config.contains("mount_path = \"/var/lib/buildkit\"\n      size_limit = \"60Gi\""));
+        assert!(config.contains("ephemeral_storage_limit = \"60Gi\""));
+        let scripts = config_map("cirrus-builds-shop", 60).data.unwrap();
+        assert!(scripts["buildkitd.toml"].contains("maxUsedSpace = \"45GB\""));
     }
 
     #[test]
@@ -818,7 +851,9 @@ mod tests {
 
     #[test]
     fn its_scripts_build_with_buildkit_and_push_to_the_projects_registry() {
-        let scripts = config_map("cirrus-builds-shop").data.unwrap();
+        let scripts = config_map("cirrus-builds-shop", builder::DEFAULT_CACHE_GIB)
+            .data
+            .unwrap();
         let build = &scripts["cc-build"];
         assert!(build.contains("$CI_REGISTRY_IMAGE"));
         assert!(build.contains("$CI_COMMIT_SHA"));
@@ -829,7 +864,9 @@ mod tests {
 
     #[test]
     fn buildkit_starts_one_way_for_cc_build_and_for_a_jobs_service() {
-        let scripts = config_map("cirrus-builds-shop").data.unwrap();
+        let scripts = config_map("cirrus-builds-shop", builder::DEFAULT_CACHE_GIB)
+            .data
+            .unwrap();
         // The sandbox's flags are in the one script both go through
         let daemon = &scripts["cc-buildkitd"];
         assert!(daemon.contains("--oci-worker-no-process-sandbox"));

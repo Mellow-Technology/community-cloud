@@ -53,6 +53,11 @@ import {
 export const HOSTNAME_OWNERSHIP = ["report", "enforce", "off"];
 export const DEFAULT_HOSTNAME_OWNERSHIP = "report";
 
+// The least "values.buildCacheGib" may be: what Cirrus takes as a
+// figure at all (LEAST_CACHE_GIB in operators/cirrus/src/forge/
+// builder.rs), anything under it being read there as a mistake
+export const LEAST_BUILD_CACHE_GIB = 10;
+
 // Tags that @ctrl/golang-template handles on its own.
 // A tag opening with any of these is left untouched.
 const CONTROL_TAG = /^(?:if|else|end|with|range|join|index|re_replace)\b|^\.$/;

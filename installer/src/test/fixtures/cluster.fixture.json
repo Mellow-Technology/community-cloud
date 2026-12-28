@@ -11,6 +11,7 @@
       "background": "https://example.test/background.jpg"
     },
     "cirrusOutboundAllow": "gitlab.example.test, 10.20.0.0/16",
+    "buildCacheGib": 60,
     "adminEmail": "someone@example.test",
     "domain": {
       "main": "example.test",

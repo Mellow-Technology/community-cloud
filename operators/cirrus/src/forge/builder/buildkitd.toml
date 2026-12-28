@@ -1,13 +1,16 @@
 # BuildKit's settings for a namespace's builder
 # (operators/cirrus/src/forge/builder.rs).
 #
-# Its cache is on the node's disk, in a scratch directory the Deployment
-# limits to 20 GiB. BuildKit trims it well before that, so the kubelet
-# never has to evict the pod for going over: down to 15 GB, or sooner
-# if the node's disk itself gets low.
+# Its cache is on the node's disk, in a scratch directory with a limit
+# (CIRRUS_BUILD_CACHE_GIB, 20 GiB unless set). BuildKit trims what
+# earlier builds left to three quarters of that, or sooner if the node's
+# disk itself gets low, so the kubelet doesn't evict the pod for what
+# has piled up. It can't trim what a build is still using: one build
+# that needs more than the limit is evicted, and the limit is what to
+# raise. Cirrus writes the figure in where @TRIM@ is.
 [worker.oci]
   gc = true
   # What's always kept, so a build straight after a trim isn't cold
   reservedSpace = "2GB"
-  maxUsedSpace = "15GB"
+  maxUsedSpace = "@TRIM@GB"
   minFreeSpace = "5GB"
