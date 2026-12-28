@@ -26,10 +26,9 @@
 //!   its pods whatever a policy says, so this gives nothing away;
 //! - the namespaces that look after workloads everywhere, where nobody
 //!   but the cluster's administrators has a role: Prometheus and the
-//!   platform's operators, CloudNativePG's operator, RabbitMQ's, and
-//!   Tailscale's proxies, which carry a Service someone asked to have
-//!   on the tailnet (`Settings::trusted_namespaces`), and any
-//!   namespace labelled as trusted.
+//!   platform's operators, CloudNativePG's operator and RabbitMQ's
+//!   (`Settings::trusted_namespaces`), and any namespace labelled as
+//!   trusted.
 //!
 //! Policies add up, and that cuts both ways. Anything opened on
 //! purpose stays open: an offering's `shareWith` still lets those

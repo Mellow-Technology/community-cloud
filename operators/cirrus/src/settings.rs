@@ -181,12 +181,14 @@ pub enum NamespacePolicies {
 
 // Who's let in to every closed namespace by name, beside Prometheus's:
 // the operators that reach the workloads they run (CloudNativePG its
-// instances, RabbitMQ's its clusters), and Tailscale's proxies, which
-// forward to the Service each was made for. By name, so a cluster
-// whose namespaces were made before the trusted label keeps working;
+// instances, RabbitMQ's its clusters). By name, so a cluster whose
+// namespaces were made before the trusted label keeps working;
 // anything installed since is let in by the label instead
 // (isolation.rs).
-pub const TRUSTED_NAMESPACES: [&str; 3] = ["cnpg-system", "rabbitmq-system", "tailscale"];
+//
+// A name here is trusted whoever makes the namespace, so it's only
+// for ones the installer makes.
+pub const TRUSTED_NAMESPACES: [&str; 2] = ["cnpg-system", "rabbitmq-system"];
 
 impl Default for Settings {
     fn default() -> Self {

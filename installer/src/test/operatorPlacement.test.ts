@@ -50,7 +50,6 @@ const CHARTS: Record<string, string[]> = {
   "clickhouse-operator": [""],
   seaweedfs: [""],
   monitoring: ["prometheusOperator"],
-  "tailscale-operator": ["operatorConfig"],
 };
 
 // Cilium's values aren't a package's: the cilium bundle installs them

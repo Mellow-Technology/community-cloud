@@ -165,8 +165,8 @@ describe("the cluster's network policies", () => {
       values: [cirrusConstant("isolation.rs", "OWN_POLICY")],
     };
     // seaweedfs has policies of its own, for a port every namespace
-    // uses; tailscale's proxies carry what pods send to the tailnet
-    const closed = PLATFORM_NAMESPACES.filter((each) => each !== "seaweedfs" && each !== "tailscale");
+    // uses
+    const closed = PLATFORM_NAMESPACES.filter((each) => each !== "seaweedfs");
 
     // For the whole cluster, so they're there before the namespaces are
     assert.equal(platform.kind, "CiliumClusterwideNetworkPolicy");

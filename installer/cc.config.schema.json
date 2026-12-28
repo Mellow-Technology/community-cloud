@@ -60,7 +60,7 @@
         "podSecurityExemptions": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Namespaces Pod Security leaves alone, besides kube-system, topolvm-system, nvidia-device-plugin, community-cloud, cc-ai and tailscale. Every other namespace is held to baseline."
+          "description": "Namespaces Pod Security leaves alone, besides kube-system, topolvm-system, nvidia-device-plugin, community-cloud and cc-ai. Every other namespace is held to baseline."
         },
         "signInClients": {
           "type": "array",

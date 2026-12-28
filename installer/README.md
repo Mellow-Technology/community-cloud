@@ -8,7 +8,6 @@ The Community Cloud Installer is a command-line interface (CLI) tool designed to
 - **Automatic Storage Configuration**: The installer automatically sets up and configures storage solutions using [TopoLVM](https://github.com/topolvm/topolvm), providing dynamic volume provisioning and snapshot capabilities tailored to your cluster's needs.
 - **Database Support**: PostgreSQL through CloudNativePG, as one shared `cc-postgres` cluster the applications each get a role and a database in.
 - **Cross-Site Networking**: Nodes on different networks reach each other over a [Nebula](https://github.com/slackhq/nebula) mesh, managed through Defined Networking, so a cluster can span several sites.
-- **Tailscale**: Optionally, the Tailscale operator exposes cluster services on a tailnet.
 - **Scalable Architecture**: Easily scale your cluster by adding more nodes or sites as your requirements grow.
 
 ## Use Cases
@@ -203,7 +202,7 @@ refused in `default`.
 
 Always exempt are the namespaces holding the node's own plumbing or
 models that need capabilities: `kube-system`, `topolvm-system`,
-`nvidia-device-plugin`, `community-cloud`, `cc-ai` and `tailscale`.
+`nvidia-device-plugin`, `community-cloud` and `cc-ai`.
 Cirrus runs each namespace's builder in a namespace of its own,
 `cirrus-builds-<namespace>`, labelled `privileged`, which nobody else
 has a role in.
@@ -725,7 +724,7 @@ manifests alone. `true` is shorthand for enabled, and
 In the catalogue: `cert-manager`, `cloudnative-pg`, `topolvm`,
 `seaweedfs`, `redis-operator`, `rabbitmq-operator`,
 `mariadb-operator-crds`, `mariadb-operator`, `clickhouse-operator`, `mattermost-operator`,
-`headlamp`, `monitoring`, `tailscale-operator`, `twenty`, `lago`, `documenso`,
+`headlamp`, `monitoring`, `twenty`, `lago`, `documenso`,
 `mattermost`, `picoclaw`, `methods`, `projectsend`, `forgejo`,
 `swetrix`, `cirrus`, `meteorologist`.
 Dependencies
@@ -738,7 +737,7 @@ Applications go in `cc-office`, along with the Postgres, Redis and
 RabbitMQ they share. What runs the cluster goes in `community-cloud`:
 Headlamp, and operators, since one operator serves every namespace. The exception is an operator whose project gives it a
 namespace of its own: cert-manager, `cnpg-system`, `rabbitmq-system`,
-`topolvm-system`, `seaweedfs` and `tailscale`.
+`topolvm-system` and `seaweedfs`.
 
 `cert-manager` also applies `cc-lets-encrypt`, the ClusterIssuer every
 application's certificate comes from, with `values.adminEmail` as the

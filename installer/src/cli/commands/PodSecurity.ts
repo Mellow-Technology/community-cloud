@@ -17,7 +17,7 @@
  *
  * The exempt namespaces are the ones whose pods are the node's own
  * plumbing — Cilium, TopoLVM, the GPU device plugins, the node
- * exporter, Tailscale's proxies — or models that need capabilities of
+ * exporter — or models that need capabilities of
  * their own. Nobody but the cluster's administrators has a role in
  * any of them. Cirrus's builders run in namespaces it makes for them,
  * labelled privileged (operators/cirrus/src/forge/builder.rs).
@@ -50,7 +50,6 @@ const POD_SECURITY_TEMPLATE = "embed://k3s-config/PodSecurity.admission.yaml";
  * - community-cloud: the node exporter (the host's namespaces and
  *   filesystem) and the AMD GPU device plugin
  * - cc-ai: models that ask for capabilities their runtimes need
- * - tailscale: its proxies manage network interfaces
  *
  * A configuration's "k3s.podSecurityExemptions" adds to these.
  */
@@ -60,7 +59,6 @@ export const EXEMPT_NAMESPACES = [
   "nvidia-device-plugin",
   CLUSTER_NAMESPACE,
   "cc-ai",
-  "tailscale",
 ];
 
 /**
