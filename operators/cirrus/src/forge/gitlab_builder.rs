@@ -508,7 +508,7 @@ pub async fn ensure(client: &Client, settings: &Settings, namespace: &str) -> Op
         tag: RUNS_ON.to_string(),
         builds: BuildsReport::default(),
     };
-    match build(client, namespace, &secret, settings.builder_policies).await {
+    match build(client, namespace, &secret, settings).await {
         Ok((url, builds)) => {
             report.url = url;
             report.builds = builds;
@@ -543,12 +543,18 @@ pub fn runner_policy(builds: &str) -> serde_json::Value {
     })
 }
 
-async fn build(client: &Client, namespace: &str, secret: &Secret, policies: bool) -> Result<(String, BuildsReport)> {
+async fn build(
+    client: &Client,
+    namespace: &str,
+    secret: &Secret,
+    settings: &Settings,
+) -> Result<(String, BuildsReport)> {
+    let policies = settings.builder_policies;
     let registration = registration(secret)?;
     verify(&registration).await?;
 
     let apply = PatchParams::apply("cirrus").force();
-    let (builds, placed) = builder::ensure_namespace(client, namespace, policies).await?;
+    let (builds, placed) = builder::ensure_namespace(client, namespace, policies, &settings.s3_endpoint).await?;
     builder::ensure_policy(client, policies, runner_policy(&builds)).await?;
     let config = config_toml(&registration, &format!("cirrus-{namespace}"), &builds, &placed);
     Api::<ServiceAccount>::namespaced(client.clone(), &builds)

@@ -215,6 +215,7 @@ pub async fn ensure(client: &Client, settings: &Settings, namespace: &str) -> Fo
             &forge,
             &admin,
             settings.builder_policies,
+            &settings.s3_endpoint,
         )
         .await
     };
