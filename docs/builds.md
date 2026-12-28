@@ -326,6 +326,7 @@ and a build can reach:
 | The cluster's DNS | names |
 | Everything outside the cluster | base images, packages, GitLab |
 | The Gateway, on 443 and 80 | the push to the cluster's own registry, and its token, go by the public name |
+| The cluster's object store, on its S3 port | a public bucket, fetched from as anyone on the internet can; anything else there needs its keys |
 | The cluster's Forgejo, inside the cluster, on its HTTP port (the Forgejo builder's pod alone, `cirrus-builder-forgejo`) | the runner asking for work, and the clone |
 | The API server (a GitLab runner's own pod alone, `cirrus-gitlab-runner`) | making each job's pod. A job's pod doesn't get this |
 
@@ -342,6 +343,13 @@ So a build can push to Forgejo's registry through the Gateway, because
 its policy lets it reach Forgejo, and can't fetch another namespace's
 application by its public name. That includes a GitLab job, which
 can't pull from the cluster's own Forgejo registry either.
+
+The object store is in the table for the same reason. It's published
+through the Gateway for everyone, so without a rule of its own a build
+would be the one caller its public name refuses. The refusal is
+Envoy's and not the object store's, which is worth knowing when
+reading a failed job: Envoy's 403 says `Access denied` in plain text,
+and the object store's is XML with an S3 error code.
 
 Nothing connects in to a builds namespace but the kubelet.
 

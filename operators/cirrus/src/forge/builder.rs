@@ -85,6 +85,11 @@ pub const BUILDS_FOR_LABEL: &str = "cirrus.community-cloud.technology/builds-for
 pub const BUILDS_POLICY: &str = "cirrus-builds";
 pub const FORGEJO_POLICY: &str = "cirrus-builder-forgejo";
 
+// The object store's S3 gateway, by the name and component its pods
+// carry. The component matters: the filer, master and volume servers
+// share the name, and a build has no business with them.
+const OBJECT_STORE: (&str, &str) = ("seaweedfs", "s3");
+
 /// The label jobs run on, as a workflow's `runs-on` names it.
 pub const RUNS_ON: &str = "cc-build";
 
@@ -509,7 +514,12 @@ pub fn deployment(namespace: &str, forge: &BuiltinForgejo, placement: &Placement
 
 /// Make sure a namespace has its builds namespace, and say where
 /// builds go on this cluster. Each forge's builder starts here.
-pub(super) async fn ensure_namespace(client: &Client, namespace: &str, policies: bool) -> Result<(String, Placement)> {
+pub(super) async fn ensure_namespace(
+    client: &Client,
+    namespace: &str,
+    policies: bool,
+    s3_endpoint: &str,
+) -> Result<(String, Placement)> {
     let nodes = Api::<Node>::all(client.clone())
         .list(&ListParams::default())
         .await?
@@ -524,7 +534,8 @@ pub(super) async fn ensure_namespace(client: &Client, namespace: &str, policies:
         )
         .await?;
     // Before any builder is there to run something
-    ensure_policy(client, policies, network_policy(&builds)).await?;
+    let object_store = service_address(s3_endpoint);
+    ensure_policy(client, policies, network_policy(&builds, object_store.as_ref())).await?;
     Ok((builds, placement(&nodes)))
 }
 
@@ -552,15 +563,24 @@ const NAMESPACE_LABEL: &str = "k8s:io.kubernetes.pod.namespace";
 ///   round this policy: the Forgejo builder's push goes through because
 ///   its own policy below lets it reach Forgejo, and a build asking the
 ///   Gateway for another namespace's application is refused, as it
-///   would be asking the application itself.
+///   would be asking the application itself;
+/// - the cluster's object store, on its S3 port: `object_store`, its
+///   namespace and port. It's published through the Gateway for anyone
+///   on the internet, with keys for whatever isn't public, and a build
+///   fetches from a public bucket there as it would from anywhere.
+///   Envoy's second question is why this is a rule of its own: without
+///   it a build is the one caller the public name refuses. Asking the
+///   Service directly is let through as well, since that's the same
+///   question. None when the cluster's S3 isn't a Service of its own,
+///   and then builds don't reach it.
 ///
 /// And nothing else in the cluster: not another namespace's pods, not
 /// its own namespace's applications or Postgres, not the nodes'
 /// kubelets, not the API server. What's outside the cluster isn't
 /// limited here; that takes a list of names for each namespace, which
 /// is a later piece of work.
-pub fn network_policy(builds: &str) -> Value {
-    json!({
+pub fn network_policy(builds: &str, object_store: Option<&(String, String)>) -> Value {
+    let mut policy = json!({
         "apiVersion": CILIUM_NETWORK_POLICY.api_version(),
         "kind": CILIUM_NETWORK_POLICY.kind,
         "metadata": {
@@ -594,7 +614,23 @@ pub fn network_policy(builds: &str) -> Value {
                 },
             ],
         },
-    })
+    });
+    if let Some((namespace, port)) = object_store {
+        let rule = json!({
+            "toEndpoints": [{
+                "matchLabels": {
+                    NAMESPACE_LABEL: namespace,
+                    "app.kubernetes.io/name": OBJECT_STORE.0,
+                    "app.kubernetes.io/component": OBJECT_STORE.1,
+                },
+            }],
+            "toPorts": [{ "ports": [{ "port": port, "protocol": "TCP" }] }],
+        });
+        if let Some(egress) = policy["spec"]["egress"].as_array_mut() {
+            egress.push(rule);
+        }
+    }
+    policy
 }
 
 /// Where a URL inside the cluster goes: its Service's namespace and
@@ -680,11 +716,12 @@ pub async fn ensure(
     forge: &BuiltinForgejo,
     admin: &Forgejo,
     policies: bool,
+    s3_endpoint: &str,
 ) -> Result<BuildsReport> {
     let apply = PatchParams::apply("cirrus").force();
 
     // Its own namespace, first, and what it may reach
-    let (builds, placed) = ensure_namespace(client, namespace, policies).await?;
+    let (builds, placed) = ensure_namespace(client, namespace, policies, s3_endpoint).await?;
     let (forgejo_namespace, port) = service_address(&forge.api_url).ok_or_else(|| {
         crate::error::Error::Config(format!(
             "the cluster's Forgejo is recorded at {}, which isn't a Service's address, so its builder can't be let through to it",
@@ -1007,7 +1044,7 @@ mod tests {
 
     #[test]
     fn a_build_reaches_dns_the_gateway_and_outside_and_nothing_else_in_the_cluster() {
-        let made = network_policy("cirrus-builds-shop");
+        let made = network_policy("cirrus-builds-shop", None);
         assert_eq!(made["kind"], "CiliumNetworkPolicy");
         assert_eq!(made["metadata"]["name"], BUILDS_POLICY);
         assert_eq!(made["metadata"]["namespace"], "cirrus-builds-shop");
@@ -1045,6 +1082,42 @@ mod tests {
             endpoints[0]["toPorts"][0]["ports"],
             json!([{ "port": "53", "protocol": "UDP" }, { "port": "53", "protocol": "TCP" }])
         );
+    }
+
+    #[test]
+    fn a_build_reaches_the_object_store_s_s3_port_and_no_other_part_of_it() {
+        let store = service_address("http://seaweed-s3.seaweedfs.svc:8333");
+        let made = network_policy("cirrus-builds-shop", store.as_ref());
+        let egress = made["spec"]["egress"].as_array().unwrap();
+
+        // One more rule than without, and the rest as they were
+        let without = network_policy("cirrus-builds-shop", None);
+        assert_eq!(egress.len(), without["spec"]["egress"].as_array().unwrap().len() + 1);
+        assert_eq!(
+            egress[..egress.len() - 1],
+            without["spec"]["egress"].as_array().unwrap()[..]
+        );
+
+        // The S3 gateway's pods alone, not the filer, the master or the
+        // volume servers beside them, and on the one port
+        let rule = egress.last().unwrap();
+        assert_eq!(
+            rule["toEndpoints"],
+            json!([{ "matchLabels": {
+                "k8s:io.kubernetes.pod.namespace": "seaweedfs",
+                "app.kubernetes.io/name": "seaweedfs",
+                "app.kubernetes.io/component": "s3",
+            } }])
+        );
+        assert_eq!(
+            rule["toPorts"],
+            json!([{ "ports": [{ "port": "8333", "protocol": "TCP" }] }])
+        );
+        assert!(rule.get("toEntities").is_none());
+
+        // An S3 that isn't a Service in the cluster is outside it
+        // already, and gets no rule
+        assert_eq!(service_address("https://s3.example.test"), None);
     }
 
     #[test]
