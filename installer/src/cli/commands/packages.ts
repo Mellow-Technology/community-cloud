@@ -25,7 +25,7 @@
  *   namespace, so it doesn't belong in any one application's.
  * - An operator goes in a namespace of its own instead when its
  *   project says to install it there (cert-manager, cnpg-system,
- *   rabbitmq-system, topolvm-system, tailscale), or when it's made to
+ *   rabbitmq-system, topolvm-system), or when it's made to
  *   run one copy per namespace it serves.
  *
  * So an operator and what it runs are two packages whenever they're in
@@ -260,7 +260,6 @@ export const PLATFORM_NAMESPACES = [
   "nvidia-device-plugin",
   "rabbitmq-system",
   "seaweedfs",
-  "tailscale",
   "topolvm-system",
 ];
 
@@ -1594,13 +1593,6 @@ const builtInPackages: PackageDefinition[] = [
     rollout: ["deployment/meteorologist"],
 
     values: ["domain.meteorologist", "domain.auth"],
-  },
-  {
-    name: "tailscale-operator",
-    description: "Exposes cluster services on a tailnet",
-    chart: { repo: "https://pkgs.tailscale.com/helmcharts", name: "tailscale-operator" },
-    namespace: "tailscale",
-    valuesFile: "embed://networking/tailscale/Tailscale.values.yaml",
   },
 ];
 

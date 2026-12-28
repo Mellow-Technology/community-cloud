@@ -890,7 +890,7 @@ pods, which then take connections only from:
 | The namespace's own pods | a namespace is one tenant |
 | The Gateway | so routed applications stay reachable from outside. A route can only name a Service in its own namespace |
 | The nodes | the kubelet's probes, and the API server calling a webhook or proxying to a pod |
-| `community-cloud`, `cnpg-system`, `rabbitmq-system`, `tailscale` (`CIRRUS_TRUSTED_NAMESPACES`) | Prometheus and the platform's operators, CloudNativePG's and RabbitMQ's operators, and Tailscale's proxies. Nobody but the cluster's administrators has a role in them |
+| `community-cloud`, `cnpg-system`, `rabbitmq-system` (`CIRRUS_TRUSTED_NAMESPACES`) | Prometheus and the platform's operators, and CloudNativePG's and RabbitMQ's operators. Nobody but the cluster's administrators has a role in them |
 | Any namespace labelled `network.community-cloud.technology/trusted: "true"` | other software that has to reach into tenants' namespaces, as an operator does the workloads it runs |
 
 on any port. Nothing else in the cluster gets in: not another
@@ -2164,7 +2164,7 @@ names the installer uses.
 | `CIRRUS_OFFERING_POLICIES` | `true`: each ServiceOffering gets a CiliumNetworkPolicy keeping to `shareWith`. `false` takes them away |
 | `CIRRUS_PROMETHEUS_NAMESPACE` | `community-cloud`, where the Prometheus those policies let scrape runs |
 | `CIRRUS_NAMESPACE_POLICIES` | `labelled`: a namespace labelled `network.community-cloud.technology/isolation: "on"` gets a CiliumNetworkPolicy closing it to the others. `all` closes every namespace that isn't the cluster's own or labelled `"off"`. `false` takes the policies away |
-| `CIRRUS_TRUSTED_NAMESPACES` | the namespaces let in to every closed one by name: Prometheus's, `cnpg-system`, `rabbitmq-system`, `tailscale`. Commas between; replaces the list. Namespaces labelled `network.community-cloud.technology/trusted: "true"` are let in as well |
+| `CIRRUS_TRUSTED_NAMESPACES` | the namespaces let in to every closed one by name: Prometheus's, `cnpg-system`, `rabbitmq-system`. Commas between; replaces the list. Namespaces labelled `network.community-cloud.technology/trusted: "true"` are let in as well |
 | `CIRRUS_BUILDER_POLICIES` | `true`: each builds namespace gets policies limiting what a build can reach. `false` takes them away |
 | `CIRRUS_OLD_HOOK_ADDRESSES` | `true`: webhooks are still taken at the addresses they had before addresses were five random words, and answered the same way. `false` stops serving those. See [Webhook addresses and answers](#webhook-addresses-and-answers) for how to tell when nothing uses them |
 | `CIRRUS_HOSTNAME_OWNERSHIP` | `report`: a hostname outside its namespace's domains is served and said to be. `enforce` refuses it; `off` checks nothing. See [Whose hostname it is](#whose-hostname-it-is) |

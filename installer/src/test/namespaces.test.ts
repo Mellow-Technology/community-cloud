@@ -27,7 +27,6 @@ const OWN_NAMESPACE: Record<string, string> = {
   topolvm: "topolvm-system",
   // With the cluster it runs, which is labelled for the Gateway
   seaweedfs: "seaweedfs",
-  "tailscale-operator": "tailscale",
 };
 
 /**

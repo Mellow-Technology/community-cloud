@@ -224,7 +224,6 @@ k8s/
 │   ├── cilium/
 │   │   ├── Cilium.values.yaml   # Cilium Helm values
 │   │   └── gateway/             # The community-cloud namespace and cc-letsencrypt-web-gateway, made by the gateway bundle
-│   └── tailscale/               # The tailscale-operator package's values, and a Tailscale proxy applied by hand
 ├── storage/                     # Storage infrastructure
 │   ├── StorageClass/            # cc-local-ssd-fast (default) and cc-local-ssd-sata
 │   ├── TopoLVM/
@@ -529,7 +528,7 @@ Build one with `community-cloud` and no arguments, and check it with
 Enabled under `packages` in the configuration: `cert-manager`,
 `cloudnative-pg`, `topolvm`, `seaweedfs`, `redis-operator`, `headlamp`,
 `rabbitmq-operator`, `mariadb-operator-crds`, `mariadb-operator`, `clickhouse-operator`,
-`tailscale-operator`, `twenty`, `lago`, `documenso`, `mattermost`,
+`twenty`, `lago`, `documenso`, `mattermost`,
 `picoclaw`, `projectsend`. Authentik comes from a plugin rather than this list. See
 [`packages`](../installer/README.md#packages).
 
@@ -603,7 +602,7 @@ In stages:
 | **CLI** | Commander.js, Inquirer |
 | **SSH** | node-ssh |
 | **Storage** | TopoLVM, SeaweedFS |
-| **Networking** | Cilium (CNI, Gateway API, load balancer IPAM), cert-manager, Nebula, Tailscale |
+| **Networking** | Cilium (CNI, Gateway API, load balancer IPAM), cert-manager, Nebula |
 | **Databases and queues** | CloudNative-PG, MariaDB (its operator), ClickHouse (Altinity), Redis (Opstree), RabbitMQ |
 | **AI** | llama-swap and llama.cpp (AMD GPU), the NVIDIA and AMD device plugins |
 | **Apps** | Authentik, Twenty CRM, Lago, Documenso, Mattermost, Methods, ProjectSend, Headlamp, Picoclaw |

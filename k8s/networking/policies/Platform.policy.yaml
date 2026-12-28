@@ -31,8 +31,6 @@
 #
 # - seaweedfs has policies of its own (SeaweedFS.policy.yaml), since
 #   its S3 port is for every namespace.
-# - tailscale's proxies carry what pods send to the tailnet, so who
-#   reaches them is whoever was given a Service for one.
 #
 # Policies add up, so these would let the rest of the platform back in
 # to pods meant to be reached by fewer: Cirrus and its mailer. Those

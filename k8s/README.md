@@ -11,8 +11,7 @@ shows the shape those values take; the real ones come from
 Almost nothing here needs to be applied by hand: the installer applies
 each file as part of the bundle or package it belongs to. The
 exceptions, which nothing applies yet, are `crd/`,
-`database/Postgres/PostGISCluster.yaml`, `ai/Models/` and
-`networking/tailscale/Tailscale.proxy.yaml`.
+`database/Postgres/PostGISCluster.yaml` and `ai/Models/`.
 
 To see one as it would be applied, or what the installer carries:
 
@@ -69,8 +68,7 @@ k8s/
 ├── monitoring/        # Prometheus, Alertmanager and Grafana
 ├── mq/                # Message queues: the RabbitMQ operators, and a placeholder for NATS
 ├── networking/        # CNI, the Gateway API, the mesh
-│   ├── cilium/        # Cilium, and gateway/ with the cluster Gateway
-│   └── tailscale/
+│   └── cilium/        # Cilium, and gateway/ with the cluster Gateway
 ├── storage/           # Local and object storage
 │   ├── SeaweedFS/
 │   ├── StorageClass/
@@ -87,8 +85,6 @@ k8s/
 | `cilium/gateway/Gateway.namespace.yaml` | `community-cloud`, for what runs the cluster: the Gateway, operators without a namespace of their own, and Headlamp. Labelled so Headlamp's ListenerSet may attach. |
 | `cilium/gateway/Gateway.yaml` | The cluster's Gateway, `cc-letsencrypt-web-gateway`, served by Cilium's Envoy. Made by the `gateway` bundle, after its namespace. Uses `allowedListeners` so only namespaces labelled `whereWereGoing=weDontNeedRoads` may attach listeners. |
 | `policies/Platform.policy.yaml` | Two policies for the whole cluster, applied with Cilium: the platform's namespaces (`community-cloud`, cert-manager's, the operators') are reached by one another, the Gateway, the nodes and the API server, and by no tenant's pod; `kube-system` the same, apart from DNS, which every pod asks. A pod labelled `network.community-cloud.technology/policy: own` is left to a policy of its own. |
-| `tailscale/Tailscale.values.yaml` | The Tailscale operator's Helm values, for the `tailscale-operator` package. |
-| `tailscale/Tailscale.proxy.yaml` | A Tailscale ingress ProxyGroup, for reaching cluster services over a tailnet. Needs the `tailscale-operator` package, and is applied by hand. |
 
 Cilium replaces a good deal of what K3s ships with. The installer
 starts K3s with `--disable=traefik --disable=servicelb`, and without
@@ -153,7 +149,7 @@ Community Cloud's own operators, as the installer applies them.
 
 Every operator the installer runs prefers a node with an API server:
 these four, cert-manager, the RabbitMQ and SeaweedFS operators, the
-Prometheus operator, Cilium's, Tailscale's and Cirrus. An operator
+Prometheus operator, Cilium's and Cirrus. An operator
 holds a lease in the API server and restarts when it can't renew it,
 so on a cluster with nodes far apart one that lands a long way from
 the API server restarts with every blip in the link. It's a

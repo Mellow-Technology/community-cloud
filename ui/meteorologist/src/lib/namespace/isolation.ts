@@ -33,7 +33,7 @@ export const TRUSTED_LABEL = "network.community-cloud.technology/trusted";
 // says otherwise (CIRRUS_TRUSTED_NAMESPACES): Prometheus's, and those
 // in operators/cirrus/src/settings.rs. A cluster that changed the list
 // isn't known here, so it's only ever given as what's usual.
-export const USUALLY_TRUSTED = ["community-cloud", "cnpg-system", "rabbitmq-system", "tailscale"] as const;
+export const USUALLY_TRUSTED = ["community-cloud", "cnpg-system", "rabbitmq-system"] as const;
 
 // How Cirrus says the policy is written and Cilium hasn't answered.
 // It reports that as failed. A Cirrus before 0.20 says it of every
